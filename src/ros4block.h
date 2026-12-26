@@ -17,6 +17,11 @@
 // block.  The factorization follows ublas::lu_factorize / lu_substitute
 // operation for operation (without their expression templates), so plain
 // solves are bitwise those of Boost's rosenbrock4.
+//
+// That path needs the whole analytic Jacobian.  When the names of the
+// sensitivity states give the couplings (the usual case) the system functor
+// has a rxSensBlk instead (sensBlock.h), which needs only df/dy of the plain
+// states.
 #ifndef RX_ROS4BLOCK_H
 #define RX_ROS4BLOCK_H
 
@@ -27,6 +32,7 @@
 #include <cmath>
 #include <cfloat>
 #include "../inst/include/rxMemAlloc.h"
+#include "sensBlock.h"
 
 // Boost's rosenbrock4 coefficients (Hairer & Wanner's RODAS4, rodas.f
 // METH=1) with d4, the stage-4 weight of the df/dt term, as Hairer & Wanner
@@ -58,7 +64,7 @@ public:
   const static order_type stepper_order = rosenbrock_coefficients::stepper_order;
   const static order_type error_order = rosenbrock_coefficients::error_order;
 
-  rxRosenbrock4() : m_n(0), m_bn(0) {}
+  rxRosenbrock4() : m_n(0), m_bn(0), m_blk(NULL) {}
 
   order_type order() const { return stepper_order; }
 
@@ -72,9 +78,19 @@ public:
     const size_t n = x.size();
     resize(n);
     deriv_func(x, m_dxdt, t);
-    jacobi_func(x, m_jac, t, m_dfdt);
+    m_blk = jacobi_func.blk;
+    if (m_blk != NULL) {
+      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t, dt,
+                  const_cast<double*>(&x[0]), true);
+      for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
+    } else {
+      jacobi_func(x, m_jac, t, m_dfdt);
+    }
     if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
-    if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
+    if (m_blk != NULL) {
+      m_bn = (size_t)m_blk->n;
+      blockFactor(m_blk->J.data(), n, m_bn, dt);
+    } else if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
       // one dense block
       m_bn = n;
       blockFactor(&m_jac.data()[0], n, n, dt);
@@ -287,6 +303,10 @@ private:
   // v <- W^{-1} v
   void solve(state_type &v) {
     double *z = &v[0];
+    if (m_blk != NULL) {
+      m_blk->solve(z, 1.0, [this](double *b) { blockLu(b); });
+      return;
+    }
     const size_t N = v.size(), bn = m_bn;
     blockLu(z);
     for (size_t b0 = bn; b0 < N; b0 += bn) {
@@ -309,6 +329,7 @@ private:
   const rosenbrock_coefficients m_coef;
   size_t m_n;
   size_t m_bn;
+  rxSensBlk *m_blk;  // the block system of the step, or NULL
   std::vector<double> m_M;
   std::vector<size_t> m_piv;
   std::vector<size_t> m_lowStart, m_lowCol;

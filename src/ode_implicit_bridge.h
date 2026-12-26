@@ -15,6 +15,7 @@
 #include "ode/ode_rodas5p.h"
 
 #include "ode_nonautonomous.h"
+#include "odeinter.h"
 
 template <class OdeSolver>
 class RxImplicit : public OdeSolver {
@@ -28,10 +29,12 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
+    rxSensBlk               blk_; // the model's block system (blk_.n == 0: dense)
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
-               rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
+               const rx_solving_options *op, rx_solving_options_ind *ind, double *yp,
+               long unsigned max_steps)
         : OdeSolver((unsigned long)neqOde),
           dydt_(dydt), calc_jac_(jac), full_neq_(full_neq), ind_(ind),
           max_steps_(max_steps),
@@ -42,7 +45,13 @@ public:
         // Use copy semantics: Newton-based IRK methods cache sol_ at
         // construction time, so set_sol_external would leave stale pointers.
         this->set_sol(yp);
+        if (!rxSensBlkSetup(blk_, op, neqOde)) return;
+        if constexpr (rosenbrock) this->set_sens_block(&blk_);
+        else this->newton_->set_sens_block(&blk_);
     }
+
+    // a Rosenbrock method takes the exact Jacobian; the others iterate
+    static constexpr bool rosenbrock = std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value;
 
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but Newton reads
@@ -79,6 +88,13 @@ protected:
     }
 
     void ode_jac(double *solin, double **Jout) override {
+        if (blk_.n > 0) {
+            blk_.eval(calc_jac_, dydt_, full_neq_, has_jac_eval_time_ ? jac_eval_time_ : this->t_,
+                      this->dt_, solin, rosenbrock);
+            for (int r = 0; r < blk_.n; r++)
+                std::copy(&blk_.J[(size_t)r * blk_.N], &blk_.J[(size_t)r * blk_.N] + blk_.n, Jout[r]);
+            return;
+        }
         if (calc_jac_ == NULL) {
             OdeSolver::ode_jac(solin, Jout);
             return;
@@ -137,7 +153,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
 
     int neqOde = neq[0] - op->numLin - op->numLinSens - op->numLinCarry;
 
-    RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
+    RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, op, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
     solver.set_t(xp);
     solver.prime_dt(std::fabs(dt));

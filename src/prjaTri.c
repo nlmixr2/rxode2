@@ -17,6 +17,8 @@
    pattern (prjaTri); solsyTri.c solves with them. */
 
 extern int rxLsodaN, rxLsodaNb, rxLsodaNcol;
+extern int rxLsodaNpair;
+extern int *rxLsodaPair, *rxLsodaPos;
 extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
 
 /* The layout one solve uses: the globals (the model the solve was set up for), or, while ind_solve_peer()
@@ -37,6 +39,9 @@ void rxLsodaLayCur(rxLsodaLay *L)
 	L->dep = rxLsodaDep;
 	L->col = rxLsodaCol;
 	L->ncol = rxLsodaNcol;
+	L->pair = rxLsodaPair;
+	L->pos = rxLsodaPos;
+	L->npair = rxLsodaNpair;
 }
 
 /* The chord matrix keeps its block lower triangle (rxLsodaLay.dep): returns n when the matrix of this

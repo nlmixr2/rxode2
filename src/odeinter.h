@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <algorithm>
 #include <stdexcept>
+#include "sensBlock.h"
 
 struct zero_copy_state {
     double* data_;
@@ -165,6 +166,15 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
   }
 }
 
+// The block system of the model being solved, for neqOde states; false: solve it dense
+extern "C" void rxLsodaLayCur(rxLsodaLay *L);
+static inline bool rxSensBlkSetup(rxSensBlk &blk, const rx_solving_options *op, int neqOde) {
+  if (op->numLin != 0 || op->numLinSens != 0 || op->numLinCarry != 0) return false;
+  rxLsodaLay L;
+  rxLsodaLayCur(&L);
+  return blk.setup(L, neqOde);
+}
+
 struct rxode2_system_jac_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
@@ -172,6 +182,7 @@ struct rxode2_system_jac_second {
   int *neq;
   int neqOde;
   int nRowPd;
+  rxSensBlk *blk = NULL;  // the model's block system, or NULL
 
   // neqOde_in is the number of ODE states, the size of the stepper's state and
   // Jacobian; neq_in[0] also counts linCmt() states, which those leave out.
@@ -184,6 +195,11 @@ struct rxode2_system_jac_second {
 
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
+    if (blk != NULL) {
+      blk->eval(calc_jac, dydt, neq, t, 0.0, const_cast<double*>(&x[0]), true);
+      blk->expand(&jacobi.data()[0]);
+      return;
+    }
     rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
   }
 };
@@ -198,6 +214,8 @@ struct rxode2_system_ros4_second {
   // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
   int blkN;
   int blkMax;
+  // the model's block system; NULL: the whole Jacobian from calc_jac or differences
+  rxSensBlk *blk = NULL;
   
   // whether d/dt() can depend on t over the interval being integrated
   // (implicit_nonautonomous()); rxRosenbrock4 evaluates df/dt only then

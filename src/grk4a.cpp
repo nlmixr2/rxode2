@@ -50,7 +50,7 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   RxGRK4A *solver = NULL;
   if (neqOde > 0) {
-    solver = new RxGRK4A(c_dydt, rxJacFor(c_dydt), neq, neqOde, ind, getSolve(0), (long unsigned)op->mxstep);
+    solver = new RxGRK4A(c_dydt, rxJacFor(c_dydt), neq, neqOde, op, ind, getSolve(0), (long unsigned)op->mxstep);
       solver->set_quiet(true);
       if (op->atol2 != NULL) solver->set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
       if (op->rtol2 != NULL) solver->set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
@@ -161,7 +161,7 @@ extern "C" void grk4a_solveWith1Pt(int *neq, double *yp, double *xp, double xout
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     if (neqOde > 0) {
-    RxGRK4A solver(dydt, rxJacFor(dydt), neq, neqOde, ind, yp, (long unsigned)op->mxstep);
+    RxGRK4A solver(dydt, rxJacFor(dydt), neq, neqOde, op, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
     if (op->atol2 != NULL) solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
     if (op->rtol2 != NULL) solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);

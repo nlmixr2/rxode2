@@ -6,6 +6,7 @@
 // When calc_jac_ is NULL the base class finite-difference Jacobian is used.
 
 #include "ode/ode_grk4a.h"
+#include "odeinter.h"
 
 class RxGRK4A : public ode::OdeGRK4A {
     t_dydt                  dydt_;
@@ -14,15 +15,17 @@ class RxGRK4A : public ode::OdeGRK4A {
     rx_solving_options_ind *ind_;
     double                  t_cur_;
     long unsigned           max_steps_;
+    rxSensBlk               blk_; // the model's block system (blk_.n == 0: dense)
 
 public:
     RxGRK4A(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
-             rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
+             const rx_solving_options *op, rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
         : ode::OdeGRK4A((unsigned long)neqOde),
           dydt_(dydt), calc_jac_(jac), full_neq_(full_neq), ind_(ind),
           t_cur_(0.0), max_steps_(max_steps)
     {
         set_sol_external(yp);
+        if (rxSensBlkSetup(blk_, op, neqOde)) set_sens_block(&blk_);
     }
 
 protected:
@@ -43,6 +46,12 @@ protected:
     }
 
     void ode_jac(double *solin, double **Jout) override {
+        if (blk_.n > 0) {
+            blk_.eval(calc_jac_, dydt_, full_neq_, t_cur_, dt_, solin, true);
+            for (int r = 0; r < blk_.n; r++)
+                std::copy(&blk_.J[(size_t)r * blk_.N], &blk_.J[(size_t)r * blk_.N] + blk_.n, Jout[r]);
+            return;
+        }
         if (calc_jac_ == NULL) {
             // finite-difference fallback from OdeBase::ode_jac
             OdeGRK4A::ode_jac(solin, Jout);

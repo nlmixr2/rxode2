@@ -3917,18 +3917,46 @@ rxSolveCacheEnv$.order <- character()
   paste0(sub(";$", "", .opt), ";")
 }
 
+#' Do the implicit methods need only the plain states' Jacobian of a model?
+#'
+#' @param mv model variables
+#' @return logical; the same rule as rxSensBlkSetup() in src/odeinter.h
+#' @noRd
+.rxJacPlainOnly <- function(mv) {
+  length(mv$sens) > 0L &&
+    isTRUE(mv$flags[["linCmtFlg"]] == 0L) &&
+    .Call(`_rxode2_rxSensBlockJac`, mv$state)
+}
+
+#' Text of a model without the statements that set a sensitivity state
+#'
+#' @param text normalized model text, one statement per line
+#' @return the text; the sensitivity states it still reads become parameters
+#' @noRd
+.rxJacDropSens <- function(text) {
+  .line <- strsplit(text, "\n", fixed = TRUE)[[1]]
+  .set <- "^\\s*((d/dt|f|F|alag|lag|rate|dur)\\(rx__sens_|rx__sens_[^=~<]*\\(0\\)\\s*[=~<])"
+  paste0(paste(.line[!grepl(.set, .line)], collapse = "\n"), "\n")
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
 #' only the state-by-state entries, as every Rosenbrock/implicit method needs.
 #'
+#' For a forward-sensitivity model the solvers need only the rows and columns
+#' of the plain states (src/sensBlock.h): the other lines are left out, and the
+#' symbolic work and the compile no longer grow with the sensitivities.
+#'
 #' @param object rxode2 model
+#' @param full the lines of the sensitivity states too (device code)
 #' @return list with the model `code` and the compiled model `obj`
 #' @noRd
 #' @author Matthew L. Fidler
-.rxJacStateModel <- function(object) {
+.rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
+  .plain <- !full && .rxJacPlainOnly(.mvCur)
   # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
   # but a solve integrates them: differentiate them under plain names
   .sens <- .mvCur$sens
@@ -3939,7 +3967,7 @@ rxSolveCacheEnv$.order <- character()
   }
   .tmp <- paste0(.base, seq_along(.sens))
   .ord <- order(-nchar(.sens))
-  .jacText <- .origText
+  .jacText <- if (.plain) .rxJacDropSens(.origText) else .origText
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
@@ -3953,6 +3981,9 @@ rxSolveCacheEnv$.order <- character()
   .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
   suppressMessages(.rxJacobian(.s, FALSE))
   .states <- .mvCur$state
+  if (.plain) {
+    .states <- setdiff(.states, .sens)
+  }
   .normCode <- .rxRestoreLiteralThetaEta(
     c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
     .mv$params
