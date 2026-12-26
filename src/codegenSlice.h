@@ -732,6 +732,18 @@ static inline void cslSetup(void) {
   if (_csl.ok && level >= 1) _cslLevel = level;
 }
 
+// Does a line of generated C read the dose history: tad(), tafd(), tlast(),
+// tfirst(), dose(), podo() and their other forms, or dosenum()
+static inline int cslReadsDoseHist(const char *s) {
+  static const char *hist[] = {"_tad", "_tafd", "_tlast", "_tfirst", "_dose", "_podo", "dosenum", NULL};
+  for (int k = 0; hist[k] != NULL; ++k) {
+    for (const char *p = strstr(s, hist[k]); p != NULL; p = strstr(p + 1, hist[k])) {
+      if (p == s || !(isalnum((unsigned char)p[-1]) || p[-1] == '_')) return 1;
+    }
+  }
+  return 0;
+}
+
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
 // state, or on a line that calls linCmt() or something impure, which may read
 // one?  States reach the generated functions through their preludes, so a
@@ -748,6 +760,9 @@ static inline int cslTypeReadsState(int t) {
   for (int i = 0; i < _csl.n; ++i) {
     // linCmt() reads the states of the linear compartments
     if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
+    // an alag() of the dose history is read again at the dose's data time too:
+    // the doses before it have only then arrived
+    if (w.keep[i] && t == ALAG && cslReadsDoseHist(sbPmDt.line[i])) return 1;
   }
   sbuf buf;
   sNull(&buf);
