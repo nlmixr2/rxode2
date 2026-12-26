@@ -463,6 +463,32 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double p4, double p5,
                              double ka);
 
+/* A model call linCmtB(...) goes through _rxLcBsw (codegen.c defines the model's linCmtB name
+   as a macro over it).  The second-order reads which1 = -20 (amount Hessian, which2 =
+   row*49 + k*7 + l) and -21 (concentration Hessian, which2 = k*7 + l) are served from the block
+   rxode2lincmt keeps for the individual's record: its first member (hessBlk, see linCmt.cpp)
+   points at the record's m amount Hessians (n*n each) then the concentration Hessian, so a
+   read is two loads.  The offset is compile-time arithmetic (shape and which2 are literals);
+   NA where the read has no entry, as the call form answers.  *inl (rxLcInlinePtr) is 0 when
+   the loaded rxode2lincmt has no such block: then the read is a call as well. */
+static inline __attribute__((always_inline)) int _rxLcBswOff(int ncmt, int oral0, int which1, int which2) {
+  const int m = ncmt + oral0, n = 2*ncmt + oral0;
+  const int k = (which2 % 49) / 7, l = which2 % 7;
+  if (which1 == -20) return (which2 >= 0 && which2 / 49 < m && k < n && l < n) ? (which2 / 49)*n*n + k + l*n : -1;
+  return (which2 >= 0 && which2 < 49 && k < n && l < n) ? m*n*n + k + l*n : -1;
+}
+static inline __attribute__((always_inline)) double _rxLcBsw(const int *inl, linCmtB_p fn, rx_solve *rx, int id,
+    double _t, int linCmt, int ncmt, int oral0, int which1, int which2, int trans,
+    double p1, double v1, double p2, double p3, double p4, double p5, double ka) {
+  if ((which1 == -20 || which1 == -21) && *inl) {
+    const int off = _rxLcBswOff(ncmt, oral0, which1, which2);
+    if (off < 0) return NA_REAL;
+    const double *const *h = (const double *const *)rx->subjects[id].linCmtBind;
+    return h == NULL ? NA_REAL : (*h)[off];
+  }
+  return fn(rx, id, _t, linCmt, ncmt, oral0, which1, which2, trans, p1, v1, p2, p3, p4, p5, ka);
+}
+
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
 // covariates only at the parameter positions p < nrd with rd[p] != 0
 typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
@@ -481,6 +507,8 @@ typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
 /* the number of registered hooks, read by a model at the end of every dydt (rxDydtForceNPtr) */
 typedef const int *_rxConstIntP;
 typedef _rxConstIntP (*_rxDydtForceNPtr_t)(void);
+/* whether second-order linCmtB() reads may be served without a call (_rxLcBsw) */
+typedef _rxConstIntP (*_rxLcInlinePtr_t)(void);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
 typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
