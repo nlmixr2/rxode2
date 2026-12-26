@@ -6073,6 +6073,10 @@ static int ssLagEarlierTwinsSkipped(rx_solving_options_ind *ind, int from,
 // the one linked to it when there is one; else, without links, companions
 // follow their records in order, so the k-th unlinked twin takes the k-th
 // unlinked match (#2619).  The search starts at the first co-timed twin.
+// etTrans() links every companion it expands for a lagged ss record, so a solve
+// of an event table reaches the unlinked ranks only for a record it left
+// unlinked; test-ss-modeled-dur-zero-mixed-2718.R asserts the link is present
+// (#2730).
 template <typename Match>
 static int ssLagFindCompanion(rx_solving_options_ind *ind, int ssIxds,
                               bool sameIi, Match match) {
