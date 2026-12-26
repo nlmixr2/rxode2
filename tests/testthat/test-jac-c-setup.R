@@ -125,4 +125,32 @@ rxTest({
     expect_true("df(a)/dy(rx__sens_a_BY_ETA_1___)=0;" %in% .df)
     expect_true("df(rx__sens_a_BY_ETA_1___)/dy(rx__sens_a_BY_ETA_1___)=-1;" %in% .df)
   })
+
+  test_that("the Jacobian lines share their subexpressions and give the same solve", {
+    ## a user variable with the prefix of the Jacobian's temporaries
+    .m <- rxode2({
+      rxJacShare <- 0.01
+      ke <- exp(lke + eta)
+      v <- 10 * exp(eta)
+      d/dt(depot) <- -ka * depot * (1 + rxJacShare * depot / (20 + depot))
+      d/dt(central) <- ka * depot * (1 + rxJacShare * depot / (20 + depot)) -
+        ke * central / (20 + central / v) - exp(lke + eta) * central / v
+      d/dt(rx__sens_central_BY_eta) <- -ke * central * exp(rxJacShare * central / v) / (20 + central / v)
+    })
+    .j <- .rxJacStateModel(.m)
+    expect_true(any(grepl("^rxJacShareX_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
+    .obj <- rxModelVars(.j$obj)
+    for (.n in c("params", "state", "lhs")) {
+      expect_identical(.obj[[.n]], rxModelVars(.m)[[.n]], label = .n)
+    }
+    .p <- c(lke = log(0.5), eta = 0.1, ka = 2)
+    .ev <- et(amt = 100) |> et(seq(0.5, 24, by = 0.5))
+    .ref <- rxSolve(.m, .p, .ev, method = "dop853", atol = 1e-12, rtol = 1e-12)
+    for (.meth in c("ros4", "radauiia5")) {
+      .r <- rxSolve(.m, .p, .ev, method = .meth, atol = 1e-10, rtol = 1e-10)
+      for (.s in rxModelVars(.m)$state) {
+        expect_equal(.r[[.s]], .ref[[.s]], tolerance = 1e-6, label = paste(.meth, .s))
+      }
+    }
+  })
 })

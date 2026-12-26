@@ -3886,6 +3886,36 @@ rxSolveCacheEnv$.order <- character()
   line
 }
 
+#' Jacobian lines with their common subexpressions written once
+#'
+#' The derivatives come out of symengine with every intermediate variable
+#' substituted, so entries repeat long texts and the C compiler's time grows
+#' much faster than the model.  rxOptExpr() reads the entries as ordinary
+#' assignments; its temporaries are renamed so they cannot meet the model's.
+#'
+#' @param df `df()/dy()` lines
+#' @param code text of the model the lines are appended to
+#' @return the temporaries and the `df()/dy()` lines, in evaluation order
+#' @noRd
+.rxJacShare <- function(df, code) {
+  if (length(df) == 0L) {
+    return(df)
+  }
+  .lhs <- sub("=.*", "", df)
+  .base <- "rxJacShare"
+  while (grepl(.base, code, fixed = TRUE)) {
+    .base <- paste0(.base, "X")
+  }
+  .text <- paste0(.base, "Line", seq_along(df), "=", sub("^[^=]*=", "", df), collapse = "\n")
+  .opt <- strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]]
+  .opt <- gsub("\\brx_expr_", paste0(.base, "_"), .opt)
+  .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
+  .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
+  .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
+  # rxOptExpr() ends its lines with ";" only for some texts
+  paste0(sub(";$", "", .opt), ";")
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
@@ -3912,17 +3942,28 @@ rxSolveCacheEnv$.order <- character()
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
-  .mv <- suppressMessages({
-    rxModelVars(rxode2::rxode2(.jacText, calcJac = TRUE))
-  })
+  # the df()/dy() lines straight from symengine: calcJac = TRUE would parse
+  # them unshared, which runs out of memory for large models
+  # quiet like rxode2() under suppressMessages(): the progress bar is printed from C
+  .silent <- .rxGetSilent()
+  on.exit(rxSetSilentErr(.silent), add = TRUE)
+  rxSetSilentErr(1L)
+  .mv <- suppressMessages(rxModelVars(.jacText))
+  .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
+  suppressMessages(.rxJacobian(.s, FALSE))
   .states <- .mvCur$state
-  .normCode <- strsplit(rxNorm(.mv), "\n")[[1]]
+  .normCode <- .rxRestoreLiteralThetaEta(
+    c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
+    .mv$params
+  )
+  .normCode <- unlist(strsplit(.normCode, "\n"))
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
   .origCode <- strsplit(.origText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
+  .df <- character(0)
 
   for (.line in .normCode) {
     if (grepl("^df\\(", .line)) {
@@ -3935,14 +3976,14 @@ rxSolveCacheEnv$.order <- character()
               stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
             }
           }
-          if (!(.line %in% .origCode) && !(.line %in% .fc)) {
-            .fc <- c(.fc, .line)
+          if (!(.line %in% .origCode)) {
+            .df <- c(.df, .line)
           }
         }
       }
     }
   }
-  .fc <- paste(.fc, collapse = "\n")
+  .fc <- paste(c(.fc, .rxJacShare(unique(.df), .origText)), collapse = "\n")
   .obj <- rxode2(.fc)
   # the caller binds it at once (a background build would read as not loaded)
   .rxCompileAsyncJoinModel(.obj)
