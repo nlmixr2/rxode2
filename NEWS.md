@@ -2249,6 +2249,11 @@
   own regimen.  The zero-duration check paired the records by amount and rank,
   which cannot tell equal amounts with different `ss` flags apart; it now
   finds the record's own start through its dose-row link (#2718).
+- Co-timed lagged `ss = 2` regimens into one compartment with a modeled
+  `rate()` or `dur()` and an `alag()` longer than `ii` now add up.  The later
+  record cancelled the infusions that started before its lagged start rather
+  than before its own record, dropping the earlier regimen's first pushed
+  infusion (#2725).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was
