@@ -14,6 +14,12 @@
 
 ## New features
 
+- The one-step adjoints (`dop853s`, ...) reverse a
+  step on the model's own small Jacobian also when some eta tangents were left
+  out of the model because they are zero; the blocks are declared with
+  `rxode2AdjPairSet(hess = 3)`, as for `liblsodaadj`. Steps of a modeled
+  infusion stay in that form too. Results agree to rounding.
+
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
@@ -160,14 +166,22 @@
 - `liblsodaadj` pair quadratures: a bolus whose lag time reads a direction now has its pair rows when an event of another kind lands at the same time (a bolus or replace record into another compartment, an infusion that starts or stops there); the moving-time term reads the states right before and after the bolus among the records at that time (nlmixr2/rxode2#2224).  Another event that moves at the same time, a multiply record and a reset still give `NA` pair rows.  A bolus whose bioavailability reads a covariate interpolated in time (linear, spline) under such a lag time also has its pair rows: the amount's derivatives are composed along the moving landing time from the time derivatives of its rows.  A steady-state dose into a compartment with a lag time has its pair rows from the period the first-order reversal records: from the state before the dose lands, the bolus at its landing time and the infusion on `[lag, lag + dur)` of the period; they were wrong for a lagged steady-state bolus or infusion (`ss = 1`), and a lagged `ss = 2` dose stays `NA`.
 - Minimal text of the `liblsodaadj` adjoint model: an expansion without `vjp` (`.rxAdjointExpand(jac = FALSE)`, reversed through the Jacobian companion) no longer carries the derivative tables (`F_X`, `F_p`, the dose, lag, rate and initial-condition blocks) as output lines.  They are rows of the companion (`jacComp$h2`, nonzero entries only), the one marker line is `rx__adjVjp_<np>_<spMask>__`, the rows only the observations read (outputs, initial values) sit in an `if` block of the companion that is switched on by the engine at the observations, and the engine fills the dense blocks its readers expect into a local buffer after each evaluation (a new layout, `adjoint = 2`, which only `liblsodaadj` accepts), so steady-state doses run on the same text.  Output seeds without pairs form a set's cover from the companion's output gradients (`rxode2AdjPairSet(nDir = 0, hess = 2)`).  Results are unchanged; the generated C is smaller and compiles faster.
 - One-step discrete-adjoint methods (`dop853s`, `dop5s`, `rk4s`, ... and the stiff `ros4s`, `radauiia5s`) take the same minimal text: `.rxAdjointExpand(jac = FALSE)` (stiff methods: `stiffSp = TRUE`) reversed through the Jacobian companion (layout `adjoint = 2`).  The derivative tables are rows of the companion (for the stiff methods the second-derivative rows dJ/dtheta and dJ/dy) and the engine fills the dense blocks its readers expect into a local buffer, with the reader `liblsodaadj` uses; the output lines of a 3-state / 2-eta stiff expansion drop from 1107 to 1, and a 5-state / 4-eta one from 19625 to 1 (about 67 MB of C is no longer generated).  Results are unchanged.
-- Also with `.rxOneStepCtl()` off: `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
+- `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
 
-- `.rxOneStepCtl(TRUE)` (off by default; with it off the drivers and step control are as before): the one-step methods follow the plain solvers' step control (`dop853s`: dop853's error combination, step limits, initial step and step keeper, so its trajectory equals `method = "dop853"` to round-off; `ros4s`: error-controlled steps instead of the fixed step; `radauiia5s` keeps the fixed step of `radauiia5`, `.rxOneStepCtl(3)` selects the error-controlled Radau estimate instead) and the reversal runs on the small blocks of `z = (x, dx/deta)`: one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped.
+- `ros4s` reverses error-controlled steps of `ros4` instead of fixed steps of 0.01 (`hmin`): its gradients follow
+  `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as
+  one that starts at 0.  `delay()` models keep the fixed step.
+- `.rxOneStepCtl()` is removed: each one-step method has one step control.  `dop853s` keeps its stability cap, which
+  dop853's own steps do not have and a reversal needs.
+- The reversal of the one-step methods always runs on the small blocks of `z = (x, dx/deta)` where the model has them:
+  one n x n factorisation per step for all blocks and cover sets, and entries that are zero at every step are skipped
+  (results equal to rounding).
 - The one-step discrete-adjoint methods (`dop853s`, `ros4s`, `radauiia5s`, ...) take the K sets of a seeded sweep as output seeds, as `liblsodaadj` does (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`): the cover and the explicit parameter terms of each set come from the Jacobian companion's output gradients at the observations (an expansion that carries its dense lhs, e.g. the stiff ones, reads only those rows from the companion).  `.rxAdjointSeeded(pairs = list(all = TRUE, seedCover = TRUE, outSeed = ))` without directions runs it; `.rxAdjointOneStepOutputSeeds()` reports the capability.  This lets nlmixr2est's `adjointGrad = TRUE` run the solver the user chose (dop853, ros4, radauiia5) forward and backward.
 - A modeled `alag()` alone (no modeled `f()`) now reaches the gradient of the one-step methods on a companion-only expansion: the bolus was recorded for the reversal only when the expansion had a bioavailability block, so the lag term of `dop853s`, `ros4s` and `radauiia5s` was silently zero (the dense expansion and `liblsodaadj` were right).
-- Faster seeded reversal of the one-step methods on a companion-only expansion with `.rxOneStepCtl(TRUE)` (results unchanged to round-off, bit-identical from three states up; the option off keeps the earlier drivers).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
+- Faster seeded reversal of the one-step methods on a companion-only expansion (results unchanged to round-off).  The stage Jacobians, dJ/dtheta and dJ/dy are the companion's value vectors read through its sparse entry lists: no dense `n(q+1) x n(q+1)` fill and no per-step block check (the block structure is checked once per subject from the entry list), a step's cover sets share one pass per stage (the explicit step reads each stage's Jacobian once for all sets, the Rosenbrock step solves the blocks of all sets together), a Rosenbrock step takes its df/dt transpose only where the forward carried the term, and the small block solves run inline instead of through four-by-four BLAS calls.  The seeded call on 20 subjects (tolerance 1e-6, one thread, CPU time) takes `dop853s` 34 / 54 / 56 ms (oral / warfarin / 5 states, 4 etas; it was 40 / 80 / 108) and `ros4s` 88 / 188 / 257 ms (168 / 682 / 1026), against 20 / 26 / 30 ms and 43 / 83 / 116 ms for one forward solve of the z model with the same plain method (about 20 ms of each of those is the `rxSolve` call itself).
+- The small-block reversal of the one-step methods also covers an infusion whose stop moves with a parameter (an eta in `f()` or `rate()`), which used the dense reversal before (#2734).
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -713,6 +727,23 @@
   the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
+
+- `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
+  stage of its error estimate was evaluated at the start of the step.
+- `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
+  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
+  inside the step, not on the branch before the switch (#3090).
+- `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
+  syntax error (#3092).
+- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
+  of `rk4`, ...) read the stages at the two ends of a step inside the step. With a right-hand side that switches on a
+  data record or an `mtime()` (`(t > m1)`) the step next to the switch mixed both sides, and the error was of first
+  order in the step.
+
+- `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
+  with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
+  solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
+  moving into other compartments, which made the solution wrong.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
@@ -1387,6 +1418,14 @@
   side of it, so the delay sensitivity is right when the right-hand side is
   nonlinear in the delayed state.  A replace or multiply record now jumps the
   delayed state there too, as it does in `cvodesadj` (#2344).
+- A composite adjoint method (`"dop853s+radauiia5s"`, ...) now transposes the
+  steps of a fully implicit secondary as implicit Runge-Kutta steps; it treated
+  them as explicit steps, so stiff gradients were wrong or `NaN`.  The stiff
+  steps of a Rosenbrock secondary (`"dop853s+ros4s"`) now include the forcing
+  of a modeled `rate()`, `dur()` or `f()` of an infusion, and a primary with
+  more than 16 stages (`"c108s+ros4s"`) no longer writes past its work array
+  (#2735).
+
 - The Radau adjoint fills (`radauiia5s` and the Radau steps of the composite
   methods) now read the state at a delayed dose arrival, and the delayed
   Jacobian of the anticipating term, at the step's start state `y_n`
@@ -1853,6 +1892,10 @@
 
 ### Solving
 
+- The generated Jacobian now zeroes the rows of a compartment switched off
+  (`evid = 2`, negative `cmt`) and of its sensitivities, as the model's
+  `d/dt()` already does, so `method = "ros4"` keeps its accuracy while a
+  compartment is off.
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
@@ -2785,6 +2828,21 @@
   initial state at every time (#1469).
 
 ### Adjoint sensitivities
+
+- `method = "liblsodaadj"` gives accurate sensitivities where a state sits at an equilibrium, such as the
+  derivative to a bioavailability of 0, a turnover state at its baseline, or a steady-state infusion lasting a
+  multiple of `ii`; before, they were wrong without a warning, because the error control did not limit the steps.
+  A subject with such a state is solved a second time with steps that a small displacement of the state controls;
+  a finite `hmax` is no longer needed (#3082).
+- The one-step adjoint methods with an error test (`ros4s`, `dop853s`, ...) always have a sensitivity in it, so their
+  error follows `atol` and `rtol` where a state sits at an equilibrium and its sensitivities move (a dose with `f() = 0`,
+  a turnover state at or near its baseline, a rate that is zero for a while, a steady-state infusion lasting a multiple
+  of `ii`); before, they were wrong without a warning.  A finite `hmax` is no longer needed.
+- The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: a model time now
+  keeps its place among the equations, its value written in the parameters and covariates.
+- The implicit methods (`radauiia5`, ...) read the end of an interval on its own side: a step that passed it by a rounding
+  error took the right-hand side after an `mtime()` switch there.
+- A forward solve kept for the `liblsodaadj` gradient (`rxode2AdjKeepCtl()`) is not reused at other covariate values.
 
 - The one-step `s` adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverse a steady-state dose into a compartment with a lag time, constant or modeled, shorter or longer than `ii` (#2218): an `ss = 1` or `ss = 2` bolus, and an `ss = 1` fixed-rate infusion shorter than `ii`.  Such a subject failed with a generic solver error and an `amt()` NA message; the doses a lag longer than `ii` brings after the record now also carry their bioavailability and lag terms.  The lagged infusions these methods do not reverse (`ss = 2`, a modeled rate, duration or bioavailability, or one as long as `ii`) stop the solve with an error that names the reason.  A modeled `rate()`/`dur()` `ss = 1` infusion is now reversed by `ros4s`, `radauiia5s` and the composite too, which refused it.
 - The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them); `cvodesadj`, `abs` and `liblsodaadj` reverse such records (#2252). A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.

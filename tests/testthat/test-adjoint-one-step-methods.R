@@ -6,7 +6,10 @@ test_that("the adjoint method map names the solver each plain method reverses", 
   expect_equal(.m$adjoint[.m$method == "radauiia5"], "radauiia5s")
   expect_equal(.m$adjoint[.m$method == "liblsoda"], "liblsodaadj")
   expect_true(all(.m$exact))
-  expect_equal(.m$steps[.m$method == "dop853"], "plain")
+  expect_equal(
+    .m$steps[match(c("ros4", "liblsoda", "dop853", "radauiia5"), .m$method)],
+    c("controlled", "plain", "controlled", "fixed")
+  )
   expect_true(.m$stiff[.m$method == "ros4"])
   expect_false(.m$stiff[.m$method == "dop853"])
   expect_true(.m$companion[.m$method %in% c("dop853", "ros4", "radauiia5", "liblsoda")] |> all())
