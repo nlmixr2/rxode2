@@ -40,9 +40,10 @@ list with \code{alagf} and \code{events}, or \code{NULL}.
 A bolus \verb{[y_j]} into a state read by \code{delay(y_j, T)} reaches the delayed
 lookup at \code{t = t_dose + alag_j + T}; when that time moves with \code{p} (through
 \code{T(p)} or a modeled \code{alag_j(p)}), the 1st-order sensitivity jumps there by
-\verb{[S_i] = -(d f_i/d delay(y_j,T)) * [y_j] * d(alag_j + T)/dp}, reproduced as a
-modeled bolus of \verb{[y_j]} on the sensitivity compartment with modeled lag
-\code{alag_j + T} and bioavailability \verb{-(d f_i/d delay)*d(alag_j + T)/dp*F_j}.
+\verb{[S_i] = -[f_i] * d(alag_j + T)/dp}, where \verb{[f_i]} is the jump in \code{f_i} as
+\code{delay(y_j, T)} jumps by \verb{[y_j]} (the secant when \code{f_i} is nonlinear in it);
+reproduced as a modeled bolus of \verb{[y_j]} on the sensitivity compartment with modeled lag
+\code{alag_j + T} and bioavailability \verb{-([f_i]/[y_j])*d(alag_j + T)/dp*F_j}.
 \code{.rxDelaySensJumpMap()} does the model-only symengine analysis (cached via
 \code{.rxDelaySensJumpMapCached()}); \code{.rxDelaySensJumpEvents()} rbinds the
 mirroring doses per solve; \code{.rxDelaySensJump()} does both.
