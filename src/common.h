@@ -64,6 +64,7 @@ struct lsoda_common_t {
 
 	int      ialth, ipup, nslp;
 	int      icount, irflag;
+	int      stiff; /* the method switch has found this problem stiff (read by opt->stiffRestart) */
 	int      imxer;
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,
