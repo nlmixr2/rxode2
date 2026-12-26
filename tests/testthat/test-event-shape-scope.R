@@ -36,14 +36,16 @@ rxTest({
     writeLines(.src, .c)
     .old <- setwd(.dir)
     on.exit(setwd(.old), add = TRUE)
-    .env <- paste0("PKG_CPPFLAGS=-I", shQuote(.inc))
-    .out <- suppressWarnings(system2(
-      file.path(R.home("bin"), "R"),
-      c("CMD", "SHLIB", "shapesh.c"),
-      env = .env,
-      stdout = TRUE,
-      stderr = TRUE
-    ))
+    # system2(env=) is not applied on Windows: set the variable for this process
+    .out <- withr::with_envvar(
+      c(PKG_CPPFLAGS = paste0("-I", shQuote(.inc))),
+      suppressWarnings(system2(
+        file.path(R.home("bin"), "R"),
+        c("CMD", "SHLIB", "shapesh.c"),
+        stdout = TRUE,
+        stderr = TRUE
+      ))
+    )
     .so <- file.path(.dir, paste0("shapesh", .Platform$dynlib.ext))
     if (!file.exists(.so)) {
       fail(paste(c("shapesh.c did not build:", .out), collapse = "\n"))
