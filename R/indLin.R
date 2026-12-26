@@ -531,11 +531,36 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
   # still moves within the step and still has to take the iterating driver.
   .cmtSe <- c(.statesSe, vapply(.rxLinCmt(.mv), .toSe, character(1), USE.NAMES = FALSE))
   .parSe <- vapply(unique(c(calcSens, calcSens2, calcSens3)), .toSe, character(1))
-  if (!is.null(.rxTlSensInfo(.env, .states, .parSe[calcSens]))) {
+  # tad()/tlast() of a dose moved by a modeled alag(): the forcing carries
+  # d(F)/d(tlast) times the dose-time slots the solver records (as
+  # .rxTlSensAugment() adds them to the ODE sensitivities)
+  .tl <- .rxTlSensInfo(.env, .states, .parSe[calcSens])
+  if (!is.null(.tl) && !is.null(calcSens3)) {
     stop(
-      "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
+      "third-order matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() ",
+      "of a dose with a modeled alag()",
       call. = FALSE
     )
+  }
+  # slot terms of forcing `.e` differentiated by p (first order); with `.q`, of
+  # the first-order forcing `.e` of p differentiated by q
+  .tlTerms <- function(.e, .p, .q = NULL) {
+    .add <- .zero
+    if (is.null(.tl)) {
+      return(.add)
+    }
+    .ip <- match(.p, calcSens) - 1L
+    for (.c in .tl$calls) {
+      if (is.null(.q)) {
+        .add <- .add + .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(.tl, .c, .ip)
+      } else {
+        .add <- .add +
+          .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(.tl, .c, match(.q, calcSens) - 1L) +
+          symengine::D(.e, .rxTlSym(.tl, .c, .ip)) *
+            .rxTlSym(.tl, .c, .ip, match(.q, calcSens2) - 1L, length(calcSens2))
+      }
+    }
+    .add
   }
 
   # 2. Split the system the way indLin() does: dX/dt = A.X + F(X), with A
@@ -755,7 +780,7 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
       if (.rxIndLinIsZero(.fi)) {
         next
       }
-      .g <- .rxIndLinExpand(.rxIndLinTotalD(.fi, .p, .states, .statesSe, .pSe), .cmtSe)
+      .g <- .rxIndLinExpand(.rxIndLinTotalD(.fi, .p, .states, .statesSe, .pSe) + .tlTerms(.fi, .p), .cmtSe)
       if (!.rxIndLinIsZero(.g)) {
         .code <- c(.code, paste0("indLin(", .S(.i), ") <- ", rxFromSE(.g)))
       }
@@ -823,7 +848,12 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
           if (.rxIndLinIsZero(.fi)) {
             next
           }
-          .g2 <- .rxIndLinExpand(.rxIndLinChainD(.fi, c(.p, .q), .states, .statesSe, c(.pSe, .qSe)), .cmtSe)
+          .g2 <- .rxIndLinChainD(.fi, c(.p, .q), .states, .statesSe, c(.pSe, .qSe))
+          if (!is.null(.tl)) {
+            .g1 <- .rxIndLinTotalD(.fi, .p, .states, .statesSe, .pSe) + .tlTerms(.fi, .p)
+            .g2 <- .rxIndLinTotalD(.g1, .q, .states, .statesSe, .qSe) + .tlTerms(.g1, .p, .q)
+          }
+          .g2 <- .rxIndLinExpand(.g2, .cmtSe)
           if (!.rxIndLinIsZero(.g2)) {
             .code <- c(.code, paste0("indLin(", .S2(.i), ") <- ", rxFromSE(.g2)))
           }

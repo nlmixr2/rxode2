@@ -70,6 +70,18 @@ rxIndLinState <- function(preferred = NULL) {
   assignInMyNamespace(".rxIndLinState", preferred)
 }
 
+# The states a factor of a matExp() term reads.  A dose-history call
+# (tad0(depot), tlast(), ...) counts as a state: its value moves within the step
+# and at the doses, so the term goes to the forcing (and the standalone parse
+# cannot read a compartment argument).
+.rxIndLinStatesOf <- function(x, states) {
+  if (grepl("(^|[^A-Za-z0-9._])(tad|tad0|tafd|tafd0|tlast|tlast0|tfirst|tfirst0)[(]", x)) {
+    return("rx__doseHistory__")
+  }
+  .pars <- rxModelVars(paste0("rx_expr=", x))$params
+  .pars[.pars %in% states]
+}
+
 .rxIndLinLine <- function(line, states, state0) {
   .tmp <- tryCatch(
     symengine::expand(line), ## Expand line; simplifies X^1->X etc
@@ -130,10 +142,7 @@ rxIndLinState <- function(preferred = NULL) {
       }
     }))
 
-    .curStates <- unlist(lapply(.mult, function(x) {
-      .pars <- rxModelVars(paste0("rx_expr=", x))$params
-      return(.pars[.pars %in% states])
-    }))
+    .curStates <- unlist(lapply(.mult, .rxIndLinStatesOf, states = states))
     ## The A matrix of a matExp() model has to be constant in the states --
     ## that is the premise of the matrix exponential, and it is what
     ## rxode2parseHandleEvid.h's jump code already assumes.  So a term only
@@ -162,10 +171,7 @@ rxIndLinState <- function(preferred = NULL) {
         } else {
           ## Whatever is left after dividing out the state still has to be
           ## state free to be a legal rate constant.
-          .otherStates <- unlist(lapply(.rest, function(x) {
-            .pars <- rxModelVars(paste0("rx_expr=", x))$params
-            return(.pars[.pars %in% states])
-          }))
+          .otherStates <- unlist(lapply(.rest, .rxIndLinStatesOf, states = states))
           if (length(.otherStates) > 0) {
             .addForcing(.mult)
           } else {
