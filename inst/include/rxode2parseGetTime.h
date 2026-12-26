@@ -305,15 +305,21 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   // The duration and f cannot depend on state values; f() and dur() are read
   // at the start's record, and alag() too with doseAtRecord
   int oldIdx = ind->idx;
-  ind->idx = getDoseRecordIdx(ind, idx);
+  int recIdx = getDoseRecordIdx(ind, idx);
+  ind->idx = recIdx;
   // the F-only / window-of-the-source copy (see updateRate()): f(), dur() and alag() are the source's; its own rate() is per unit raw amount
   int oCmt = ind->cmt;
   double iiS = getIi(ind, idx);
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->idx = recIdx;
+  rxStartHist hist;
+  int moved = started ? startHistShift(ind, laggedStart, t, &hist) : 0;
   amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
   dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
-  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  startHistRestore(ind, moved, &hist);
+  ind->idx = oldIdx;
   ind->cmt = oCmt;
   double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
   if (dur > 0) {
@@ -373,7 +379,8 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   // f() and rate() are read at the start's record, and alag() too with
   // doseAtRecord
   int oldIdx = ind->idx;
-  ind->idx = getDoseRecordIdx(ind, idx);
+  int recIdx = getDoseRecordIdx(ind, idx);
+  ind->idx = recIdx;
   double dur, rate, amt;
   // the F-only copy of a modeled-rate infusion (an adjoint tangent for an eta in f(), ii <= -2, -(source compartment + 1)): its window is the
   // source's, so f(), rate() and alag() are read for the source compartment
@@ -381,11 +388,16 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   double iiS = getIi(ind, idx);
   bool win = rxIiFOnly(iiS);
   if (win) ind->cmt = rxIiSrc(iiS);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->idx = recIdx;
+  rxStartHist hist;
+  int moved = started ? startHistShift(ind, laggedStart, t, &hist) : 0;
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
   rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
+  startHistRestore(ind, moved, &hist);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
-  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->idx = oldIdx;
   ind->cmt = oCmt;
   // the infusion rate of the record: the copy's own rate() over the source's window
   double rateT = win ? updateRateWinRate(ind, oCmt, iiS, amt, t, yp) : rate;

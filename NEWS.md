@@ -2173,6 +2173,11 @@
   record, as the other methods do.  They integrated through observations
   without handling them, so a lag that reads the state at its dose's data
   time could read the state of an earlier record.
+- A lagged modeled `rate()`/`dur()` read `tad0()` (and the first dose's
+  `tafd0()`) as minus the lag at its start, since its own dose was already in
+  the history at the lagged time.  They now read 0 there, as without a lag, in
+  the solve and its event sensitivities; a `dur()` that is 0 once the dose is
+  in the history no longer fails with `Duration is zero/negative` (#2630).
 
 ### Steady state
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
