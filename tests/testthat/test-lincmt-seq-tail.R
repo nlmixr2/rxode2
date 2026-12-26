@@ -20,7 +20,7 @@ rxTest({
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", ...)
   }
 
-  test_that("the window+tail evaluator matches reverse mode on every config", {
+  test_that("the kernel matches reverse mode on every config", {
     for (cfg in list(c(1L, 0L), c(1L, 1L), c(2L, 0L), c(2L, 1L), c(3L, 0L), c(3L, 1L))) {
       ncmt <- cfg[1]
       oral0 <- cfg[2]
@@ -34,18 +34,13 @@ rxTest({
         tl <- .solve(m, ncmt, oral0, ev, linCmtSensType = "AD")
         st <- .linCmtTestStats()
         expect_true(.cmp(tl, ref) < 1e-6)
-        expect_true(st[["seqTailRows"]] > 0L)
-        expect_equal(st[["seqFullRows"]], 0L)
-        if (k == 1L) {
-          # a fresh shape refills the window; the k = 3 rerun of the same
-          # config reuses it (same theta), so windows can legitimately be 0
-          expect_true(st[["windows"]] >= 1L)
-        }
+        # the one kernel solves the rows with all directions in one forward pass
+        expect_true(st[["dualRows"]] > 0L)
       }
     }
   })
 
-  test_that("steady-state rows fall back to the full evaluator, exactly", {
+  test_that("steady-state rows are solved by the same kernel and match reverse mode", {
     m <- .linCmtTestModel(2L, 0L, 0:2)
     ev <- .linCmtTestEvSs()
     ref <- .solve(m, 2L, 0L, ev, linCmtSensType = "ADr")
@@ -53,13 +48,10 @@ rxTest({
     tl <- .solve(m, 2L, 0L, ev, linCmtSensType = "AD")
     st <- .linCmtTestStats()
     expect_true(.cmp(tl, ref) < 1e-6)
-    # the ss=1/ss=2 dose rows use the unfactored SS kernels (full path);
-    # the ordinary rows still take the tail
-    expect_true(st[["seqFullRows"]] > 0L)
-    expect_true(st[["seqTailRows"]] > 0L)
+    expect_true(st[["dualRows"]] > 0L)
   })
 
-  test_that("a model reading raw Jacobian rows gets the full block", {
+  test_that("a model reading raw Jacobian rows gets the full block from the kernel", {
     args <- "rx__PTR__, t, 1, 2, 1, %d, %d, 1, cl, v, q, vp, q2, vp2, ka"
     m <- suppressWarnings(rxode2(paste(c(
       sprintf("cp=linCmtB(%s)", sprintf(args, -1L, -1L)),
@@ -85,7 +77,7 @@ rxTest({
     tl <- .solve(m, 2L, 1L, ev, linCmtSensType = "AD")
     st <- .linCmtTestStats()
     expect_true(.cmpRaw(tl, ref) < 1e-6)
-    expect_true(st[["seqTailRows"]] > 0L)
+    expect_true(st[["dualRows"]] > 0L)
   })
 
   test_that("several linCmtB(-1, -1) calls per row agree with reverse mode", {
@@ -115,7 +107,7 @@ rxTest({
     invisible(.linCmtTestStats())
     tl <- rxSolve(lin, params = params, events = ev, linCmtSensType = "AD", returnType = "data.frame")
     st <- .linCmtTestStats()
-    expect_true(st[["seqTailRows"]] > 0L)
+    expect_true(st[["dualRows"]] > 0L)
     for (cc in c("rx_pred_", "s1", "s2", "s3", "rx_r_")) {
       expect_equal(tl[[cc]], ref[[cc]], tolerance = 1e-6)
     }
