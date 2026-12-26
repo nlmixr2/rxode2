@@ -48,6 +48,198 @@ rxTest({
     expect_equal(unname(rxModelVars(.m)$flags[["hasDelay"]]), 1L)
   })
 
+  test_that("delay() at a dose's breaking point: f() pre-dose, outputs post-dose (#2754)", {
+    ## at t = t_dose + T the dose modifiers (f(), alag(), ...) read the value
+    ## just before the dose; outputs and the ODE read the value after it
+    ## (at the history start, the pre-history; see #1140)
+    .f <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, tau)
+        dl <- delay(y, tau)
+        ddl <- rxDelayD(y, tau)
+        ddl2 <- rxDelayD2(y, tau)
+      })
+    }
+    .pre <- 100 * exp(-0.3 * 4)
+    .post <- .pre + 100
+    ## ros4, dop5 and bs overshoot the dose time and interpolate back
+    for (.m in c("dop853", "dop853+ros4", "ros4", "dop5", "bs", "liblsoda")) {
+      for (.tau in c(2, 0.7)) {
+        .e <- et(amt = 100, time = 0, cmt = "y") |>
+          et(amt = 100, time = 4, cmt = "y") |>
+          et(amt = 1, time = 4 + .tau, cmt = "y2") |>
+          et(c(.tau + 1, .tau + 4, .tau + 4.5))
+        .s <- rxSolve(.f, .e, params = c(tau = .tau), method = .m, returnType = "data.frame")
+        expect_equal(.s$dl[2], .post, tolerance = 1e-6, info = .m)
+        expect_equal(.s$ddl[2], -0.3 * .post, tolerance = 1e-5, info = .m)
+        expect_equal(.s$ddl2[2], 0.09 * .post, tolerance = 5e-3, info = .m)
+        expect_equal(.s$dl[3], .post * exp(-0.3 * 0.5), tolerance = 1e-6, info = .m)
+        expect_equal(.s$y2[3], .pre, tolerance = 1e-6, info = .m)
+      }
+    }
+    .g <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, tau)
+      })
+    }
+    ## alag(), dur() and rxDelayD() in f() read the pre-dose side as well
+    .gm <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        d/dt(y3) <- 0
+        d/dt(y4) <- 0
+        alag(y2) <- delay(y, 2) / 100
+        dur(y3) <- delay(y, 2) / 100
+        f(y4) <- -rxDelayD(y, 2)
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2") |>
+      et(amt = 1, time = 6, cmt = "y3", rate = -2) |>
+      et(amt = 1, time = 6, cmt = "y4") |>
+      et(6.5)
+    .s <- rxSolve(.gm, .e, returnType = "data.frame")
+    expect_equal(.s$y2, 1)
+    expect_equal(.s$y3, 1, tolerance = 1e-6)
+    expect_equal(.s$y4, 0.3 * .pre, tolerance = 1e-5)
+    ## rate(): the value that starts an infusion is read pre-dose; a running
+    ## infusion's re-read at a record holds from it on, post-dose like the ODE
+    .gr <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        rate(y2) <- delay(y, 2) + 1
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2", rate = -1) |>
+      et(6.02)
+    .s <- rxSolve(.gr, .e, returnType = "data.frame")
+    expect_equal(.s$y2, (.pre + 1) * 0.02, tolerance = 1e-4)
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1000, time = 3, cmt = "y2", rate = -1) |>
+      et(c(6, 7))
+    .s <- rxSolve(.gr, .e, returnType = "data.frame")
+    expect_equal(diff(.s$y2), .post + 1, tolerance = 1e-4)
+    ## nonmem: the value read at a record holds over the interval it ends
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1000, time = 3, cmt = "y2", rate = -1) |>
+      et(c(5, 6, 7))
+    .s <- rxSolve(.gr, .e, nonmem = TRUE, returnType = "data.frame")
+    expect_equal(.s$y2[2] - .s$y2[1], .pre + 1, tolerance = 1e-4)
+    ## a first dose off time zero, read through a rounded t - T
+    .e <- et(amt = 100, time = 0.1, cmt = "y") |>
+      et(amt = 1, time = 0.1 + 0.2, cmt = "y2") |>
+      et(0.5)
+    .s <- rxSolve(.g, .e, params = c(tau = 0.2), returnType = "data.frame")
+    expect_equal(.s$y2, 0)
+    ## a long delay: t - T rounds on the scale of T, not of t - T
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 0.2, cmt = "y") |>
+      et(amt = 1, time = 10000.2, cmt = "y2") |>
+      et(10001)
+    .s <- rxSolve(.g, .e, params = c(tau = 10000), returnType = "data.frame")
+    expect_equal(.s$y2, 100 * exp(-0.3 * 0.2), tolerance = 1e-6)
+    ## a past() pre-history read earlier in f() leaves the later delay() on
+    ## the pre-dose side
+    .gp <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, 50) + delay(y, 2)
+        past(y, 50) <- 0
+      })
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |>
+      et(amt = 100, time = 4, cmt = "y") |>
+      et(amt = 1, time = 6, cmt = "y2") |>
+      et(7)
+    .s <- rxSolve(.gp, .e, returnType = "data.frame")
+    expect_equal(.s$y2, .pre, tolerance = 1e-6)
+    ## steady state: dose times inside the periodic history and after it
+    .trough <- 100 * exp(-0.3 * 24) / (1 - exp(-0.3 * 24))
+    for (.m in c("dop853", "ros4")) {
+      for (.tau in c(24, 36, 48, 60)) {
+        .t2 <- c(.tau - 24, .tau + 24)
+        .t2 <- .t2[.t2 > 0]
+        .e <- et(amt = 100, time = 0, cmt = "y", ss = 1, ii = 24, addl = 4) |>
+          et(amt = 1, time = .t2, cmt = "y2") |>
+          et(120)
+        .s <- rxSolve(.g, .e, params = c(tau = .tau), method = .m, returnType = "data.frame")
+        expect_equal(.s$y2, length(.t2) * .trough, tolerance = 1e-5, info = paste(.m, .tau))
+      }
+    }
+    ## an interval that binary floating point does not hold exactly: f() reads
+    ## the trough, an output the peak, at a copy's dose time
+    .gs <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(y2) <- 0
+        f(y2) <- delay(y, 1.4)
+        dl <- delay(y, 1.4)
+      })
+    }
+    .tr7 <- 100 * exp(-0.21) / (1 - exp(-0.21))
+    .e <- et(amt = 100, time = 0.3, cmt = "y", ss = 1, ii = 0.7, addl = 4) |>
+      et(amt = 1, time = 1, cmt = "y2") |>
+      et(c(1, 1.05))
+    for (.m in c("dop853", "ros4")) {
+      .s <- rxSolve(.gs, .e, method = .m, returnType = "data.frame")
+      expect_equal(.s$dl[1], .tr7 + 100, tolerance = 1e-5, info = .m)
+      expect_equal(.s$y2[2], .tr7, tolerance = 1e-5, info = .m)
+    }
+    ## the ODE right-hand side reads the post-dose side: a step starting on
+    ## the breaking point integrates the delayed dose (not stepped over)
+    .h <- function() {
+      ini({
+        k <- 0.3
+      })
+      model({
+        d/dt(y) <- -k * y
+        d/dt(z) <- delay(y, tau)
+      })
+    }
+    .e <- et(amt = 100, time = -2000, cmt = "y") |>
+      et(amt = 100, time = -1000, cmt = "y") |>
+      et(c(0, 5))
+    for (.m in c("dop853", "ros4", "rk4s", "ab")) {
+      .s <- suppressWarnings(rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame"))
+      expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
+    }
+    .e <- et(amt = 100, time = 0, cmt = "y") |> et(c(1000, 1005))
+    for (.m in c("dop853", "ros4")) {
+      .s <- rxSolve(.h, .e, params = c(tau = 1000), method = .m, returnType = "data.frame")
+      expect_equal(diff(.s$z), 100 / 0.3 * (1 - exp(-1.5)), tolerance = 1e-4, info = .m)
+    }
+  })
+
   test_that("delay()'s first argument must be an ODE state, not a parameter", {
     ## delay() interpolates the dense history of a differential state, so its
     ## first argument must have a d/dt() defined.  Passing a parameter

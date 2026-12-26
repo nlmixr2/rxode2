@@ -1545,7 +1545,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
-              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=5;\n  (void)%s;\n",
+              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=%d;\n  (void)%s;\n",
               _esDesc, prefix, _esFun,  _esBuf,
               // read at the dose record when rxEsLag()/rxEsRec() ask (_rxFlag 15) or at the
               // start/stop of a modeled infusion (whI EVIDF_MODEL_DUR_OFF 6 .. EVIDF_MODEL_RATE_ON 9)
@@ -1563,6 +1563,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               "      _esFRaw = _ind->ix[_ind->idx] - ((_ind->whI == 6 || _ind->whI == 7) ? 1 : 0);\n"
               "  }\n"
               "  (void)_esFRaw;\n" : "",
+              // dMt differentiates mtime() (8) and dLagJac the right-hand side
+              // (12): they read delay() on the side mtime()/dydt() do; the
+              // dose-modifier derivatives (5) read the pre-dose side
+              (show_ode == ode_dMt) ? 8 : ((show_ode == ode_dLagJac) ? 12 : 5),
               _esBuf);
     } else {
       _ckFnAt = sbOut.o;

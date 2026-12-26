@@ -99,7 +99,11 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
   ind->lagParent = getAddlParentPosition(ind) + 1;
   int ni0 = ind->_newind;
   ind->_newind = getLagNewind(ind);
+  // the generated Lag() sets _rxFlag (5); keep the caller's, which picks the
+  // side of its later delay() reads (#2754)
+  int flag0 = ind->_rxFlag;
   double ret = ind->fns->lag(id, cmt, time, y);
+  ind->_rxFlag = flag0;
   ind->_newind = ni0;
   ind->lagParent = 0;
   if (ISNA(ret)) {
@@ -117,7 +121,9 @@ static inline double getRate(rx_solving_options_ind *ind, int id, int cmt, doubl
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(t);
   if (ind->fns == NULL || ind->fns->rate == NULL) return 0.0;
+  int flag0 = ind->_rxFlag;  // Rate() sets 6; keep the caller's (see getLag())
   double ret = ind->fns->rate(id, cmt, dose, t, y);
+  ind->_rxFlag = flag0;
   if (ISNA(ret)){
     int newBadSolve = 1;
 #pragma omp atomic write
@@ -134,7 +140,9 @@ static inline double getDur(rx_solving_options_ind *ind, int id, int cmt, double
   returnBadTime(t);
   if (ISNA(t)) return t;
   if (ind->fns == NULL || ind->fns->dur == NULL) return 0.0;
+  int flag0 = ind->_rxFlag;  // Dur() sets 7; keep the caller's (see getLag())
   double ret = ind->fns->dur(id, cmt, dose, t, y);
+  ind->_rxFlag = flag0;
   if (ISNA(ret)){
     int newBadSolve = 1;
 #pragma omp atomic write
@@ -506,17 +514,43 @@ static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int 
   return rate;
 }
 
+// Clock nudge for a re-read of a running infusion's rate()/dur() after its
+// start, when the value holds from the record on: a delay() read exactly at a
+// dose's breaking point takes the post-dose side (the ODE's), not the pre-dose
+// side rate() reads when it defines a dose (#2754).  With nonmem the value
+// holds over the interval the record ends and keeps the pre-dose side; at the
+// infusion's start it reads as the dose did.  Well above that side's rounding
+// allowance (_rxDelayTol()).
+static inline double modeledRereadDelaySide(rx_solving_options_ind *ind, double t,
+                                            double tStart) {
+  if (!ind->delayHistOn || isSameTime(t, tStart)) return 0.0;
+  return 256.0 * DBL_EPSILON *
+    fmax(1.0, fmax(fabs(t + ind->delayTOff), ind->delayMaxT));
+}
+
 // re-reads the rate of the infusion started by raw
 // record `on` from the data record at sorted position j and moves its end so
 // the remaining amount is kept.  Returns 1 when moved, 0 when unchanged, -1 on
 // a non-positive rate.
-static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt,
+static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, int cmt, int fwd,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
   int oldIdx = ind->idx;
   ind->idx = j;
-  double rNew = getRate(ind, ind->id, cmt, ind->dose[on],
-                        ind->timeThread[ind->ix[j]], yp);
+  double tRead = ind->timeThread[ind->ix[j]];
+  double side = fwd ? modeledRereadDelaySide(ind, tRead, ind->timeThread[on]) : 0.0;
+  ind->delayTOff += side;
+  double rNew = getRate(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+  ind->delayTOff -= side;
+  if (side > 0.0) {
+    // the read learned a longer delay: redo it with the nudge sized for it
+    double side2 = modeledRereadDelaySide(ind, tRead, ind->timeThread[on]);
+    if (side2 > side) {
+      ind->delayTOff += side2;
+      rNew = getRate(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+      ind->delayTOff -= side2;
+    }
+  }
   ind->idx = oldIdx;
   if (!(rNew > 0)) {
     if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
@@ -534,13 +568,25 @@ static inline int modeledRereadRate(rx_solving_options_ind *ind, int j, int on, 
 // data record at sorted position j: it now ends at its start plus the new
 // duration, delivering what is left evenly, or stops now, delivering no more,
 // when that end is not after tNow.  Returns like modeledRereadRate().
-static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, int cmt,
+static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, int cmt, int fwd,
                                    double rOld, double tNow, double *yp,
                                    double *InfusionRate) {
   int oldIdx = ind->idx;
   ind->idx = j;
-  double dNew = getDur(ind, ind->id, cmt, ind->dose[on],
-                       ind->timeThread[ind->ix[j]], yp);
+  double tRead = ind->timeThread[ind->ix[j]];
+  double side = fwd ? modeledRereadDelaySide(ind, tRead, ind->timeThread[on]) : 0.0;
+  ind->delayTOff += side;
+  double dNew = getDur(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+  ind->delayTOff -= side;
+  if (side > 0.0) {
+    // the read learned a longer delay: redo it with the nudge sized for it
+    double side2 = modeledRereadDelaySide(ind, tRead, ind->timeThread[on]);
+    if (side2 > side) {
+      ind->delayTOff += side2;
+      dNew = getDur(ind, ind->id, cmt, ind->dose[on], tRead, yp);
+      ind->delayTOff -= side2;
+    }
+  }
   ind->idx = oldIdx;
   if (ISNA(dNew)) return -1;
   if (dNew < 0) {
@@ -565,14 +611,14 @@ static inline int modeledRereadDur(rx_solving_options_ind *ind, int j, int on, i
 
 // re-reads the modeled infusion of the given kind from the data record at
 // sorted position j (-1 when there is none)
-static inline int modeledReread(rx_solving_options_ind *ind, int kind, int j, int on,
+static inline int modeledReread(rx_solving_options_ind *ind, int kind, int j, int on, int fwd,
                                 int cmt, double rOld, double tNow, double *yp,
                                 double *InfusionRate) {
   if (j < 0) return -1;
   if (kind == MODELED_RATE) {
-    return modeledRereadRate(ind, j, on, cmt, rOld, tNow, yp, InfusionRate);
+    return modeledRereadRate(ind, j, on, cmt, fwd, rOld, tNow, yp, InfusionRate);
   }
-  return modeledRereadDur(ind, j, on, cmt, rOld, tNow, yp, InfusionRate);
+  return modeledRereadDur(ind, j, on, cmt, fwd, rOld, tNow, yp, InfusionRate);
 }
 
 // whether modeled infusions of the given kind are re-read
@@ -660,7 +706,9 @@ static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
     double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
     if (rOld == 0.0) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
-    int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
+    // the value read holds forward (LOCF) unless nonmem, where it holds back
+    int moved = modeledReread(ind, kind, j, on, !rx->nonmem, cmt, rOld, tNow, yp,
+                              InfusionRate);
     if (moved < 0) return ret;
     ret |= moved;
   }

@@ -403,7 +403,10 @@ static inline int syncIdx(rx_solving_options_ind *ind) {
 static inline double getAmtNoFlag(rx_solving_options_ind *ind, int id, int cmt,
                                   double dose, double t, double *y) {
   if (ind->fns->f == NULL) return dose;
-  return ind->fns->f(id, cmt, dose, t, y);
+  int flag0 = ind->_rxFlag;  // F() sets 4; keep the caller's (see getLag())
+  double ret = ind->fns->f(id, cmt, dose, t, y);
+  ind->_rxFlag = flag0;
+  return ret;
 }
 
 static inline double getAmt(rx_solving_options_ind *ind, int id, int cmt,
