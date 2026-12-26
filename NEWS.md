@@ -1867,6 +1867,14 @@
   `f(depot) <- 1 + 0.5*dosenum()` gave every fixed-rate dose `F = 1`
   (#2508).
 
+- With `addlKeepsCov = TRUE`, an `alag()` that reads the dose history
+  (`tad()`, `tafd()`, `tlast()`, `tfirst()`, `dose()`, `podo()`, `dosenum()`,
+  `transit()`), another record (`lag()`, `lead()`, `diff()`, `first()`,
+  `last()`), `amt` or an `if`/`else` assignment is treated like one that reads
+  a state: the solve stops at each lagged dose's data time and evaluates the
+  lag there.  Without an observation at that time it kept the value computed
+  when the doses were sorted (#1965).
+
 - A subject whose observations all fell close together right after a late or
   steady-state dose (for example a lagged `ss = 1` dose with no record after
   the lagged dose time) failed with `could not solve the system`: the default
