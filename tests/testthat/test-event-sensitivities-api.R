@@ -68,8 +68,8 @@ rxTest({
     var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
-    # hold an external pointer with a NULL address here)
-    .rxReserved <- c(140:142, 149:150)
+    # hold an external pointer with a NULL address here); 153, 155 and 156 are found by name, not read by index
+    .rxReserved <- c(140:142, 153, 155:156)
     expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
     .stem <- function(x) {

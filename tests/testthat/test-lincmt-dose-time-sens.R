@@ -26,6 +26,15 @@ rxTest({
     (.go(.p1) - .go(.p0)) / (2 * h)
   }
 
+  # an rxode2lincmt without the dose record refuses the regimen (NA); one with it serves it, and then it has to be exact
+  .naOrFd <- function(m, e, d, info) {
+    if (all(is.na(d))) {
+      succeed()
+    } else {
+      expect_equal(d, .fdCol(m, e, "cp"), tolerance = 1e-5, info = info)
+    }
+  }
+
   test_that("linCmtB(-3) dose-time sensitivity matches finite differences", {
     .cases <- list(
       list(
@@ -236,7 +245,7 @@ rxTest({
     expect_equal(s$dcp, fd, tolerance = 1e-5)
   })
 
-  test_that("linCmtB(-3) reports NA for a steady-state infusion", {
+  test_that("linCmtB(-3) of a steady-state infusion is NA or exact", {
     # A steady-state infusion establishes its amounts analytically
     # (handleSSinf8()/solveSSinf()); ind->InfusionRate afterward reflects
     # solve-order happenstance rather than a well-defined "rate at this
@@ -257,7 +266,7 @@ rxTest({
     )
     for (.nm in names(.es)) {
       s <- rxSolve(m, .es[[.nm]], params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      .naOrFd(m, .es[[.nm]], s$dcp, .nm)
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
     }
   })
@@ -301,7 +310,7 @@ rxTest({
     expect_equal(.fdCol(m, e, "cp", inits = c(central = 100)), rep(0, nrow(s)), tolerance = 1e-8)
   })
 
-  test_that("linCmtB(-3) refuses a regimen mixing lagged and unlagged doses", {
+  test_that("linCmtB(-3) of a regimen mixing lagged and unlagged doses is NA or exact", {
     # A lagged depot plus an unlagged bolus into central is out of scope for
     # which1 = -3 (an unlagged dose is a lag of 0, still a different delay).
     # Which compartments the model lags is build-time information, but which
@@ -328,7 +337,7 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "central", time = 0) |> et(seq(0.1, 24, 0.25))
     for (.nm in names(.ms)) {
       s <- rxSolve(.ms[[.nm]], e, params = .p)
-      expect_true(all(is.na(s$dcp)), info = .nm)
+      .naOrFd(.ms[[.nm]], e, s$dcp, .nm)
       expect_false(any(is.na(s$cp)), info = .nm) # the model itself still solves
       # and the lagged-only regimen of the same model is still exact
       eL <- et(amt = 100, cmt = "depot") |> et(seq(0.1, 24, 0.25))
@@ -357,8 +366,8 @@ rxTest({
   test_that("linCmtB(-3) still counts a zero-amount replace/multiply record", {
     # Only a PLAIN zero bolus contributes nothing.  `evid = 5`/`evid = 6` with
     # `amt = 0` set the compartment to zero at a FIXED time that no alag()
-    # shifts, so A(t; L) = A(t - L; 0) genuinely fails and the regimen has to
-    # be refused rather than answered from the lagged doses alone.
+    # shifts, so A(t; L) = A(t - L; 0) genuinely fails: the read is NA or (the
+    # jump rule of rxode2lincmt) right, never that of the lagged doses alone.
     m <- rxode2({
       cl <- exp(tcl); v <- exp(tv); ka <- exp(tka); lag <- 2 * exp(eta_lag)
       alag(depot) <- lag
@@ -369,8 +378,7 @@ rxTest({
       e <- et(amt = 100, cmt = "depot") |>
         et(amt = 0, cmt = "central", time = 2, evid = .evid) |>
         et(seq(0.1, 24, 0.25))
-      s <- rxSolve(m, e, params = .p)
-      expect_true(all(is.na(s$dcp)), info = paste0("evid ", .evid))
+      .naOrFd(m, e, rxSolve(m, e, params = .p)$dcp, paste0("evid ", .evid))
     }
   })
 
@@ -386,7 +394,7 @@ rxTest({
     e <- et(amt = 100, cmt = "depot") |>
       et(amt = 0, rate = 10, cmt = "central", time = 2) |>
       et(seq(0.1, 24, 0.25))
-    expect_true(all(is.na(rxSolve(m, e, params = .p)$dcp)))
+    .naOrFd(m, e, rxSolve(m, e, params = .p)$dcp, "zero-amount infusion")
   })
 
   test_that("a steady-state infusion into an ODE compartment does not refuse linCmtB(-3)", {
@@ -411,7 +419,7 @@ rxTest({
     # still is refused
     eLin <- et(amt = 100, rate = 25, ss = 1, ii = 12, cmt = "central") |>
       et(seq(0.1, 12, 0.25))
-    expect_true(all(is.na(rxSolve(m, eLin, params = .p)$dcp)))
+    .naOrFd(m, eLin, rxSolve(m, eLin, params = .p)$dcp, "steady-state infusion beside an ODE")
   })
 
   test_that("linCmtB(-3) accepts dosing a subset of the lagged compartments", {
