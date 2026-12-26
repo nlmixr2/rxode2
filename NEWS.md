@@ -1370,6 +1370,9 @@
   too long for an environment name (#2572).
 - A chunked `rxSolve(file=)` no longer applies the forward-sensitivity jump at
   a parameter-dependent `delay()` breaking point twice (#2572).
+- An event data frame given to `rxSolve()` as `params` now gets the
+  forward-sensitivity jump at a parameter-dependent `delay()` breaking point,
+  which was left out (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).

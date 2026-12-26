@@ -4700,6 +4700,16 @@ rxSolve.default <- function(
     # .rxDelaySensAugment; here we add the doses that activate them).  Gated on the
     # model actually carrying rx__sens_* compartments, and a no-op unless a delay
     # duration depends on a sensitivity parameter (.rxDelaySensJump returns NULL).
+    if (
+      rxIs(params, "event.data.frame") &&
+        (is.null(events) || !rxIs(events, "event.data.frame")) &&
+        any(startsWith(rxModelVars(object)$state, "rx__sens_"))
+    ) {
+      # an event data frame given as params is the event table: mirror its doses too
+      .tmp <- events
+      events <- .eventsUnmirrored <- params
+      params <- .tmp
+    }
     if (!is.null(events)) {
       .eventsPreJump <- events
       # cheap gate: the jump alag() lines exist only for a param-dependent delay
