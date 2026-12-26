@@ -378,10 +378,18 @@ typedef struct pkTimeClock {
   int ode; // a line of the equations moves
 } pkTimeClock;
 
+// Does line s read one of them (the variable it assigns is no read)?
 static inline int pkTimeClockReads(pkTimeClock *k, const char *s) {
-  int pos = 0, len = 0, b;
+  int pos = 0, len = 0, b, skip = 0;
+  if ((b = pkTimeLhs(s, &pos)) > 0) pos += b;
   while ((b = pkTimeNextId(s, &pos, &len)) >= 0) {
-    if (pkTimeMoves(s + b, len, k->hist) || pkTimeHasVar(&k->d, s + b, len)) return 1;
+    if (skip > 0) {
+      skip--;
+    } else if (pkTimeMoves(s + b, len, k->hist) || pkTimeHasVar(&k->d, s + b, len)) {
+      return 1;
+    } else if (len >= 8 && !strncmp("_rxDelay", s + b, 8)) {
+      skip = 3; // _rxDelay(_ind, state, t, T): this t is not a read of the model
+    }
   }
   return 0;
 }

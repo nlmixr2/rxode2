@@ -75,4 +75,12 @@ rxTest({
       }
     }
   })
+
+  test_that("delay() does not read the clock: the forward sensitivities stay", {
+    .m <- .txt("1 + 0.1*delay(cent, 2)/(1 + delay(cent, 2))")
+    .y <- .sol(rxode2(.m), .ev())$cent
+    .f <- .sol(rxode2(.m, calcSens = names(.p)), .ev())
+    expect_equal(.f$cent, .y, tolerance = 1e-8)
+    expect_equal(.f$rx__sens_cent_BY_tf__, .adjFd(.m, .ev(), .p)$rx__sens_cent_BY_tf__, tolerance = 1e-5)
+  })
 })
