@@ -357,9 +357,9 @@ static inline int pkTimeDoseT(void) {
   return anyT;
 }
 
-// Does identifier s[0..len) of the generated C move with the clock at a fixed state: the time, the time of the last dose,
-// linCmt(), transit(), a time-to-event value or crossing (not the amount or number of the doses)?  hist: delay() too,
-// whose value moves with the history, not with the clock
+// Does identifier s[0..len) of the generated C move with the clock at a fixed state: the time, the time of the last
+// dose, linCmt(), transit(), a time-to-event value or crossing (not the amount or number of the doses)?  hist: delay()
+// too, whose value moves with the history, not with the clock
 static inline int pkTimeMoves(const char *s, int len, int hist) {
   static const char *const starts[] = {"_rxDelay", "_tad", "_tafd", "_tlast", "_rxTlS", "_transit",
                                        "_rxTte", "_rxCross", "linCmt", NULL};
