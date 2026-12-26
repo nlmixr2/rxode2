@@ -145,4 +145,19 @@ rxTest({
     expect_error(.twoHelperBad(), "two helper")
     expect_equal(nrow(.noIni()$iniDf), 0L)
   })
+
+  test_that("ini() in a function called through a pipe does not loop (#2703)", {
+    # magrittr lists such a function as its own parent in sys.parents()
+    .gen <- function(x) UseMethod(".gen")
+    .gen.default <- function(x) {
+      ini({
+        tka <- 0.45
+      })
+      model({
+        ka <- exp(tka)
+      })
+    }
+    .ui <- 1 %>% .gen()
+    expect_equal(.ui$iniDf$name, "tka")
+  })
 })
