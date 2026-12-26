@@ -1360,6 +1360,14 @@
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
   because the frozen Jacobian's dependence on the history was dropped (#2385).
+- `rxSolve()` now warns that forward sensitivities past a
+  parameter-dependent `delay()` breaking point may be wrong when the delay
+  duration, or the delayed state's `f()` or `alag()`, depends on time, a state
+  or a time-varying covariate (#2572).
+- A forward-sensitivity model whose normalized text passed 10000 bytes (such
+  as a second-order `delay()` model once its Jacobian is added) lost the jump
+  at a parameter-dependent `delay()` breaking point: its jump-map cache key was
+  too long for an environment name (#2572).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).

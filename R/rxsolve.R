@@ -4667,6 +4667,8 @@ rxSolve.default <- function(
     )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
+  .delayJumpMap <- NULL
+  .delayJump2 <- FALSE
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4709,6 +4711,8 @@ rxSolve.default <- function(
           # normalized text; only the cheap event rbind runs per solve.
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
+            # warned after the Jacobian recursion below, so only once per solve
+            .delayJumpMap <- .map
             events <- tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events)
           }
         }
@@ -4721,6 +4725,7 @@ rxSolve.default <- function(
           .norm <- rxNorm(object)
         }
         if (length(.rxDelaySensJump2Cmts(.norm)) > 0L) {
+          .delayJump2 <- TRUE
           .map2 <- tryCatch(.rxDelaySensJump2Map(object), error = function(e) NULL)
           if (!is.null(.map2)) {
             events <- tryCatch(.rxDelaySensJump2Events(.map2, events, params), error = function(e) events)
@@ -4856,6 +4861,9 @@ rxSolve.default <- function(
         }
       }
     }
+  }
+  if (!is.null(.delayJumpMap)) {
+    .rxDelaySensJumpWarn(.delayJumpMap, .eventsUnmirrored, secondOrder = .delayJump2)
   }
   if (.ctl$addCov && length(.ctl$keep) > 0) {
     .mv <- rxModelVars(object)
@@ -5312,7 +5320,14 @@ rxSolve.default <- function(
     set.seed(.ctl$seed)
   }
   if (!is.null(.ctl$file)) {
-    return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
+    if (is.null(.delayJumpMap)) {
+      return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
+    }
+    # the delay() jump warning was already given above, not once per chunk
+    return(withCallingHandlers(
+      .rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir),
+      rxDelaySensJumpWarning = function(w) invokeRestart("muffleWarning")
+    ))
   }
   # after the chunked solve, which gives an empty result for an empty table
   .rxSolveStopEmptyEvents(params, .eventsForSolve)

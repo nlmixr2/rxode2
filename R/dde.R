@@ -825,7 +825,8 @@
             djac = .djTxt,
             dt = .dt,
             lagF = .lagF,
-            tauMoves = !identical(.dtau, "0")
+            tauMoves = !identical(.dtau, "0"),
+            deps = .rxDelaySensJumpDeps(.m, .tauRes, .stateJ)
           ))
         )
       }
@@ -848,7 +849,7 @@
       # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
       # on the sensitivity compartment.
       .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF))
-      .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ)
+      .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ, deps = .c$deps)
     }
   }
   if (length(.jumpMap) == 0L) {
@@ -867,6 +868,168 @@
     perl = TRUE
   )
   list(alagf = .alagf, jumpMap = .jumpMap, st = .st)
+}
+
+# Symbols the jump inputs (the delay duration and the delayed state's f() and
+# alag()) depend on; the jump assumes they are constant between dose and jump.
+.rxDelaySensJumpDeps <- function(m, tauRes, stateJ) {
+  tryCatch(
+    {
+      .exprs <- c(
+        list(tauRes),
+        lapply(paste0(c("rx_f_", "rx_lag_"), stateJ, "_"), get0, envir = m, inherits = FALSE)
+      )
+      .deps <- unlist(lapply(.exprs, function(.e) {
+        if (!inherits(.e, "Basic")) {
+          return(character(0))
+        }
+        .ret <- vapply(symengine::free_symbols(.e), as.character, character(1))
+        # reserved names (E, e, I, ...) come back masked
+        .ret <- sub("^rx_SymPy_Res_", "", .ret)
+        .txt <- rxode2::rxFromSE(.e)
+        # first(x) and last(x) are constant within a subject
+        .txtNoFl <- gsub("\\b(first|last)(\\((?:[^()]++|(?2))*\\))", "", .txt, perl = TRUE)
+        .ret <- .ret[vapply(
+          .ret,
+          function(.v) grepl(paste0("\\b", gsub(".", "\\.", .v, fixed = TRUE), "\\b"), .txtNoFl),
+          logical(1)
+        )]
+        # tad0(), tlast(), podo(), dosenum() ... read the dose history (time)
+        if (grepl(paste0("\\b(", paste(.rxToSEDualVarFunction, collapse = "|"), ")\\("), .txt)) {
+          .ret <- c(.ret, "t")
+        }
+        .ret
+      }))
+      unique(.deps)
+    },
+    error = function(e) character(0)
+  )
+}
+
+# Bolus rows, read as the jump mirroring reads them: columns in any case, a
+# missing evid from amt (and mdv), evid 1 or 4 (or evid 0 with an amt, no dv and mdv not
+# 1), and no rate or dur (an infusion leaves the state continuous).
+.rxDelaySensJumpBolus <- function(ev) {
+  .col <- function(x) {
+    .i <- c(match(x, names(ev)), match(x, tolower(names(ev))))
+    .i <- .i[!is.na(.i)]
+    if (length(.i)) ev[[.i[1L]]] else NULL
+  }
+  .num <- function(x, def) {
+    .v <- .col(x)
+    if (is.null(.v)) {
+      return(rep(def, nrow(ev)))
+    }
+    suppressWarnings(as.numeric(if (is.factor(.v)) as.character(.v) else .v))
+  }
+  .amt <- .num("amt", NA_real_)
+  .hasAmt <- !is.na(.amt) & .amt != 0
+  .isDose <- if (is.null(.col("evid"))) {
+    # without evid the solver reads mdv as the event id
+    .hasAmt & (is.null(.col("mdv")) | .num("mdv", 1) %in% 1)
+  } else {
+    .evid <- .num("evid", NA_real_)
+    .obsDose <- if (is.null(.col("dv"))) FALSE else is.na(.num("dv", NA_real_)) & !(.num("mdv", 0) %in% 1)
+    .evid %in% c(1, 4) | (.evid %in% 0 & .hasAmt & .obsDose)
+  }
+  for (.c in c("rate", "dur")) {
+    .v <- .num(.c, 0)
+    .isDose <- .isDose & (is.na(.v) | .v == 0)
+  }
+  .isDose
+}
+
+# States a bolus goes into (a missing or "(default)" cmt is the first state,
+# except in a linCmt() model, whose compartments are numbered apart from the
+# ODE states); only a bolus into the delayed state makes the jump.
+.rxDelaySensJumpDosed <- function(ev, st) {
+  .isDose <- .rxDelaySensJumpBolus(ev)
+  .i <- c(match("cmt", names(ev)), match("cmt", tolower(names(ev))))
+  .i <- .i[!is.na(.i)]
+  .cmt <- if (length(.i)) ev[[.i[1L]]] else rep(NA, nrow(ev))
+  .cmt <- .cmt[.isDose]
+  .num1 <- if (is.factor(.cmt)) rep(NA_integer_, length(.cmt)) else suppressWarnings(as.integer(.cmt))
+  .ret <- ifelse(
+    is.na(.cmt) | as.character(.cmt) == "(default)",
+    if (isTRUE(attr(st, "linCmt"))) NA_character_ else st[1L],
+    ifelse(
+      !is.na(.num1) & !isTRUE(attr(st, "linCmt")) & .num1 >= 1L & .num1 <= length(st),
+      st[pmax(1L, pmin(length(st), .num1))],
+      as.character(.cmt)
+    )
+  )
+  unique(.ret[!is.na(.ret)])
+}
+
+# Names each time, state or time-varying covariate a jump input depends on
+# (empty when the jump is supported).
+.rxDelaySensJumpUnsupported <- function(jumpMap, st, events, dosedOnly = TRUE) {
+  if (is.null(events)) {
+    return(character(0))
+  }
+  # all = TRUE keeps the covariates an event table imported
+  .ev <- if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events)
+  .dosed <- .rxDelaySensJumpDosed(.ev, st)
+  # the second-order jump also follows doses into coupled states and the start
+  # of the delay history, so it is checked whatever is dosed
+  if (dosedOnly) {
+    jumpMap <- Filter(function(.jm) .jm$stateJ %in% .dosed, jumpMap)
+  }
+  .deps <- unique(unlist(lapply(jumpMap, `[[`, "deps")))
+  if (length(.deps) == 0L) {
+    return(character(0))
+  }
+  .ret <- character(0)
+  if (any(.deps %in% c("t", "time"))) {
+    .ret <- "time"
+  }
+  .st <- intersect(.deps, st[!grepl("^rx__sens_", st)])
+  if (length(.st)) {
+    .ret <- c(.ret, paste0("state '", .st, "'"))
+  }
+  .lc <- tolower(names(.ev))
+  .id <- if ("id" %in% .lc) .ev[[which(.lc == "id")[1L]]] else rep(1L, nrow(.ev))
+  for (.d in setdiff(.deps, c("t", "time", st))) {
+    .col <- which(names(.ev) == .d)
+    if (length(.col) == 0L) {
+      .col <- which(.lc == tolower(.d))
+    }
+    if (length(.col) == 0L) {
+      next
+    }
+    .v <- .ev[[.col[1L]]]
+    .varies <- any(tapply(.v, .id, function(.x) {
+      .x <- .x[!is.na(.x)]
+      length(unique(.x)) > 1L
+    }))
+    if (isTRUE(.varies)) {
+      .ret <- c(.ret, paste0("time-varying covariate '", .d, "'"))
+    }
+  }
+  .ret
+}
+
+# The breaking-point jump assumes the delay duration, f() and alag() are
+# constant between the dose and the jump; warn when they are not.
+.rxDelaySensJumpWarn <- function(map, events, secondOrder = FALSE) {
+  .why <- tryCatch(
+    .rxDelaySensJumpUnsupported(map$jumpMap, map$st, events, dosedOnly = !secondOrder),
+    error = function(e) character(0)
+  )
+  if (length(.why) == 0L) {
+    return(invisible(FALSE))
+  }
+  warning(warningCondition(
+    paste0(
+      "the forward-sensitivity jump at a parameter-dependent delay() breaking point ",
+      "assumes the delay duration, f() and alag() of the delayed state depend only on ",
+      "parameters; here they depend on ",
+      paste(.why, collapse = ", "),
+      ", so sensitivities past the breaking point may be wrong"
+    ),
+    class = "rxDelaySensJumpWarning"
+  ))
+  invisible(TRUE)
 }
 
 #' @rdname dot-rxDelaySensJumpMap
@@ -1248,7 +1411,8 @@
   if (is.null(keyTxt)) {
     keyTxt <- rxode2::rxNorm(model)
   }
-  .key <- paste0(keyTxt, "\n##cs##", paste(calcSens, collapse = ","))
+  # hashed: an environment's names are limited to 10000 bytes
+  .key <- digest::digest(paste0(keyTxt, "\n##cs##", paste(calcSens, collapse = ",")))
   .hit <- get0(.key, envir = .rxDelaySensJumpCache, inherits = FALSE)
   if (!is.null(.hit)) {
     return(.hit$map)
