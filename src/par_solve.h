@@ -260,6 +260,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 		ind->tlast = NA_REAL;
 		ind->tfirst = NA_REAL;
 		ind->curDose = NA_REAL;
+		rxSsPushAmtClear();
 		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
 			ind->solved = -1;
 		}
