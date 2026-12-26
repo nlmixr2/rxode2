@@ -1552,6 +1552,7 @@ void R_init_rxode2(DllInfo *info){
   // compiled models bind these names; the forwarders call rxode2lincmt
   R_RegisterCCallable("rxode2", "linCmtA", (DL_FUNC) &rxode2LinCmtAFwd);
   R_RegisterCCallable("rxode2", "linCmtB", (DL_FUNC) &rxode2LinCmtBFwd);
+  R_RegisterCCallable("rxode2", "rxLcInlinePtr", (DL_FUNC) &rxLcInlinePtr);
   R_RegisterCCallable("rxode2", "rxode2EventSensLoad", (DL_FUNC) &rxode2EventSensLoad);
   R_RegisterCCallable("rxode2", "rxode2EventSensSetActive", (DL_FUNC) &rxode2EventSensSetActive);
   R_RegisterCCallable("rxode2", "_rxode2_rxRmvnSEXP",
