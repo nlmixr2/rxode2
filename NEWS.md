@@ -1412,6 +1412,10 @@
   were wrong; for a table already translated by `etTrans()` they still are, now
   with a warning.  Data whose time restarts after a reset is no longer
   reordered (#2571).
+- `rxSolve()` now stops with an error when a replace (`evid = 5`) or multiply
+  (`evid = 6`) dose reaches a `delay()` whose breaking point moves with a
+  sensitivity parameter.  The sensitivities after that point were wrong without
+  a warning (#2571).
 
 ### Event tables
 - `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads

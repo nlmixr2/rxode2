@@ -174,4 +174,48 @@ rxTest({
     expect_equal(.cl$rx__sens_resp_BY_ltau__, .nm$rx__sens_resp_BY_ltau__, tolerance = 1e-6)
     expect_gt(max(abs(.nm$rx__sens_resp_BY_ltau__)), 1)
   })
+
+  test_that("a replace or multiply dose into the delayed state is refused (#2571)", {
+    .m0 <- rxode2(.ode)
+    .dose <- function(evid, cmt) {
+      et(amt = 100, time = 0, cmt = "depot") |> et(amt = 3, time = 5, cmt = cmt, evid = evid) |> et(.obs)
+    }
+    for (.evid in 5:6) {
+      expect_error(.solve(.dose(.evid, "central")), "replace .* or multiply", class = "rxDelaySensJumpError")
+      # the model without sensitivities, and a dose no delay() reads, still solve
+      expect_no_error(.solve(.dose(.evid, "central"), .m0))
+      .s <- .solve(.dose(.evid, "depot"))
+      expect_equal(.s$central, .solve(.dose(.evid, "depot"), .m0)$central, tolerance = 1e-6)
+    }
+    for (.evid in c(40201, 50201)) {
+      expect_error(.solve(.classic(c(101, .evid))), class = "rxDelaySensJumpError")
+    }
+    .d <- as.data.frame(.dose(5, "central"))
+    names(.d)[names(.d) == "cmt"] <- "state"
+    expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    expect_no_error(.solve(.classic(c(101, 40230)))) # a turn-off
+    # a record without a time is ignored
+    .d <- as.data.frame(.dose(5, "central"))
+    .d$time[.d$evid %in% 5] <- NA
+    expect_no_error(suppressWarnings(.solve(.d)))
+    # a clock time is not a missing one
+    .d <- data.frame(
+      DATE = "10-1-86",
+      TIME = c("8:00", "13:00", "14:00", "16:00"),
+      EVID = c(1, 5, 0, 0),
+      AMT = c(100, 3, NA, NA),
+      CMT = c("depot", "central", "central", "central")
+    )
+    expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    # deSolve: 1 = replace, 3 = multiply
+    for (.method in c(1, 3)) {
+      .d <- data.frame(
+        time = c(0, 5, .obs),
+        var = c("depot", "central", rep("central", 8)),
+        value = c(100, 3, rep(0, 8)),
+        method = c(2, .method, rep(0, 8))
+      )
+      expect_error(.solve(.d), class = "rxDelaySensJumpError")
+    }
+  })
 })

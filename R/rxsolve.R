@@ -4711,7 +4711,15 @@ rxSolve.default <- function(
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
             events <- withCallingHandlers(
-              tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events),
+              tryCatch(
+                .rxDelaySensJumpEvents(.map$jumpMap, .map$st, events),
+                error = function(e) {
+                  if (inherits(e, "rxDelaySensJumpError")) {
+                    stop(e) # a dose the jump cannot follow
+                  }
+                  events
+                }
+              ),
               rxDelaySensJumpTranslated = function(w) {
                 .jumpWarn <<- w
                 invokeRestart("muffleWarning")
