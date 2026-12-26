@@ -584,9 +584,9 @@ static inline int modeledRereadKind(rx_solve *rx, int kind) {
 }
 
 // whether the adjoint driver of method `method` differentiates a re-read
-// modeled rate or duration (the rk4s family; rxode2#2085)
+// modeled rate or duration (the rk4s family and liblsodaadj; rxode2#2085)
 static inline int modeledRereadAdjoint(int method) {
-  return method >= 200 && method != 202 && method != 208 && method != 221;
+  return method >= 200 && method != 208 && method != 221;
 }
 
 // One re-read of a running modeled infusion: its start record `on`, the sorted
