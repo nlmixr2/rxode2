@@ -2089,6 +2089,8 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sens2DoseCopy` (a model with second-order sensitivities ignores the dose
+#'   records of the contracted states' copies, as it ignores the tangents'),
 #'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
 #'   only a direction the solve carries: a tangent a pruned layout drops is zero)
 #' @noRd
@@ -2117,6 +2119,7 @@
     rateDurSsStiff = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
+    sens2DoseCopy = TRUE,
     sweepLagPairs = TRUE
   )
 }

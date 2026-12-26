@@ -1585,6 +1585,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- A model with second-order event sensitivities ignores a dose record into any of its sensitivity
+  compartments, not only the first-order ones: the contracted-state copies of nlmixr2est's Laplace
+  adjoint were applied as doses there.  `.rxAdjointDoseFixes()` reports it as `sens2DoseCopy`
+  (nlmixr2/nlmixr2est#1891).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
