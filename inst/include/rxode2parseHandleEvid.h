@@ -1606,6 +1606,21 @@ static inline double *_esOnYRec(rx_solving_options_ind *ind, int rec, double *y,
   long k = _esOnYFind(ind, rec, neq);
   return k < 0 ? y : &_esOnYs()[k + 4];
 }
+// keep what the start at record `from` read for the one at record `to` too, whose
+// stop looks it up there (a lagged steady-state data rate starts at its trigger)
+static inline void _esOnYCopy(rx_solving_options_ind *ind, int from, int to, int neq) {
+  long k = _esOnYFind(ind, from, neq);
+  if (k < 0) return;
+  std::vector<double> &v = _esOnYs();
+  size_t w = 4 + (size_t)neq;
+  long j = _esOnYFind(ind, to, neq);
+  if (j < 0) {
+    j = (long)v.size();
+    v.insert(v.end(), w, 0.0);
+  }
+  std::copy(v.begin() + k, v.begin() + k + w, v.begin() + j);
+  v[j + 2] = (double)to;
+}
 // _esOnYRec() of the start at sorted position pos
 static inline double *_esOnY(rx_solving_options_ind *ind, int pos, double *y, int neq) {
   if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return y;
