@@ -81,6 +81,35 @@
   }
 }
 
+#' A derivative with each branch marker as a factor of one branch only
+#'
+#' Its square, or the product with the marker of the other branch, would keep a branch that is not taken.
+#' @param e symengine expression with the placeholders of `hold`.
+#' @param hold the [.rxTimeHold()] of the markers.
+#' @return `e`, for each condition `rx_tpI(c)` times `e` with it true plus `rx_tpN(c)` times `e` with it false.
+#' @noRd
+.rxTimeSplit <- function(e, hold) {
+  .nm <- names(hold$call)
+  .side <- which(sub("\\(.*$", "", .nm) %in% .rxTimeSide)
+  .cond <- substring(.nm, nchar("rx_tpI") + 1L)
+  .free <- .rxEventSensFreeSyms(e)
+  .side <- .side[vapply(.side, function(.i) as.character(hold$ph[[.i]]) %in% .free, NA)]
+  if (length(.side) == 0L) {
+    return(e)
+  }
+  .same <- which(.cond == .cond[.side[1L]] & seq_along(.nm) %in% .side)
+  .at <- function(.on) {
+    .r <- e
+    for (.i in .same) {
+      .r <- symengine::subs(.r, hold$ph[[.i]], symengine::S(as.integer(startsWith(.nm[.i], .on))))
+    }
+    .rxTimeSplit(.r, hold)
+  }
+  .c <- symengine::get_args(hold$call[[.same[1L]]])[[1L]]
+  .f <- function(.t) symengine::subs(symengine::S(.t), symengine::Symbol("rx_tpA_"), .c)
+  .f("rx_tpI(rx_tpA_)") * .at("rx_tpI") + .f("rx_tpN(rx_tpA_)") * .at("rx_tpN")
+}
+
 #' Placeholders for the calls of some functions
 #'
 #' @param e symengine expression.
@@ -212,7 +241,8 @@
   }
   .kink <- list()
   for (.x in .rxTimeSides(.c$call)) {
-    .a <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")$e
+    .in <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")
+    .a <- .in$e
     for (.i in seq_along(.h$call)) {
       .a <- symengine::subs(.a, .h$call[[.i]], .h$ph[[.i]])
     }
@@ -220,7 +250,7 @@
       # one on covariates alone jumps only while they move
       .on <- c(.time, vapply(.h$ph, as.character, ""))
       .s <- if (!any(.on %in% .rxEventSensFreeSyms(.a))) .dt(.a, 0L)
-      .s <- if (!is.null(.s) && !.noD(.s)) .rxTimeBranch(.rxTimeRelease(.s, .c))
+      .s <- if (!is.null(.s) && !.noD(.s)) .rxTimeBranch(.rxTimeRelease(.s, .in))
       .kink[[length(.kink) + 1L]] <- list(dist = .rxTimeBranch(.x$dist), rate = .s)
     }
   }
@@ -232,6 +262,9 @@
       return(list(d = NA, history = .hist))
     }
     .e <- .s
+    if (order > 1L) {
+      .s <- .rxTimeSplit(.s, .c)
+    }
     .d[[.o]] <- .rxTimeBranch(.rxTimeRelease(.rxTimeRelease(.s, .h), .c))
   }
   if (.rxSEisZero(.d[[1L]])) {

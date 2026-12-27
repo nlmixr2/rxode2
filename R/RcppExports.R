@@ -1144,6 +1144,10 @@ rxSymInvCholEnvCalculate <- function(obj, what, theta = NULL) {
     .Call(`_rxode2_rxSymInvCholEnvCalculate`, obj, what, theta)
 }
 
+#' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
+#'
+NULL
+
 #' Report the byte sizes of every rxode2 solver memory allocation
 #'
 #' Returns a named numeric vector of byte counts for every buffer rxode2
@@ -1235,8 +1239,6 @@ rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes, sweep
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes, sweepDoubles)
 }
 
-#' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
-#'
 #' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
 #' \code{rx__adjFX_*} lhs read the derivative blocks from a per-thread stand-in lhs (\code{rk4sSpOpen},
 #' \code{src/lsoda_adjoint.cpp}): its blocks sit past the model's own lhs, the stiff methods' dJ/dy block is

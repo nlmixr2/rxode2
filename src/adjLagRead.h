@@ -188,7 +188,7 @@ struct rxAdjLagRows {
     if (r.hist < 0 || ind->fns == NULL || ind->fns->lag == NULL) return;
     const double d = 1e-6 * std::max(1.0, fabs(r.t));
     const int nT = c < ns ? nP : 0, eta0 = np - nP;
-    std::vector<double> e[2];   // d alag / d eta with the time moved up and down
+    std::vector<double> e[2];   // the row of c in the dlag block with the time moved up and down (the etas are last)
     for (int c2 = 0; c2 < nBase; ++c2) for (int what = 1; what <= 2; ++what) {
       const double tl = what == 1 ? ind->tlastS[c2] : ind->tfirstS[c2];
       if (ISNA(tl) || !R_FINITE(tl)) continue;
@@ -198,8 +198,8 @@ struct rxAdjLagRows {
         rxAdjClockMove(ind, c2, s ? -d : d, what);
         v[s] = ind->fns->lag(ind->id, c, r.t, y);
         if (nT > 0) {
-          const double *b = ev(r.t, i) + (size_t)c * np + eta0;
-          rxMemAssign(adjointSweep, e[s], b, b + nT);
+          const double *b = ev(r.t, i) + (size_t)c * np;
+          rxMemAssign(adjointSweep, e[s], b, b + np);
         }
         if (what == 1) { ind->tlastS[c2] = tl; ind->tlast = t0; } else { ind->tfirstS[c2] = tl; ind->tfirst = t0; }
       }
@@ -207,14 +207,14 @@ struct rxAdjLagRows {
       if (j < 0) continue;
       const double *l = at(j) + (size_t)c2 * np, g = (v[0] - v[1]) / (2.0 * d);
       // (a mixed derivative of that dose's lag counts too: it can be nonzero where the lag's own to an eta is 0)
-      for (int a = 0; a < nP && c2 < ns && g != 0.0; ++a) {
+      for (int a = 0; a < nT && c2 < ns; ++a) {
         const double *m = at(j) + (size_t)(ns + a * ns + c2) * np;
         etaClock = etaClock || std::any_of(m, m + np, [](double x) { return x != 0.0; });
       }
       for (int p = 0; p < np; ++p) {
         row[i][(size_t)c * np + p] += g * l[p];
         for (int a = 0; a < nT; ++a)
-          row[i][(size_t)(ns + a * ns + c) * np + p] += (e[0][a] - e[1][a]) / (2.0 * d) * l[p];
+          row[i][(size_t)(ns + a * ns + c) * np + p] += (e[0][eta0 + a] - e[1][eta0 + a]) / (2.0 * d) * l[p];
         etaClock = etaClock || (p >= eta0 && l[p] != 0.0);
       }
     }

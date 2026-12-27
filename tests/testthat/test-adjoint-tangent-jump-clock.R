@@ -112,16 +112,20 @@ rxTest({
 
   test_that("alag() that reads the time of a dose whose lag has only a mixed derivative is declined", {
     skip_on_cran()
-    .txt <- .tjText("d/dt(a) <- 0\nd/dt(b) <- -b\nalag(a) <- tl * exp(eta)\nalag(b) <- 1 + 0.5 * tafd0()", "eta")
-    .st <- rxModelVars(rxode2(.txt))$state
-    .ev <- as.data.frame(.two)
-    .ev$id <- 1L
-    .c <- list(list(matrix(as.numeric(.st == "rx_as_b_eta"), 1)))
-    .p <- c(tl = 0, eta = 0)
-    for (.k in .me) {
-      .r <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .p, names(.p), .c, method = .k), .tjCtl))
-      expect_equal(as.integer(.r$ok), 0L, info = .k)
+    .no <- function(la, lb, p) {
+      .txt <- .tjText(paste0("d/dt(a) <- 0\nd/dt(b) <- -b\nalag(a) <- ", la, "\nalag(b) <- ", lb), "eta")
+      .st <- rxModelVars(rxode2(.txt))$state
+      .ev <- as.data.frame(.two)
+      .ev$id <- 1L
+      .c <- list(list(matrix(as.numeric(.st == "rx_as_b_eta"), 1)))
+      for (.k in .me) {
+        .r <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, p, names(p), .c, method = .k), .tjCtl))
+        expect_equal(as.integer(.r$ok), 0L, info = paste(lb, .k))
+      }
     }
+    .no("tl * exp(eta)", "1 + 0.5 * tafd0()", c(tl = 0, eta = 0))
+    # the time counts through a parameter that is 0
+    .no("exp(tl + eta)", "1 + kt * tafd0()", c(kt = 0, tl = 0, eta = 0))
   })
 
   test_that("f() with an ifelse() inside a comparison or a step function", {
@@ -144,5 +148,22 @@ rxTest({
     .right("assigned", paste0("wt <- wt / 70\nf(depot) <- exp(tf - 0.1 * wt)", .ode), .e, .p)
     .if <- "if (sex == 1) {\n fd <- exp(tf)\n} else {\n fd <- exp(2 * tf)\n}\nf(depot) <- fd"
     .right("sex", paste0(.if, .ode), .e, .p)
+    # a condition inside the comparison
+    .cr <- "crcl <- wt * ifelse(sex == 1, 0.85, 1)\nf(depot) <- exp(tf) * (1 - 0.3 * (crcl > 60))"
+    .right("crcl", paste0(.cr, .ode), .e, .p)
+  })
+
+  test_that("second order: an ifelse() inside another function, whose other branch has no value", {
+    skip_on_cran()
+    .m <- "d/dt(x) <- -k * x\nalag(x) <- exp(tl + eta)\nf(x) <- exp(ifelse(t < 3, 0, -0.1 * (t - 3)^1.3))"
+    .e <- et(amt = 1, time = 1, cmt = "x") |> et(6)
+    # x = exp(-k (5 - L)), L = exp(tl + eta) = 1
+    .k <- 0.2
+    .x <- exp(-4 * .k)
+    for (.me1 in .me) {
+      .g <- .grad(.m, .e, c(k = .k, tl = 0, eta = 0), .me1)
+      .w <- .x * rbind(c(-4, .k, .k), c(1 - 4 * .k, .k + .k^2, .k + .k^2))
+      expect_equal(.g, .w, tolerance = 1e-6, info = .me1)
+    }
   })
 })
