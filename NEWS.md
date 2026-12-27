@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `rxode2(model, calcSens = )`, `calcJac = ` and `calcSens = FALSE` keep the model's `locf()`, `linear()`, `nocb()`,
   `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
