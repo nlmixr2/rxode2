@@ -728,6 +728,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
   stage of its error estimate was evaluated at the start of the step.
 - `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
