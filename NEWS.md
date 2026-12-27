@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - Third-order event sensitivities: with a right-hand side that reads the time, the `f()` of an infusion with a data rate
   gave a third-order sensitivity of 0 in the parameters that move its stop.  It now takes the time derivatives, and a
   modeled `alag()`, `rate()` or `dur()` is no longer refused for such a right-hand side (#3137).
