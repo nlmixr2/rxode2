@@ -1906,7 +1906,7 @@ typedef struct {
 
 typedef struct {
   double *E0, *X2, *X3, *Xa; // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
-  double sg = -1.0;          // where _esEv3SideT() reads: -1 before the event, 1 after
+  double sg;                 // where _esEv3SideT() reads: -1 before the event, 1 after
 } _esEv3Side;
 
 static inline int _esEv3On(void) {
@@ -2328,6 +2328,7 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
     sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
     sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
   }
+  sd[0].sg = -1.0;
   sd[1].sg = 1.0;
   double *w = sb + 2 * n1, *e = w + neq;
   // onPre / onPost (0 or 1; -1: as is): the event's compartment was off before /
