@@ -1373,13 +1373,13 @@ struct lsAdjPr {
     double X[N * N];
     for (int a = 0; a < nDir; ++a) {
       V2 s[N / 2];
-      for (int j = 0; j < N / 2; ++j) s[j] = ld2(&PT[(size_t)pX[a] * N + 2 * j]);
+      for (int j = 0; j < N / 2; ++j) s[j] = V2{0.0, 0.0};
       for (int x = 0; x < nLv; ++x) {
         const double wa = WT[(size_t)lv[x] * N + a]; const double *pv = &PT[(size_t)lv[x] * N];
         if (wa == 0.0) continue;   // (a residual direction, a state the direction does not reach)
         for (int j = 0; j < N / 2; ++j) s[j] += wa * ld2(pv + 2 * j);
       }
-      for (int j = 0; j < N / 2; ++j) st2(X + a * N + 2 * j, s[j]);
+      for (int j = 0; j < N / 2; ++j) st2(X + a * N + 2 * j, s[j] + ld2(&PT[(size_t)pX[a] * N + 2 * j]));
     }
     addPairs(row, sc, X, N);
   }
