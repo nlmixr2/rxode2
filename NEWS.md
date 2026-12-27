@@ -727,6 +727,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - An `alag()` that reads the dose history (`tad()`, `tlast()`, `tfirst()`, `dose()`, `podo()`, `dosenum()`) is now read
   again at each lagged dose's data time, so an `addl` repeat is timed with the doses before it, as the same dose written
   as a row is; it used to depend on whether a record fell at that time.
