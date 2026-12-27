@@ -6925,6 +6925,47 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
   *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
 }
 
+// A steady-state dose that moves as a whole with its lag (ssAtDoseTime=FALSE, classic records): its cycles run on the
+// time since the dose, so the state they leave does not depend on the lag.  They run without lag jumps and apply()
+// shifts that state by -f*d(alag)/dp, f read at the record's time; a later start of the record adds its own jump
+// (rxode2#3136).  Higher-order, matExp() and delay() solves and constant-rate steady states keep their lag terms.
+struct esSSMovedLag {
+  rx_solving_options_ind *ind;
+  int neq, id, cmt, idx;
+  double t;
+  bool armed;
+  esSSMovedLag(rx_solving_options_ind *i, rx_solving_options *op, int n, int id0, int rec, double tRec, bool moved) :
+    ind(i), neq(n), id(id0), cmt(i->cmt), idx(rec), t(tRec),
+    armed(moved && _esOn() && dLagEs != NULL && !_rxEsUseCalcJac && !op->hasDelay && _rxEsNParam > 0 &&
+          _rxEsNParam2 <= 0 && _rxEsNParam3 <= 0 && cmt >= 0 && cmt < _rxEsNState && _esDense(n)) {
+    _rxEsSSNoLag = armed;
+  }
+  ~esSSMovedLag() { off(); }
+  // the dose keeps the lag terms it had
+  void off() {
+    _rxEsSSNoLag = 0;
+    armed = false;
+  }
+  // the cycles end here: yp is the state they left, with its infusion rates in ind
+  void apply(double *yp) {
+    if (!armed) return;
+    off();
+    int ns = _rxEsNState, np = _rxEsNParam, was = ind->idx;
+    std::vector<double> lag, f;
+    rxMemAssign(fixed, lag, (size_t)ns * np, 0.0);
+    rxMemAssign(fixed, f, ns, 0.0);
+    ind->idx = idx;
+    rxEsLag(dLagEs, id, t, yp, lag.data());
+    if (std::any_of(lag.begin() + cmt * np, lag.begin() + (cmt + 1) * np, [](double v) { return v != 0.0; }) &&
+        _esRhs(id, t, yp, ns, neq, f.data(), ind)) {
+      for (int p = 0; p < np; ++p) {
+        for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] -= f[k] * lag[cmt * np + p];
+      }
+    }
+    ind->idx = was;
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -7515,6 +7556,7 @@ void handleSS(int *neq,
       dur = curIi;
       dur2 = 0.0;
     }
+    esSSMovedLag esMoved(ind, op, neq[0], neq[1], *i, xout, !isSsLag);
     bool constRate = doSSinf || (isSameTimeOp(curIi, dur) && !movingStop), rateMoved = false;
     // a data duration equal to the interval is a constant rate: its sensitivity
     // forcing is on while it reaches steady state and its pushed stop removes it
@@ -7617,6 +7659,8 @@ void handleSS(int *neq,
       }
     }
     if (constRate) {
+      // handleSSinf8() reads the time on the record's clock, not the time since the dose: keep its lag terms
+      esMoved.off();
       ssApplied.full = isSameTimeOp(curIi, dur) * max2(fullIi, 1);
       if (isSameTimeOp(curIi, dur) && !isSameTimeOp(dur, 0.0)) {
         ind->InfusionRate[ind->cmt] = rateOn;
@@ -7700,6 +7744,7 @@ void handleSS(int *neq,
                     &canBreak,
                     adjustEvidBolusLag,
                     giveFirst);
+      esMoved.apply(yp);
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
@@ -7790,6 +7835,7 @@ void handleSS(int *neq,
           solveMoving();
           return;
         }
+        esMoved.apply(yp);  // before the record's start below
         // Adjoint handoff: large-duration fixed-rate infusion (dur>=ii) reaches
         // a periodic steady state with numDoseInf overlapping infusions -- the
         // period effective rate is (numDoseInf+1)*R for offTime then numDoseInf*R
@@ -7961,6 +8007,7 @@ void handleSS(int *neq,
         }
         ssModeledRatesReread(ind, isModeled, infBixds2, &rateOn, &rateOff);
         ssInfCompRatesReread(ind);
+        esMoved.apply(yp);  // before the record's start below
         // Adjoint handoff: a fixed-rate (whI == EVIDF_INF_RATE) infusion with a
         // single on/off window per period (dur < ii, this solveSSinf branch)
         // has dR/dp == 0, so the rk4s driver can record its steady-state period

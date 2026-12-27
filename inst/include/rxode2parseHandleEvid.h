@@ -2190,11 +2190,15 @@ static inline _esTlHist _esTlHistGet(rx_solving_options_ind *ind, int c) {
   return h;
 }
 
+// 1 while the cycles of a steady-state dose that moves as a whole with its lag run: their doses do not move with
+// alag(), and esSSMovedLag (par_solve.cpp) shifts the state they leave once
+static thread_local int _rxEsSSNoLag = 0;
+
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
 // its nocb covariates at the dose record it repeats (rxode2parseGetTime.h)
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
-  if (_rxEsSSLag == 1) return;
+  if (_rxEsSSLag == 1 || _rxEsSSNoLag) return;  // `out` is zeroed
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   rxLagLog *log = ind->lagLog;
   if (log != NULL && ind->idx >= 0) {   // an adjoint: in the context the solve read this record's alag() in
