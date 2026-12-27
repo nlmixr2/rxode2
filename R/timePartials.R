@@ -349,7 +349,13 @@
   }
   .dist <- function(.p) {
     .d <- NULL
-    for (.x in .p$kink) {
+    for (.k in .p$kink) {
+      .x <- .k$dist
+      if (!is.null(.k$rate)) {
+        # (no jump where the covariates stand still)
+        .s <- symengine::subs(symengine::S("rxEq(rx_tpA_, 0)"), symengine::Symbol("rx_tpA_"), .k$rate)
+        .x <- .s + (1 - .s) * .x
+      }
       .d <- if (is.null(.d)) .x else .d * .x
     }
     for (.i in .p$covs) {

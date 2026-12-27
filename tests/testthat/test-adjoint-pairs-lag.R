@@ -178,6 +178,13 @@ rxTest({
     .Mfn <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)", "wt2 = WT"))
     .expectPairs(suppressWarnings(.run(.Mfn, .p3, .evb, covsInterpolation = "linear")))
   })
+  test_that("f() that compares a covariate which stands still with its own value, under such a lag time", {
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .ev$sex <- 1
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(c(.lag, "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)*(1 - 0.2*(sex == 1))"))
+    .expectPairs(suppressWarnings(.run(.M, .p3, .ev, covsInterpolation = "linear")))
+  })
   test_that("f(), rate() and dur() that read the time under a lag time that reads a direction", {
     # a bolus and an infusion with a data duration read f() where they land, t + lag(p): its rows are composed along the
     # lag; f() of a fixed rate, rate() and dur() are read at the dose's record
