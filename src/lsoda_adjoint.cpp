@@ -866,6 +866,7 @@ struct lsAdjPr {
   std::vector<int> dgC;   // the diagonal cells (half of each: Q = X + X')
   std::vector<int> eCell, eH, eNx, sDst, sSrc, tRow, tOff, tS, lv, pX, rOff, rEnd;
   std::vector<char> spS, rSp;   // sources with few directions (terms add per direction); the runs of a row's terms
+  std::vector<char> hasX;       // the directions with a tangent of a state
   int nC = 0, ndp = 0, nLv = 0;
   void (lsAdjPr::*fRows)() = NULL;   // rowsP and pairs for the width ndp
   void (lsAdjPr::*fPairs)(double *, double) = NULL;
@@ -1015,11 +1016,11 @@ struct lsAdjPr {
   // zeros without one)
   void dirTables() {
     sDst.clear(); sSrc.clear();
-    rxMemAssign(adjointSweep, pX, nDir, nVar);
+    rxMemAssign(adjointSweep, pX, nDir, nVar); rxMemAssign(adjointSweep, hasX, nDir, 0);
     for (int d = 0; d < nDir; ++d) for (int x = vOff[d]; x < vOff[d + 1]; ++x) {
       const int v = vList[x];
       if (v >= nB) { WT[(size_t)v * ndp + d] = 1.0; pX[d] = v; }
-      else { sDst.push_back(v * ndp + d); sSrc.push_back(tan[(size_t)d * nB + v]); }
+      else { sDst.push_back(v * ndp + d); sSrc.push_back(tan[(size_t)d * nB + v]); hasX[d] = 1; }
     }
   }
   // the loops over the directions run at the compile-time width where there is one, two doubles to a register
@@ -1030,7 +1031,7 @@ struct lsAdjPr {
   template <int N> void denseRun(V2 *a, int &q, int qe) {
     for (; q < qe; ++q) {
       const double m = M[q]; const double *w1 = &WT[(size_t)tS[q] * N];
-      if (N >= 8 && m == 0.0) continue;   // (a narrow row costs less than the branch)
+      if (m == 0.0) continue;   // (a set's weights reach a part of the cells)
       for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
     }
   }
@@ -1078,7 +1079,7 @@ struct lsAdjPr {
     for (int a = 0; a < nDir; ++a) {
       V2 s[N / 2];
       for (int j = 0; j < N / 2; ++j) s[j] = ld2(&PT[(size_t)pX[a] * N + 2 * j]);
-      for (int x = 0; x < nLv; ++x) {
+      for (int x = hasX[a] ? 0 : nLv; x < nLv; ++x) {
         const double wa = WT[(size_t)lv[x] * N + a]; const double *pv = &PT[(size_t)lv[x] * N];
         for (int j = 0; j < N / 2; ++j) s[j] += wa * ld2(pv + 2 * j);
       }
@@ -1108,7 +1109,7 @@ struct lsAdjPr {
     for (int a = 0; a < nDir; ++a) {
       double *xa = &acc[(size_t)a * nd];
       std::copy_n(&PT[(size_t)pX[a] * nd], nd, xa);
-      for (int x = 0; x < nLv; ++x) {
+      for (int x = hasX[a] ? 0 : nLv; x < nLv; ++x) {
         const double wa = WT[(size_t)lv[x] * nd + a]; const double *pv = &PT[(size_t)lv[x] * nd];
         for (int b2 = 0; b2 < nd; b2 += 2) st2(xa + b2, ld2(xa + b2) + wa * ld2(pv + b2));
       }
