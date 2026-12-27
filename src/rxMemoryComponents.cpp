@@ -315,10 +315,10 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
                                Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
-//' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
-//'
 int rxAdjTimeRows(CharacterVector &lhs);   // src/rxData.cpp
 
+//' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
+//'
 //' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
 //' \code{rx__adjFX_*} lhs read the derivative blocks from a per-thread stand-in lhs (\code{rk4sSpOpen},
 //' \code{src/lsoda_adjoint.cpp}): its blocks sit past the model's own lhs, the stiff methods' dJ/dy block is
