@@ -14,6 +14,18 @@ test_that("the memory estimate counts a companion-only expansion's stand-in lhs,
   expect_gt(unname(.a["adjointSweep"]), 4 * .n^3 * 8)
 })
 
+test_that("the memory estimate counts a companion-only expansion with time rows", {
+  skip_on_cran()
+  .n <- function(x) {
+    .x <- .rxAdjointExpand(paste0("d/dt(x) = -k*x\nalag(x) = L\n", x), c("k", "L"), slots = FALSE, jac = FALSE)
+    rxMemoryAdjCompanion_(rxModelVars(rxode2(.x$text)), 0L)
+  }
+  .t <- .n("f(x) = 1 + 0.1*WT\n")
+  .p <- .n("")
+  expect_identical(.t[1:2], c(1, 2))
+  expect_gt(.t[3], .p[3])
+})
+
 test_that("stiffSp refuses hvp (its companion has no pair block for those outputs)", {
   expect_error(
     .rxAdjointExpand("d/dt(x) = -k*x", "k", slots = FALSE, jac = FALSE, stiff = TRUE, stiffSp = TRUE, hvp = "k"),

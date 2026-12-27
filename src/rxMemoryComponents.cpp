@@ -317,6 +317,8 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
 //'
+int rxAdjTimeRows(CharacterVector &lhs);   // src/rxData.cpp
+
 //' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
 //' \code{rx__adjFX_*} lhs read the derivative blocks from a per-thread stand-in lhs (\code{rk4sSpOpen},
 //' \code{src/lsoda_adjoint.cpp}): its blocks sit past the model's own lhs, the stiff methods' dJ/dy block is
@@ -330,13 +332,14 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
   int lay[RXADJ_LAY_N];
   NumericVector ret = NumericVector::create(0.0, 0.0, 0.0);
-  if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
+  if (rxode2AdjLayout(mv, method, lay) != 0 || (lay[0] & 3) != 2) return ret;   // (the other bits: rxode2AdjLayout())
   const int nb = lay[1], np = lay[2];
   CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
   // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np) (the third, drate: 2 np), dJ/dtheta, dJ/dy
   const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
   double mx = (double)lhs.size();
   for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, (b == 2 ? 2 : 1) * np));
+  if (lay[0] & 32) mx = std::max(mx, (double)lay[11] + (double)nb * np + rxAdjTimeRows(lhs));   // (after the dlag block)
   if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
   if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
   ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;

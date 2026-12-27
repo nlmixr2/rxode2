@@ -37,7 +37,8 @@
 
 #' Functions of the time that symengine cannot differentiate, written with ones it can
 #'
-#' `ifelse(c, a, b)` is `rx_tpI(c) a + rx_tpN(c) b` (1 and 0, 0 and 1: [.rxTimeBranch()]), `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
+#' `ifelse(c, a, b)` is `rx_tpI(c) a + rx_tpN(c) b` (1 and 0, 0 and 1: [.rxTimeBranch()]),
+#' `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
 #' @noRd
 .rxTimeRewrite <- function(e) {
   .a <- symengine::Symbol("rx_tpA_")
@@ -156,9 +157,8 @@
 #'   `rx_tpV<i>_<n>_` in the result.
 #' @return list: `d`, the derivatives (symengine expressions; `NULL` when the expression
 #'   does not change in time, `NA` when a derivative cannot be written: a function without
-#' a known one), `history`, whether the expression reads the dose history, `kink`, the distances to the jumps
-#' that move
-#'   in time (0: at one), `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
+#' a known one), `history`, whether the expression reads the dose history, `kink`, the jumps that move in time:
+#'   `dist`, the distance (0: at one), and `rate`, how fast one on covariates alone moves (0: no jump), `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
 #'   through a function without a known derivative.
 #' @noRd
 .rxTimePartials <- function(sym, order = 1L, history = c("moves", "fixed", "only"), covs = character(0)) {
@@ -211,12 +211,16 @@
   }
   .kink <- list()
   for (.x in .rxTimeSides(.c$call)) {
-    .a <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep), "rx_tpC")$e
+    .a <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")$e
     for (.i in seq_along(.h$call)) {
       .a <- symengine::subs(.a, .h$call[[.i]], .h$ph[[.i]])
     }
     if (!.rxSEisZero(.dt(.a, 0L))) {
-      .kink[[length(.kink) + 1L]] <- .x$dist
+      # one on covariates alone jumps only while they move
+      .on <- c(.time, vapply(.h$ph, as.character, ""))
+      .s <- if (!any(.on %in% .rxEventSensFreeSyms(.a))) .dt(.a, 0L)
+      .s <- if (!is.null(.s) && !.noD(.s)) .rxTimeBranch(.rxTimeRelease(.s, .c))
+      .kink[[length(.kink) + 1L]] <- list(dist = .rxTimeBranch(.x$dist), rate = .s)
     }
   }
   .d <- vector("list", order)
@@ -252,7 +256,7 @@
   for (.i in seq_along(.c)) {
     .s <- .s + 1.618^(.i - 1L) * .c[[.i]]
   }
-  .s
+  .rxTimeBranch(.s)
 }
 
 #' Interpolated covariates an adjoint expansion takes along in time: every parameter of the model that is not in
@@ -291,8 +295,13 @@
     .r
   }
   .dist <- function(.p, .off) {
+    # (taken apart first: rxFromSE() leaves `$` masked)
+    .d <- lapply(.p$kink, `[[`, "dist")
+    .rate <- lapply(.p$kink, `[[`, "rate")
+    .d <- vapply(.d, function(.e) paste0("abs(", rxode2::rxFromSE(.e), ")"), "")
+    .rate <- vapply(.rate, function(.e) if (is.null(.e)) "" else .txt(.e, .off), "")
     .k <- c(
-      vapply(.p$kink, function(.e) paste0("abs(", rxode2::rxFromSE(.e), ")"), ""),
+      ifelse(.rate == "", .d, sprintf("max(%s,((%s)==0))", .d, .rate)),
       sprintf("rxCovSlope(%s,%d)", covs[.p$covs], .off),
       # (no derivative along this one: only where it does not move)
       sprintf("(rxCovSlope(%s,%d)==0)", covs[.p$covNo], .off + 1L)

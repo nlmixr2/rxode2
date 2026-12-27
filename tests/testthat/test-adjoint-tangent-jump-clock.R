@@ -74,4 +74,75 @@ rxTest({
       expect_equal(.g, unname(.fd), tolerance = 1e-6, info = .k)
     }
   })
+
+  # the sum of the last state over the observations, against central differences
+  .right <- function(nm, m, ev, p) {
+    .mod <- rxode2(m)
+    .st <- .mod$state
+    .last <- .st[length(.st)]
+    .ev <- as.data.frame(ev)
+    .ev$id <- 1L
+    .no <- sum(.ev$evid == 0)
+    .fd <- .adjFdOf(function(q) sum(.tjSolve(.mod, q, .ev)[[.last]]), p)
+    .c <- list(list(matrix(rep(as.numeric(.st == .last), each = .no), .no)))
+    for (.k in .me) {
+      .r <- do.call(rxSolveAdjointSeeded, c(list(m, .ev, p, names(p), .c, method = .k), .tjCtl))
+      expect_equal(as.integer(.r$ok), 1L, info = paste(nm, .k))
+      expect_equal(unname(.r$grad[[1]][1, ]), unname(.fd), tolerance = 1e-6, info = paste(nm, .k))
+    }
+  }
+
+  test_that("f() reads the time of a moved dose and no parameter: an expansion without f() derivatives", {
+    skip_on_cran()
+    .txt <- "d/dt(a) = 0\nd/dt(b) = -k*b\nalag(a) = theta\nf(b) = 1 + 0.1*tafd0()\n"
+    .p <- c(k = 0.2, theta = 1)
+    .x <- .rxAdjointExpand(.txt, names(.p), slots = FALSE, jac = FALSE)
+    expect_false(grepl("rx__adjdF_", .x$text, fixed = TRUE))
+    .m <- rxode2(.x$text)
+    .jc <- .x$jacComp
+    .jac <- c(list(model = .rxAdjointVjpModel(.m, .jc$text)), .jc[c("row", "col", "val", "h2")])
+    .ev <- as.data.frame(.two)
+    .ev$id <- 1L
+    for (.k in c("liblsodaadj", "dop853s")) {
+      .c <- list(list(matrix(c(0, 1), 1)))
+      .r <- .rxAdjointSeeded(.m, .p, .ev, NULL, .x$np, method = .k, jac = .jac, passes = .c, atol = 1e-10, rtol = 1e-10)
+      expect_equal(unname(.r$grad[[1]][[1]][1, ]), exp(-0.6) * c(-3.6, -0.1), tolerance = 1e-6, info = .k)
+    }
+  })
+
+  test_that("alag() that reads the time of a dose whose lag has only a mixed derivative is declined", {
+    skip_on_cran()
+    .txt <- .tjText("d/dt(a) <- 0\nd/dt(b) <- -b\nalag(a) <- tl * exp(eta)\nalag(b) <- 1 + 0.5 * tafd0()", "eta")
+    .st <- rxModelVars(rxode2(.txt))$state
+    .ev <- as.data.frame(.two)
+    .ev$id <- 1L
+    .c <- list(list(matrix(as.numeric(.st == "rx_as_b_eta"), 1)))
+    .p <- c(tl = 0, eta = 0)
+    for (.k in .me) {
+      .r <- do.call(rxSolveAdjointSeeded, c(list(.txt, .ev, .p, names(.p), .c, method = .k), .tjCtl))
+      expect_equal(as.integer(.r$ok), 0L, info = .k)
+    }
+  })
+
+  test_that("f() with an ifelse() inside a comparison or a step function", {
+    skip_on_cran()
+    .e <- as.data.frame(et(amt = 100, cmt = "x") |> et(c(5, 24)))
+    .e$WT <- 60
+    for (.f in c("1 - 0.3 * (t > tc)", "1 - 0.01 * floor(t / tc)", "1 - 0.01 * (t %% tc)")) {
+      .m <- paste0("tc <- ifelse(WT > 70, 8, 12)\nd/dt(x) <- -k * x\nalag(x) <- exp(tl)\nf(x) <- ", .f)
+      .right(.f, .m, .e, c(k = 0.1, tl = 0.1))
+    }
+  })
+
+  test_that("f() with a covariate that the model assigns again, or that sits on a comparison without moving", {
+    skip_on_cran()
+    .ode <- "\nalag(depot) <- exp(tlag)\nd/dt(depot) <- -depot\nd/dt(cent) <- depot - exp(tcl) * cent"
+    .e <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(2, 8)))
+    .e$wt <- 80
+    .e$sex <- 1
+    .p <- c(tcl = -1, tlag = -1, tf = 0.1)
+    .right("assigned", paste0("wt <- wt / 70\nf(depot) <- exp(tf - 0.1 * wt)", .ode), .e, .p)
+    .if <- "if (sex == 1) {\n fd <- exp(tf)\n} else {\n fd <- exp(2 * tf)\n}\nf(depot) <- fd"
+    .right("sex", paste0(.if, .ode), .e, .p)
+  })
 })

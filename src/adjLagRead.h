@@ -206,6 +206,11 @@ struct rxAdjLagRows {
       const int j = v[0] == v[1] && e[0] == e[1] ? -1 : setter(ind, c2, tl);
       if (j < 0) continue;
       const double *l = at(j) + (size_t)c2 * np, g = (v[0] - v[1]) / (2.0 * d);
+      // (a mixed derivative of that dose's lag counts too: it can be nonzero where the lag's own to an eta is 0)
+      for (int a = 0; a < nP && c2 < ns && g != 0.0; ++a) {
+        const double *m = at(j) + (size_t)(ns + a * ns + c2) * np;
+        etaClock = etaClock || std::any_of(m, m + np, [](double x) { return x != 0.0; });
+      }
       for (int p = 0; p < np; ++p) {
         row[i][(size_t)c * np + p] += g * l[p];
         for (int a = 0; a < nT; ++a)

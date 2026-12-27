@@ -264,7 +264,10 @@ struct rxAdjLog : rxApplied {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }
   int keep(const rx_solving_options_ind *ind) {
-    return op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 ? -1 : hist.keep(ind);
+    // (without a dF block an f() can still read the time of a dose that a lag moves: rxAdjRecList::clockF())
+    const rx_solve *rx = ind->rx != NULL ? ind->rx : &rx_global;
+    const bool clockF = op_global.adjDlagOff >= 0 && (rx->needSort & needSortF) != 0;
+    return op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 && !clockF ? -1 : hist.keep(ind);
   }
   static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
     std::vector<rxAdjHit> &h = static_cast<rxAdjLog *>(log)->hits;
