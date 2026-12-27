@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
   (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()`, and
   `rxSumProdModel(expand = TRUE)`; a model with `lag()` of such a variable builds with sensitivities as it does without
