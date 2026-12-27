@@ -616,6 +616,23 @@
   invisible(NULL)
 }
 
+#' Row numbers of every subject, found in one pass over the id column
+#'
+#' Selecting `df$id == id` once per subject reads the whole table each
+#' time, so memory and time grow with the square of the number of
+#' subjects.
+#'
+#' @param id id column of the table
+#'
+#' @param ids subjects wanted
+#'
+#' @return list parallel to `ids` with the row numbers of each subject
+#'
+#' @noRd
+.etRowsById <- function(id, ids) {
+  split(seq_along(id), factor(match(id, ids), levels = seq_along(ids)))
+}
+
 #' Merge a data.frame (with id column) into an ID-indexed chunks list
 #'
 #' Used by etSeq/etRbind when accumulating materialized data.frames.
@@ -632,8 +649,10 @@
     return(chunks)
   }
   .ids <- unique(as.integer(df$id))
-  for (.i in .ids) {
-    .rows <- .etDropUnitsForChunk(df[df$id == .i, , drop = FALSE])
+  .idRows <- .etRowsById(df$id, .ids)
+  for (.k in seq_along(.ids)) {
+    .i <- .ids[.k]
+    .rows <- .etDropUnitsForChunk(df[.idRows[[.k]], , drop = FALSE])
     if (.i <= length(chunks)) {
       .cur <- chunks[[.i]] # units already dropped
       chunks[[.i]] <- as.data.frame(data.table::rbindlist(list(.cur, .rows), fill = TRUE))

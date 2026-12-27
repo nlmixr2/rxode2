@@ -981,8 +981,9 @@ names.rxEt <- function(x) {
       .newEnv$ids <- sort(unique(as.integer(.sub$id)))
       .newEnv$nobs <- sum(.sub$evid == 0L, na.rm = TRUE)
       .newEnv$ndose <- sum(.sub$evid != 0L, na.rm = TRUE)
-      for (.ii in .newEnv$ids) {
-        .newEnv$chunks[[.ii]] <- .sub[.sub$id == .ii, , drop = FALSE]
+      .idRows <- .etRowsById(.sub$id, .newEnv$ids) # nolint
+      for (.k in seq_along(.newEnv$ids)) {
+        .newEnv$chunks[[.newEnv$ids[.k]]] <- .sub[.idRows[[.k]], , drop = FALSE]
       }
     } else {
       .newEnv$ids <- 1L
@@ -2157,8 +2158,9 @@ etExpand <- function(et) {
     .newEnv$groups <- list()
     if (nrow(.expanded) > 0L) {
       .ids <- unique(as.integer(.expanded$id))
-      for (.i in .ids) {
-        .newEnv$chunks[[.i]] <- .expanded[.expanded$id == .i, , drop = FALSE]
+      .idRows <- .etRowsById(.expanded$id, .ids) # nolint
+      for (.k in seq_along(.ids)) {
+        .newEnv$chunks[[.ids[.k]]] <- .expanded[.idRows[[.k]], , drop = FALSE]
       }
     }
   }
