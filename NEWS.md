@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `linCmt()` models: a replace (`evid=5`) or multiply (`evid=6`) record now
   acts on the sensitivities the solve carries as it does on the amounts.
   Before, `d(pred)/d(eta)` was silently wrong from such a record on, and with
