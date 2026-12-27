@@ -4021,6 +4021,7 @@ struct rxSolve_t {
   uint32_t nSize;
   bool fromIni = false;
   IntegerVector eGparPos;
+  NumericVector fixedPar; // values of the RX_PAR_FIXED parameters
   CharacterVector sigmaN;
   CharacterVector omegaN;
   NumericVector parNumeric;
@@ -5707,8 +5708,38 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
-// gParPos of an optional input nothing supplies
-#define RX_PAR_ABSENT NA_INTEGER
+// gParPos of a parameter whose value is in rxSolveDat->fixedPar: an optional
+// input nothing supplies, or an option of the solve
+#define RX_PAR_FIXED NA_INTEGER
+
+// The value of rxControl(<option>) in a model; false when `par` does not name
+// an option, or the option is not a single number (NULL is NA)
+static inline bool rxSolve_controlPar(const List &rxControl, const char *par, double *val) {
+  if (strncmp(par, "rxControl.", 10)) return false;
+  RObject cur;
+  if (rxControl.containsElementNamed(par + 10)) {
+    cur = rxControl[par + 10];
+  } else {
+    // a control list saved before the option existed gets its default
+    Function rxControlR = as<Function>(getRxFn("rxControl"));
+    List def = rxControlR();
+    if (!def.containsElementNamed(par + 10)) return false;
+    cur = def[par + 10];
+  }
+  if (Rf_isNull(cur)) {
+    *val = NA_REAL;
+    return true;
+  }
+  if (Rf_length(cur) != 1) return false;
+  switch (TYPEOF(cur)) {
+  case REALSXP:
+  case INTSXP:
+  case LGLSXP:
+    *val = Rf_asReal(cur);
+    return true;
+  }
+  return false;
+}
 
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
@@ -5742,6 +5773,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     mvCov1N = tmpCov1.attr("names");
   }
   int i, j;
+  rxSolveDat->fixedPar = NumericVector(rx->npars);
   // by name: the model variables of an older rxode2 do not have it
   std::set<std::string> optional;
   if (rxSolveDat->mv.containsElementNamed("optional")) {
@@ -5823,10 +5855,17 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
       }
     }
     // an input present() asks for may be missing
-    if (!curPar && optional.find(p0) != optional.end()) {
+    double fixed = rxAbsentValue();
+    if (!curPar && (optional.find(p0) != optional.end() ||
+                    rxSolve_controlPar(rxControl, p0, &fixed))) {
       curPar = true;
-      _globals.gParPos[i] = RX_PAR_ABSENT;
+      _globals.gParPos[i] = RX_PAR_FIXED;
       rxSolveDat->eGparPos[i] = 0; // not one of $params
+      rxSolveDat->fixedPar[i] = fixed;
+    }
+    if (!curPar && !strncmp(p0, "rxControl.", 10)) {
+      rxSolveFree();
+      stop(_("'rxControl(%s)' in the model is not a numeric or logical rxSolve() option"), p0 + 10);
     }
     if (!curPar){
       if (errStr == ""){
@@ -7299,8 +7338,8 @@ static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat){
       if (ISNA(_globals.gpars[i])){
         if (_globals.gParPos[k] == 0){
           _globals.gpars[i] = 0;
-        } else if (_globals.gParPos[k] == RX_PAR_ABSENT) {
-          _globals.gpars[i] = rxAbsentValue();
+        } else if (_globals.gParPos[k] == RX_PAR_FIXED) {
+          _globals.gpars[i] = rxSolveDat->fixedPar[k];
         } else if (_globals.gParPos[k] > 0){
           // posPar[i] = j + 1;
           _globals.gpars[i] = rxSolveDat->parMat(j, _globals.gParPos[k]-1);

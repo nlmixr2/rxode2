@@ -530,7 +530,7 @@ static int esParIndex(const char *name, size_t n) {
   return -1;
 }
 
-// The parameter index of each variable present() asks for
+// The parameter index of each input present() or rxControl() reads
 static void printPresentPars(void) {
   int j = 0;
   for (int i = 0; i < NV; i++) {

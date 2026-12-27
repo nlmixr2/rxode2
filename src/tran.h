@@ -24,6 +24,10 @@ static inline int rxIsTlSlot(const char *s) {
 SEXP _rxode2parse_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
                         SEXP isEscIn, SEXP inME, SEXP goodFuns, SEXP fullPrintIn);
 
+// symbols read by their parameter slot
+#define inputPresent 1 // an optional input, present(x)
+#define inputControl 2 // an option of the solve, rxControl(x)
+
 typedef struct symtab {
   vLines ss; // Symbol string or symbol lines
   /* char ss[64*MXSYM]; */                     /* symbol string: all vars*/
@@ -52,7 +56,7 @@ lhs symbols?
 =29
 =70 LHS + param
 */
-  int *present; // 1 when present(x) asks for the symbol (an optional input)
+  int *present; // inputPresent or inputControl, 0 for any other symbol
   int *interp;  // Interpolation flag:
   // 0, = default via any declaration including param()
   // 1 = linear via linear() or lin()

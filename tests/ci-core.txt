@@ -34,6 +34,7 @@ tieOrder-events
 cov
 cov-spline
 present
+sim-bounds
 keep
 data-frame
 serialize

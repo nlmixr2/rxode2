@@ -634,6 +634,7 @@ table:\tabular{lll}{
    is.na() \tab Determine if a value is NA \tab  \cr
    is.nan() \tab Determine if a value is NaN \tab  \cr
    present(x) \tab 1 if the data, iCov or params supply the covariate or parameter x, 0 otherwise; x is then an optional input (NA when not supplied) \tab  \cr
+   rxControl(x) \tab The value of the numeric or logical rxSolve() option x in this solve, e.g. rxControl(simBounds); used by the simulation model of a model function (NA for an option that is NULL) \tab  \cr
    is.infinite() \tab Check to see if the value is infinite \tab  \cr
    rinorm(x) \tab Generate one deviate of from a normal distribution for each individual \tab  \cr
    rinormV(x) \tab Generate one deviate from low discrepancy normal for each individual \tab  \cr

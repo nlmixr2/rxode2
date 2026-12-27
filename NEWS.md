@@ -16,6 +16,14 @@
 
 - `present(cov)` in a model is 1 when the data, `iCov` or `params` supply `cov` and 0 otherwise.  `cov` is then an
   optional input: a solve without it no longer stops, and its value is `NA`.
+- `rxSolve()` of a ui model or a fit simulates inside the bounds of censored data.  When the data have a `LIMIT` (M2 or
+  M4), the residual error of normal, t and Cauchy endpoints (also with `ar()` or a transformation) is drawn from its
+  distribution truncated at the bounds, so results change for such data; `simBounds = FALSE` gives the previous
+  simulation.  `rxSimBounds()` returns the bounds, and the parameters `rx.simLower.<endpoint>` and
+  `rx.simUpper.<endpoint>` set them directly.
+- `rxControl(<option>)` in the simulation model of a model function is the value of that numeric or logical `rxSolve()`
+  option.  The generated simulation model reads `rxControl(simBounds)`, so the same compiled model simulates with and
+  without bounds.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

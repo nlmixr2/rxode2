@@ -1000,6 +1000,12 @@
 #'   state depends on where the search starts.  The ODE states of a `linCmt()`
 #'   model are reset; its linear compartments are not.
 #'
+#' @param simBounds When `TRUE` (default), solving a ui model or a fit with
+#'   data that have a `LIMIT` column simulates observations inside the bounds
+#'   of the data (M2 and M4 censoring): the residual error is drawn from its
+#'   distribution truncated at the bounds, see [rxSimBounds()].  `FALSE`
+#'   ignores `LIMIT`.
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1989,6 +1995,7 @@ rxSolve <- function(
   lsodaSensBlock = FALSE,
   band = "auto",
   ssReset = FALSE,
+  simBounds = TRUE,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2184,6 +2191,7 @@ rxSolve <- function(
     checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
     band <- .rxBandControl(band)
     checkmate::assertLogical(ssReset, any.missing = FALSE, len = 1)
+    checkmate::assertLogical(simBounds, any.missing = FALSE, len = 1)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2826,7 +2834,8 @@ rxSolve <- function(
       compileCores = compileCores,
       lsodaSensBlock = lsodaSensBlock,
       band = band,
-      ssReset = ssReset
+      ssReset = ssReset,
+      simBounds = simBounds
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -3712,6 +3721,7 @@ rxSolve.rxUi <- function(
       .lst$drop <- c(.lst$drop, "ipredSim")
     }
   }
+  .lst <- .rxSimBoundsSolve(.lst, object)
   ## let packages rehydrate transient C state from the ui's serializable slots
   ## (e.g. NN shapes) before parameters are loaded -- keeps a reloaded ui solvable.
   ## `.lst[[1L]]` is the model actually solved, whose parameter order the gpars
@@ -3813,6 +3823,7 @@ rxSolve.nlmixr2FitData <- function(
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
   }
+  .lst <- .rxSimBoundsSolve(.lst, object$ui)
   do.call("rxSolve", .lst)
 }
 

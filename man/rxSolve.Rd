@@ -225,6 +225,7 @@ rxSolve(
   lsodaSensBlock = FALSE,
   band = "auto",
   ssReset = FALSE,
+  simBounds = TRUE,
   envir = parent.frame()
 )
 
@@ -2082,6 +2083,12 @@ the current state.  When \code{FALSE} (default) \code{ss = 1} also starts from t
 current state.  The two differ only for a nonlinear model whose steady
 state depends on where the search starts.  The ODE states of a \code{linCmt()}
 model are reset; its linear compartments are not.}
+
+\item{simBounds}{When \code{TRUE} (default), solving a ui model or a fit with
+data that have a \code{LIMIT} column simulates observations inside the bounds
+of the data (M2 and M4 censoring): the residual error is drawn from its
+distribution truncated at the bounds, see \code{\link[=rxSimBounds]{rxSimBounds()}}.  \code{FALSE}
+ignores \code{LIMIT}.}
 
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}

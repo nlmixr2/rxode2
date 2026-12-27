@@ -796,15 +796,19 @@ static inline SEXP calcOptionalPars(void) {
     if (!tb.present[i]) continue;
     int islhs = tb.lh[i];
     if ((islhs != notLHS && islhs != isSuppressedParam && islhs != isLHSparam) || tb.ini[i] == 1) {
-      sPrint(&_bufw, _("'present(%s)' needs an input, but the model assigns '%s'; use another name for the assigned value"),
-             tb.ss.line[i], tb.ss.line[i]);
+      if (tb.present[i] == inputControl) {
+        sPrint(&_bufw, _("'%s' is an option of the solve, the model cannot assign it"), tb.ss.line[i]);
+      } else {
+        sPrint(&_bufw, _("'present(%s)' needs an input, but the model assigns '%s'; use another name for the assigned value"),
+               tb.ss.line[i], tb.ss.line[i]);
+      }
       trans_syntax_error_report_fn0(_bufw.s);
     }
-    n++;
+    n += tb.present[i] == inputPresent;
   }
   SEXP ret = rxP(Rf_allocVector(STRSXP, n));
   for (int i = 0, k = 0; i < NV; i++) {
-    if (tb.present[i]) SET_STRING_ELT(ret, k++, Rf_mkChar(tb.ss.line[i]));
+    if (tb.present[i] == inputPresent) SET_STRING_ELT(ret, k++, Rf_mkChar(tb.ss.line[i]));
   }
   rxUPAll();
   return ret;

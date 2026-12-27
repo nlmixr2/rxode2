@@ -13,7 +13,7 @@ getBaseSimModel <- function(obj) {
 #' @export
 getBaseSimModel.default <- function(obj) {
   .ui <- assertRxUi(obj)
-  .ret <- rxCombineErrorLines(.ui)
+  .ret <- rxCombineErrorLines(.ui, errLines = .rxSimErrLines(.ui))
   if (identical(.ret[[2]][[2]], str2lang("params()"))) {
     .ret[[2]] <- .ret[[2]][-2]
   }
@@ -57,7 +57,7 @@ getBaseIniSimModel <- function(obj) {
 #' @export
 getBaseIniSimModel.default <- function(obj) {
   .ui <- assertRxUi(obj)
-  .ret <- rxCombineErrorLines(.ui)
+  .ret <- rxCombineErrorLines(.ui, errLines = .rxSimErrLines(.ui))
   .params <- .ret[[2]][[2]]
   .iniDf <- obj$iniDf
   .iniDf <- .iniDf[(is.na(.iniDf$neta1) | .iniDf$neta1 == .iniDf$neta2), ]

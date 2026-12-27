@@ -734,7 +734,7 @@
 .rxD$is.infinite <- list(function(a) {
   "0"
 })
-.rxD$present <- list(function(a) {
+.rxD$rxControl <- .rxD$present <- list(function(a) {
   "0"
 })
 

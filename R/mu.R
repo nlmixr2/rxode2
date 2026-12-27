@@ -1324,7 +1324,13 @@
     theta = .theta,
     eta = .eta,
     level = .level,
-    cov = setdiff(.params, c(.theta, .eta, .level, names(rxInits(.mv))))
+    # rxControl(<option>) is an input the solve fills in, not a covariate
+    cov = grep(
+      "^rxControl[.]",
+      setdiff(.params, c(.theta, .eta, .level, names(rxInits(.mv)))),
+      value = TRUE,
+      invert = TRUE
+    )
   )
   .env$param <- list()
   .env$singleTheta <- NULL

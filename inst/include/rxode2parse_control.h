@@ -163,6 +163,7 @@
 #define Rxc_lsodaSensBlock 159
 #define Rxc_band 160
 #define Rxc_ssReset 161
+#define Rxc_simBounds 162
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2

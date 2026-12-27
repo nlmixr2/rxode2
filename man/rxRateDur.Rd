@@ -61,6 +61,7 @@ Other Developer API:
 \code{\link[=rxParseSuppressMsg]{rxParseSuppressMsg()}},
 \code{\link[=rxPreferredDistributionName]{rxPreferredDistributionName()}},
 \code{\link[=rxSetModelBand]{rxSetModelBand()}},
+\code{\link[=rxSimBounds]{rxSimBounds()}},
 \code{\link[=rxSparseRich]{rxSparseRich()}},
 \code{\link[=rxSyncOptions]{rxSyncOptions()}},
 \code{\link[=rxTrans]{rxTrans()}},
