@@ -2166,6 +2166,28 @@ rxTest({
     }
   })
 
+  test_that("the dose-history jump sees another dose's pending lag jump", {
+    # the central dose changes tlast0(central), and with it the Jacobian
+    .m <- "
+      alag(depot) <- exp(tp)
+      alag(central) <- exp(tp)
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - 0.3 * central - 0.02 * tlast0(central) * central
+    "
+    .mod <- rxode2(.m, calcSens = "tp", calcSens2 = "tp", eventSens = "jump")
+    .e <- et(amt = 100, cmt = "depot", time = 1) |>
+      et(amt = 20, cmt = "central", time = 1) |>
+      et(c(5, 7, 9, 12))
+    .sol <- function(p) {
+      as.data.frame(rxSolve(.mod, .e, c(tp = p), atol = 1e-12, rtol = 1e-12, tieOrder = "data"))
+    }
+    .h <- 1e-4
+    .u <- .sol(-0.5 + .h)
+    .d <- .sol(-0.5 - .h)
+    .fd <- (.u$rx__sens_central_BY_tp__ - .d$rx__sens_central_BY_tp__) / (2 * .h)
+    expect_lt(max(abs(.sol(-0.5)$rx__sens_central_BY_tp_BY_tp__ - .fd)) / max(abs(.fd)), 1e-5)
+  })
+
   test_that("matExp() third-order sensitivities of a moving event are refused when the model reads the time", {
     .m <- "
       alag(central) <- exp(tp)

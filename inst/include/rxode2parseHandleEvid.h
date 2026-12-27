@@ -7052,8 +7052,43 @@ static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, doub
 
 // An event reads and writes the state it arrives at, so the first-order jumps
 // another dose at this time deferred (_esApplyOrDeferJump()) are applied while
-// it is handled and deferred again afterwards.  Those of a compartment the
+// it is handled (_esHoldPending()) and deferred again afterwards
+// (_esDeferHeld()).  Returns what was applied, or NULL when nothing is pending;
+// n is the end of the first-order block.
+static inline double *_esHoldPending(rx_solving_options_ind *ind, double *yp,
+                                     int neq, int *n) {
+  int ns = _rxEsNState;
+  *n = ns * (1 + _rxEsNParam);
+  if (*n > neq) *n = neq;
+  if (!_esOn() || !ind->esHasPending || ind->esPendingJump == NULL || *n <= ns) return NULL;
+  double *held = (double*) rxMemMalloc(fixed, (size_t)(*n) * sizeof(double));
+  if (held == NULL) return NULL;
+  for (int j = ns; j < *n; j++) {
+    held[j] = ind->esPendingJump[j];
+    yp[j] += held[j];
+    ind->esPendingJump[j] = 0.0;
+  }
+  return held;
+}
+
+// Defer what _esHoldPending() applied, and free it.  Those of a compartment the
 // event replaces, scales or turns off stay applied: the event has used them.
+static inline void _esDeferHeld(rx_solving_options_ind *ind, double *yp,
+                                double *held, int n, int evid, int ignored) {
+  if (held == NULL) return;
+  int ns = _rxEsNState, wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  int used = !isObs(evid) && !ignored &&
+    (wh0 == EVID0_OFF || whI == EVIDF_REPLACE || whI == EVIDF_MULT);
+  for (int j = ns; j < n; j++) {
+    if (used && (j - ns) % ns == cmt) continue;
+    yp[j] -= held[j];
+    ind->esPendingJump[j] += held[j];
+  }
+  free(held);
+}
+
+// The entry for the callers outside handleEvid1() (pushed and steady-state doses)
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -7061,31 +7096,11 @@ static inline int handle_evid(int evid, int neq,
                               double *yp,
                               double xout, int id,
                               rx_solving_options_ind *ind) {
-  int ns = _rxEsNState, n = ns * (1 + _rxEsNParam);
-  if (n > neq) n = neq;
-  double *held = NULL;
-  if (!isObs(evid) && _esOn() && ind->esHasPending && ind->esPendingJump != NULL && n > ns) {
-    held = (double*) rxMemMalloc(fixed, (size_t)n * sizeof(double));
-  }
-  if (held == NULL) {
-    return _esHandleEvidBase(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
-  }
-  int wh, cmt, wh100, whI, wh0;
-  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  int used = !isIgnoredDose(ind, ind->ixds) &&
-    (wh0 == EVID0_OFF || whI == EVIDF_REPLACE || whI == EVIDF_MULT);
-  for (int j = ns; j < n; j++) {
-    held[j] = ind->esPendingJump[j];
-    yp[j] += held[j];
-    ind->esPendingJump[j] = 0.0;
-  }
+  if (isObs(evid)) return 0;
+  int n = 0, ignored = isIgnoredDose(ind, ind->ixds);
+  double *held = _esHoldPending(ind, yp, neq, &n);
   int ret = _esHandleEvidBase(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
-  for (int j = ns; j < n; j++) {
-    if (used && (j - ns) % ns == cmt) continue;
-    yp[j] -= held[j];
-    ind->esPendingJump[j] += held[j];
-  }
-  free(held);
+  _esDeferHeld(ind, yp, held, n, evid, ignored);
   return ret;
 }
 
@@ -7101,10 +7116,16 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
-  _esSSLagKeep keepSSLag(getEvid(ind, ind->ix[ind->idx]));
-  int he = _esHandleEvid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+  // the dose-history jump reads the pending jumps as the event does
+  int evid = getEvid(ind, ind->ix[ind->idx]), nHeld = 0;
+  _esSSLagKeep keepSSLag(evid);
+  int ignored = !isObs(evid) && isIgnoredDose(ind, ind->ixds);
+  double *held = isObs(evid) ? NULL :
+    _esHoldPending(ind, yp, neq[0] + op->extraCmt, &nHeld);
+  int he = _esHandleEvid(evid, neq[0] + op->extraCmt,
                          neq[0] + op->extraCmt, ind->BadDose, ind->InfusionRate,
                          yp, effectiveXout, neq[1], ind);
+  _esDeferHeld(ind, yp, held, nHeld, evid, ignored);
   int ev = getEvid(ind, ind->ix[ind->idx]);
   if (ev >= 10 && ev <= 99 && _esOn() && dMtEs != NULL && !ind->doSS) {
     _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);
