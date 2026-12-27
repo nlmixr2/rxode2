@@ -859,7 +859,7 @@ struct lsAdjPr {
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList;   // the directions with a tangent in variable v; the variables of d
-  std::vector<double> M, WT, PT, acc;   // WT (the tangents), PT by variable (v * ndp + d), ndp = nDir rounded up to even
+  std::vector<double> M, WT, PT, acc;   // WT (tangents), PT by variable (v * ndp + d), ndp = nDir rounded up to even
   // the table of the equation entries by cell (u, r): the cell and the companion slot of each entry, the next row's
   // first entry; setW's (WT slot, y index) pairs; the rows of PT with their cells (tOff: the cells are numbered row by
   // row) and each cell's source; the rows of the model states that the last weights reach (lv)
@@ -929,7 +929,8 @@ struct lsAdjPr {
     dirLists(A);
     ndp = (nDir + 1) & ~1;
     rxMemAssign(adjointSweep, acc, (size_t)ndp * ndp, 0.0);
-    rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0); rxMemAssign(adjointSweep, PT, (size_t)(nVar + 1) * ndp, 0.0);
+    rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0);
+    rxMemAssign(adjointSweep, PT, (size_t)(nVar + 1) * ndp, 0.0);
     buildTables(A);
     return on = true;
   }
@@ -953,10 +954,10 @@ struct lsAdjPr {
     dirTables();
     pickWidth();
   }
-  // Every cell m(u, r) (m W_a[u] W_b[r] + m W_a[r] W_b[u]) is summed once, in the row of one of its two variables: PT[u] +=
-  // m WT[r].  The rows are a small set of variables that holds an end of every cell (greedily: the variable with the
-  // most cells left).  The equations of the tangents are linear in them, so these are the model states and the
-  // parameters, not the copies: the pairs' sum runs over them alone.  Q = X + X', X = sum_rows W[row] PT[row]'.
+  // Every cell m(u, r) (m W_a[u] W_b[r] + m W_a[r] W_b[u]) is summed once, in the row of one of its two variables:
+  // PT[u] += m WT[r].  The rows are a small set of variables that holds an end of every cell (greedily: the variable
+  // with the most cells left).  The equations of the tangents are linear in them, so these are the model states and
+  // the parameters, not the copies: the pairs' sum runs over them alone.  Q = X + X', X = sum_rows W[row] PT[row]'.
   std::vector<char> coverRows(const std::vector<int> &cU, const std::vector<int> &cR) const {
     std::vector<int> deg((size_t)nVar, 0);
     std::vector<char> row((size_t)nVar, 0), done((size_t)nC, 0);
@@ -1136,7 +1137,8 @@ struct lsAdjPr {
   // the same from a table Z[d * nz + v] of the directions' tangents in the first nz states
   void setZ(const double *Z, int nz) {
     for (int d = 0; d < nDir; ++d)
-      for (int x = vOff[d]; x < vOff[d + 1]; ++x) if (vList[x] < nz) WT[(size_t)vList[x] * ndp + d] = Z[(size_t)d * nz + vList[x]];
+      for (int x = vOff[d]; x < vOff[d + 1]; ++x)
+        if (vList[x] < nz) WT[(size_t)vList[x] * ndp + d] = Z[(size_t)d * nz + vList[x]];
   }
   // M[cell] = sum over the entries [ea, eb) of w(row) * H(entry)
   template <class Wf> void cells(Wf &&w, int ea, int eb, int row0, const double *H) {
