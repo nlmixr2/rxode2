@@ -490,7 +490,8 @@ rxUiDeparse.default <- function(object, var) {
       return(rxUiDeparse.lotriFix(object, var))
     }
   }
-  .ret <- try(str2lang(paste0(var, "<-", deparse1(object))), silent = TRUE)
+  # keep the line breaks: the statements of a function body need them to parse
+  .ret <- try(str2lang(paste0(var, "<-", paste(deparse(object), collapse = "\n"))), silent = TRUE)
   if (inherits(.ret, "try-error")) {
     .ret <- str2lang("NULL")
   }
