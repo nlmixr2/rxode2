@@ -634,9 +634,11 @@ List rxGradpsi(arma::vec y, arma::mat L, arma::vec l, arma::vec u){
 }
 
 
-arma::vec nleq(arma::vec l, arma::vec u, arma::mat L, double tol= 1e-10, int maxiter=100){
+// Newton iteration of the tilting parameter; false when it does not converge
+static bool nleqCore(const arma::vec& l, const arma::vec& u, const arma::mat& L,
+                     double tol, int maxiter, arma::vec& x){
   int d=l.n_elem;
-  arma::vec x(2*d-2, arma::fill::zeros); // initial point for Newton iteration
+  x.zeros(2*d-2); // initial point for Newton iteration
   double err=R_PosInf;
   int iter=0;
   while (err > tol){
@@ -647,9 +649,15 @@ arma::vec nleq(arma::vec l, arma::vec u, arma::mat L, double tol= 1e-10, int max
     x=x+del;
     err=accu(f.grad%f.grad);
     iter++;
-    if (iter> maxiter){
-      stop(_("covariance matrix is ill-conditioned and method failed (truncated mvn)"));
-    }
+    if (iter> maxiter) return false;
+  }
+  return true;
+}
+
+arma::vec nleq(arma::vec l, arma::vec u, arma::mat L, double tol= 1e-10, int maxiter=100){
+  arma::vec x;
+  if (!nleqCore(l, u, L, tol, maxiter, x)) {
+    stop(_("covariance matrix is ill-conditioned and method failed (truncated mvn)"));
   }
   return x;
 }
@@ -691,33 +699,49 @@ double psy(arma::vec x,arma::mat L,arma::vec l, arma::mat u, arma::vec mu,
 #endif
   return p;
 }
-arma::mat mvrandn(arma::vec lin, arma::vec uin, arma::mat Sig, int n,
-                  sitmo::threefry& eng, double a=0.4, double tol = 2.05,
-                  double nlTol=1e-10, int nlMaxiter=100, int ncores=1){
-  if (ncores < 1) stop(_("'ncores' has to be greater than one"));
+#define RXMVN_OK 0
+#define RXMVN_NOT_PSD 1
+#define RXMVN_NLEQ_FAIL 2
+#define RXMVN_ACCEPT_FAIL 3 // no draw accepted
+#define RXMVN_SHORT 4       // fewer draws accepted than asked for
+
+typedef struct {
+  int status;    // RXMVN_*
+  bool singular; // a (near) singular covariance matrix
+  bool slow;     // an acceptance probability below 0.001
+} rx_mvnstatus;
+
+// Truncated draws, one per row, without the R API, so it may run on any thread
+static arma::mat mvrandnCore(const arma::vec& lin, const arma::vec& uin, const arma::mat& Sig,
+                             int n, sitmo::threefry& eng, double a, double tol,
+                             double nlTol, int nlMaxiter, int ncores, rx_mvnstatus& st){
   int d = lin.n_elem;
-  if ((int)uin.n_elem != d) stop(_("'lower' and 'upper' must have the same number of elements."));
-  if ((int)Sig.n_rows != d || (int)Sig.n_cols != d) stop(_("'sigma' must be a square matrix with the same dimension as 'upper' and 'lower'"));
-  if (any(lin>uin)){
-    stop(_("'lower' is bigger than 'upper' for at least one item"));
-  }
+  st.status = RXMVN_OK;
+  st.singular = false;
+  st.slow = false;
   // Cholesky decomposition of matrix
-  rx_cholperms outC=cholperm(Sig,lin,uin);
+  int cholStatus = 0;
+  rx_cholperms outC=cholpermCore(Sig, lin, uin, 1e-10, cholStatus);
+  if (cholStatus != 0) {
+    st.status = RXMVN_NOT_PSD;
+    return arma::mat();
+  }
   arma::mat Lfull=outC.L;
   arma::vec l=outC.l;
   arma::vec u=outC.u;
   arma::vec D=Lfull.diag();
-  arma::uvec perm=outC.perm;
-  if (any(D < 1e-10)){
-    Rf_warningcall(R_NilValue, "%s", _("truncated multivariate normal may fail as covariance matrix is singular"));
-  }
+  st.singular = any(D < 1e-10);
   // rescale
   arma::mat L=Lfull.each_col()/D;
   u=u/D;
   l=l/D;
   L=L-eye(d, d); // remove diagonal
   // find optimal tilting parameter via non-linear equation solver
-  arma::vec xmu = nleq(l,u,L,nlTol, nlMaxiter); // nonlinear equation solver
+  arma::vec xmu;
+  if (!nleqCore(l, u, L, nlTol, nlMaxiter, xmu)) {
+    st.status = RXMVN_NLEQ_FAIL;
+    return arma::mat();
+  }
   // assign saddlepoint x* and mu*
   arma::vec x = xmu(span(0, d-2));
   arma::vec mu = xmu(span(d-1, 2*d-3));
@@ -725,12 +749,10 @@ arma::mat mvrandn(arma::vec lin, arma::vec uin, arma::mat Sig, int n,
   double psistar=psy(x,L,l,u,mu, ncores);
   //  start acceptance rejection sampling
   int iter=0;
-  // rv=c();
   int accepted=0;
 
   arma::mat ret(d, n);
   while (accepted < n){
-    // rx_mvnrnd out=mvnrnd(n,L,l,u,mu);
     rx_mvnrnd out = mvnrnd(n, L, l, u, mu, eng, a, tol);
     arma::vec logpr = out.p;
     arma::mat curZ  = out.Z;
@@ -746,15 +768,17 @@ arma::mat mvrandn(arma::vec lin, arma::vec uin, arma::mat Sig, int n,
     }
     iter++;
     if (iter == 1e3){
-      Rf_warningcall(R_NilValue, "%s", _("acceptance probability smaller than 0.001"));
+      st.slow = true;
     } else if (iter> 1e4){
       if (accepted == 0) {
-        stop(_("could not sample from truncated normal"));
-      } else {
-        Rf_warningcall(R_NilValue, _("sample of size %d which is smaller than requested 'n' returned"), accepted);
-        ret = ret.cols(0, accepted - 1);
-        break;
+        st.status = RXMVN_ACCEPT_FAIL;
+        return arma::mat();
       }
+      if (accepted < n) {
+        st.status = RXMVN_SHORT;
+        ret = ret.cols(0, accepted - 1);
+      }
+      break;
     }
   }
   // Undo the permutation: column perm[j] of the result is permuted dimension j
@@ -762,6 +786,58 @@ arma::mat mvrandn(arma::vec lin, arma::vec uin, arma::mat Sig, int n,
   arma::mat ret2(ret.n_rows, ret.n_cols);
   ret2.cols(outC.perm) = ret;
   return ret2;
+}
+
+arma::mat mvrandn(arma::vec lin, arma::vec uin, arma::mat Sig, int n,
+                  sitmo::threefry& eng, double a=0.4, double tol = 2.05,
+                  double nlTol=1e-10, int nlMaxiter=100, int ncores=1){
+  if (ncores < 1) stop(_("'ncores' has to be greater than one"));
+  int d = lin.n_elem;
+  if ((int)uin.n_elem != d) stop(_("'lower' and 'upper' must have the same number of elements."));
+  if ((int)Sig.n_rows != d || (int)Sig.n_cols != d) stop(_("'sigma' must be a square matrix with the same dimension as 'upper' and 'lower'"));
+  if (any(lin>uin)){
+    stop(_("'lower' is bigger than 'upper' for at least one item"));
+  }
+  rx_mvnstatus st;
+  arma::mat ret = mvrandnCore(lin, uin, Sig, n, eng, a, tol, nlTol, nlMaxiter, ncores, st);
+  if (st.status == RXMVN_NOT_PSD) stop("'Sigma' is not positive semi-definite");
+  if (st.singular) {
+    Rf_warningcall(R_NilValue, "%s", _("truncated multivariate normal may fail as covariance matrix is singular"));
+  }
+  if (st.status == RXMVN_NLEQ_FAIL) {
+    stop(_("covariance matrix is ill-conditioned and method failed (truncated mvn)"));
+  }
+  if (st.slow) {
+    Rf_warningcall(R_NilValue, "%s", _("acceptance probability smaller than 0.001"));
+  }
+  if (st.status == RXMVN_ACCEPT_FAIL) stop(_("could not sample from truncated normal"));
+  if (st.status == RXMVN_SHORT) {
+    Rf_warningcall(R_NilValue, _("sample of size %d which is smaller than requested 'n' returned"), (int)ret.n_rows);
+  }
+  return ret;
+}
+
+bool rxRmvnOne(arma::mat& A, const arma::mat& S, const arma::vec& l, const arma::vec& u,
+               sitmo::threefry& eng) {
+  int d = A.n_cols;
+  if (d == 1) {
+    A[0] = trandn(l[0], u[0], eng);
+    return true;
+  }
+  if (!l.is_finite() && !u.is_finite() && !any(l > R_NegInf) && !any(u < R_PosInf)) {
+    arma::mat L;
+    if (!arma::chol(L, S, "lower")) return false;
+    boost::random::normal_distribution<double> snorm(0.0, 1.0);
+    arma::vec z(d);
+    for (int i = 0; i < d; ++i) z[i] = snorm(eng);
+    A.row(0) = trans(L*z);
+    return true;
+  }
+  rx_mvnstatus st;
+  arma::mat ret = mvrandnCore(l, u, S, 1, eng, 0.4, 2.05, 1e-10, 100, 1, st);
+  if (st.status != RXMVN_OK) return false;
+  A = ret;
+  return true;
 }
 
 static void rxMvrandnEng(arma::mat& A, const arma::rowvec& mu, const arma::mat& sigma,
@@ -1011,6 +1087,35 @@ static inline double rxTapeDraw(rx_solving_options_ind *ind, F draw) {
   double v = ind->inLhs ? draw() : rxDrawTapeSolveDraw(ind, tp, slot, draw);
   rxDrawTapePut(tp, slot, pos, v);
   return v;
+}
+
+// For draws made outside this file (src/rxTmv.cpp)
+extern "C" rx_solving_options_ind *rxCurThreadInd(void) {
+  return rxThreadInd();
+}
+
+// 1 when the next draw of this record replays the subject's tape
+extern "C" int rxTapeHas(rx_solving_options_ind *ind) {
+  rxDrawTapeS *tp = (rxDrawTapeS*)ind->drawTape;
+  int slot = ind->drawKey - 1;
+  return tp != NULL && slot >= 0 && slot < (int)tp->off.size() && tp->off[slot] >= 0 &&
+    ind->drawPos < tp->cnt[slot];
+}
+
+extern "C" double rxTapeDrawFn(rx_solving_options_ind *ind, double (*f)(void *), void *data) {
+  return rxTapeDraw(ind, [&]() -> double { return f(data); });
+}
+
+// This thread's simeps()/simeta() stream, so a subject's records can be
+// evaluated again with the same draws
+extern "C" void rxEngSimSave(sitmo::threefry *eng, int restore) {
+  int thread = rx_get_thread(op_global.cores);
+  if (thread >= (int)_engSim.size()) return;
+  if (restore) {
+    _engSim[thread] = *eng;
+  } else {
+    *eng = _engSim[thread];
+  }
 }
 
 static inline double _rxnbinom__(double size, double p) {

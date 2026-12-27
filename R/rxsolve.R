@@ -1003,8 +1003,9 @@
 #' @param simBounds When `TRUE` (default), solving a ui model or a fit with
 #'   data that have a `LIMIT` column simulates observations inside the bounds
 #'   of the data (M2 and M4 censoring): the residual error is drawn from its
-#'   distribution truncated at the bounds, see [rxSimBounds()].  `FALSE`
-#'   ignores `LIMIT`.
+#'   distribution truncated at the bounds, see [rxSimBounds()].  With `ar()`
+#'   the normal residuals of a subject are drawn jointly.  `FALSE` ignores
+#'   `LIMIT`.
 #'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
@@ -1552,6 +1553,18 @@
 #'
 #'   You can call the [eventTable()] methods on the solved object to
 #'   update the event table and resolve the system of equations.
+#'
+#' @section Reading options in a model:
+#'
+#' In R, `rxControl()` builds the list of solving options, with the same
+#' arguments as `rxSolve()`. Inside a model (a model function or a low-level
+#' [rxode2()] model), `rxControl(option)` is the value of that option in the
+#' current solve, for example `rxControl(simBounds)` or `rxControl(maxsteps)`.
+#' The argument is the bare name of an option that is a single number or a
+#' logical (`1`/`0`); an option that is `NULL` is `NA`, and one given as text
+#' with an internal code, like `method`, has the value of the code. Any other
+#' option, or a name that is not an option, stops the solve. It is neither a
+#' parameter nor a covariate of the model.
 #'
 #' @section Failed subjects:
 #'

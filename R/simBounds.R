@@ -132,6 +132,7 @@ rxSimBounds <- function(ui, data) {
   if (length(.bounds) == 0L) {
     return(lst)
   }
+  .rxSimBoundSigmaWarn(lst$sigma, sub("^rx[.]sim(Lower|Upper)[.]", "", names(.bounds)))
   if (is.data.frame(lst$params)) {
     lst$params[names(.bounds)] <- as.list(.bounds)
   } else if (is.matrix(lst$params)) {
@@ -143,4 +144,27 @@ rxSimBounds <- function(ui, data) {
     lst$params <- c(lst$params, .bounds)
   }
   lst
+}
+
+#' Warn when a truncated draw does not use the solve's sigma
+#'
+#' @param sigma sigma of the solve
+#' @param var bounded endpoints
+#' @return nothing, called for the warning
+#' @noRd
+.rxSimBoundSigmaWarn <- function(sigma, var) {
+  .err <- intersect(paste0("rxerr.", var), colnames(sigma))
+  if (!is.matrix(sigma) || length(.err) == 0L) {
+    return(invisible())
+  }
+  .cur <- sigma[.err, , drop = FALSE]
+  .unit <- outer(.err, colnames(sigma), `==`) * 1
+  if (!isTRUE(all.equal(unname(.cur), .unit))) {
+    warning(
+      "residuals bounded by 'LIMIT' ignore a 'sigma' other than independent unit variances; ",
+      "use 'simBounds = FALSE' to simulate with it",
+      call. = FALSE
+    )
+  }
+  invisible()
 }

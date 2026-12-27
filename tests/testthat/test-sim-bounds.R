@@ -54,23 +54,6 @@ rxTest({
     expect_gt(stats::ks.test(.u(function(q) stats::pt(q, 4), .s), "punif")$p.value, 0.001)
   })
 
-  test_that("rxTruncZ() is accurate far from the bounds", {
-    .m <- rxode2("y = rxTruncZ(z, lo, hi, 0, 1, 1, 2, 0, 1, nu)")
-    .z <- function(z, lo, hi, nu = 0) {
-      rxSolve(.m, et(0), params = c(z = z, lo = lo, hi = hi, nu = nu), returnType = "data.frame")$y
-    }
-    expect_equal(.z(1.3, -Inf, Inf), 1.3)
-    expect_equal(.z(1.3, NA, NA), 1.3)
-    expect_equal(.z(9, -50, Inf), 9)
-    expect_equal(.z(-9, -Inf, 50), -9)
-    expect_equal(.z(0, 1, Inf), stats::qnorm(1 - stats::pnorm(-1) / 2))
-    expect_equal(.z(0, 1, 2), stats::qnorm(mean(stats::pnorm(1:2))))
-    expect_equal(.z(0, 1, 2, 4), stats::qt(mean(stats::pt(1:2, 4)), 4))
-    # the probability beyond the bound underflows
-    expect_equal(.z(0, 45, Inf), 45 + log(2) / 45, tolerance = 1e-5)
-    expect_equal(.z(0, -Inf, -45), -45 - log(2) / 45, tolerance = 1e-5)
-  })
-
   test_that("rxSimBounds() reads M2, M3 and M4 data", {
     .ui <- .mod("add(s)", "")()
     .b <- function(...) {
@@ -176,5 +159,13 @@ rxTest({
     .m <- rxode2("d/dt(a) = -0.1*a; sim = a + err")
     .s <- rxSolve(.m, .d[.d$ID == 1, ], params = c(err = -100), returnType = "data.frame")
     expect_true(all(.s$sim < 5))
+  })
+
+  test_that("a sigma that the bounded residual ignores is a warning", {
+    .m <- .mod("add(s)", "")
+    .sig <- function(v) matrix(v, 1, 1, dimnames = list("rxerr.cp", "rxerr.cp"))
+    expect_warning(.solve(.m, sigma = .sig(4)), "sigma")
+    expect_no_warning(.solve(.m, sigma = .sig(1)))
+    expect_no_warning(.solve(.m, sigma = .sig(4), simBounds = FALSE))
   })
 })

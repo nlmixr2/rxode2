@@ -641,6 +641,7 @@ static inline int handleFunctionsDoseTime(transFunctions *tf) {
 
 static inline int handleFunctionsRandom(transFunctions *tf) {
   return handleFunctionRxnorm(tf) ||
+    handleFunctionTruncDraw(tf) ||
     handleFunctionRchisq(tf) ||
     handleFunctionRgeom(tf) ||
     handleFunctionRbinom(tf) ||

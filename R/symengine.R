@@ -250,7 +250,6 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "is.infinite" = 1,
   "present" = 1,
   "rxControl" = 1,
-  "rxTruncZ" = 10,
   "llikPois" = 2,
   "llikPoisDlambda" = 2,
   "llikBinom" = 3,
@@ -493,7 +492,12 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxpois" = 1,
   "rpois" = 1,
   "rxt" = 1,
-  "rt" = 1
+  "rt" = 1,
+  "rxTnorm" = 4,
+  "rxTt" = 5,
+  "rxTnormAr" = 5,
+  "riTnorm" = 4,
+  "riTt" = 5
 )
 
 #' Add/Create C functions for use in rxode2
@@ -7066,7 +7070,12 @@ rxSupportedFuns <- function() {
   "rxpois" = 1,
   "rpois" = 1,
   "rxt" = 1,
-  "rt" = 1
+  "rt" = 1,
+  "rxTnorm" = 4,
+  "rxTt" = 5,
+  "rxTnormAr" = 5,
+  "riTnorm" = 4,
+  "riTt" = 5
 )
 
 

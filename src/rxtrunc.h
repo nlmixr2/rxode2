@@ -20,6 +20,14 @@ double lnNpr(double a, double b);
 rx_cholperms cholpermCore(arma::mat Sig, const arma::vec& cl, const arma::vec& cu,
                           double eps, int& status);
 
+// One truncated (or, without finite bounds, free) draw with mean 0 and
+// correlation S into the 1 x d matrix A; false when it cannot be drawn.  No R
+// API, so they may run on any thread.  rxthreefry.cpp and rxRmvt.cpp.
+bool rxRmvnOne(arma::mat& A, const arma::mat& S, const arma::vec& l, const arma::vec& u,
+               sitmo::threefry& eng);
+bool rxRmvtOne(arma::mat& A, const arma::vec& mu, const arma::mat& S, const arma::vec& l,
+               const arma::vec& u, double df, sitmo::threefry& eng);
+
 // Writes y (original order) from the standardized z: y[perm[j]] = scale*(Lfull z)[j].
 static inline void rxTruncBackTransform(const arma::mat& Lfull, const double* z,
                                         const arma::uvec& perm, double scale,

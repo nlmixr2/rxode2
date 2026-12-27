@@ -35,6 +35,7 @@ cov
 cov-spline
 present
 model-rxControl
+model-truncated-draws
 sim-bounds
 keep
 data-frame

@@ -586,6 +586,11 @@ table:\tabular{lll}{
    exprelD(z, n) \tab n-th derivative of (exp(z)-1)/z, finite at z=0; the derivative helper for the eta shape transforms \tab  \cr
    rxnorm(x) \tab Generate one deviate of from a normal distribution for each observation scale \tab  \cr
    rxnormV(x) \tab Generate one deviate from low discrepancy normal for each observation \tab  \cr
+   rxTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated to \link{lower, upper} for each observation \tab  \cr
+   rxTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated to \link{lower, upper} for each observation \tab  \cr
+   rxTnormAr(mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate normal truncated to \link{lower, upper}, where phi is the correlation with the previous observation \tab  \cr
+   riTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated to \link{lower, upper} for each individual \tab  \cr
+   riTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated to \link{lower, upper} for each individual \tab  \cr
    rxcauchy \tab Generate one deviate from the cauchy distribution for each observation \tab  \cr
    rxchisq \tab Generate one deviate from the chisq distribution for each observation \tab  \cr
    rxexp \tab Generate one deviate from the exponential distribution for each observation \tab  \cr
@@ -667,6 +672,95 @@ fraction kept inside \verb{(0, 1)} with \code{fr <- clamp(f0, 0.01, 0.99)}. It i
 \code{min(max(x, lo), hi)}, so its derivative is 1 inside the interval and 0
 outside. It takes exactly three arguments, and literal bounds must have
 \code{lo <= hi}.
+\subsection{Optional inputs (\code{present()})}{
+
+\code{present(x)} is \code{1} when the data, \code{iCov} or \code{params} supply \code{x} and \code{0}
+otherwise. \code{x} is then an optional input: a solve without it does not
+stop, and its value is \code{NA}. One model can therefore serve data with and
+without a covariate:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{cl <- exp(tcl + eta.cl)
+if (present(WT)) \{
+  cl <- cl * (WT / 70)^0.75
+\}
+}\if{html}{\out{</div>}}
+
+A supplied \code{NA} counts as present. The model cannot assign \code{x} itself,
+since \code{present()} asks about an input; give the assigned value another
+name.
+}
+
+\subsection{Options of the solve (\code{rxControl()})}{
+
+\code{rxControl(option)} in a model is the value of that \code{rxSolve()} option
+(an argument of \code{rxSolve()}/\code{rxControl()}) in the current solve. It
+works in model functions and in low-level \code{rxode2()} models, and does
+not make the option a parameter or a covariate:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{if (rxControl(simBounds)) \{
+  y <- rxTnorm(cp, add.sd, 0, Inf)
+\} else \{
+  y <- rxnorm(cp, add.sd)
+\}
+}\if{html}{\out{</div>}}
+\itemize{
+\item The argument is the bare name of the option.
+\item The option must be a single number or a logical (\code{1} for \code{TRUE}, \code{0}
+for \code{FALSE}); any other option, or a name that is not an option, stops
+the solve.
+\item An option that is \code{NULL} is \code{NA}, so test it with \code{is.na()}.
+\item Options given as text with an internal code, like \code{method}, have the
+value of that code.
+}
+
+In R code \code{rxControl()} is still the function that builds the list of
+options.
+}
+
+\subsection{Truncated random draws}{
+
+These functions draw inside \verb{[lower, upper]} with the samplers of
+\code{rxRmvn()} and \code{rxRmvt()} (see their help for the references), which
+stay accurate when the bounds are far in the tail:\tabular{ll}{
+   Function \tab Draw \cr
+   \code{rxTnorm(mean, sd, lower, upper)} \tab normal, independent for each record \cr
+   \code{rxTt(df, mean, sd, lower, upper)} \tab t with scale \code{sd}, independent for each record (\code{df = 1} is Cauchy) \cr
+   \code{rxTnormAr(mean, sd, lower, upper, phi)} \tab multivariate normal over the records of a subject, with autoregressive correlation \cr
+   \code{riTnorm(mean, sd, lower, upper)} \tab normal, one draw for each individual \cr
+   \code{riTt(df, mean, sd, lower, upper)} \tab t with scale \code{sd}, one draw for each individual \cr
+}
+
+
+As with \code{rxnorm()} and \code{rinorm()}, the \code{rx} functions draw for each
+record and the \code{ri} functions draw once when the individual is
+initialized, a value that all its records share. The latter suits a
+truncated individual parameter:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{cl <- riTnorm(5, 2, 0, Inf)
+}\if{html}{\out{</div>}}
+
+In a model function the arguments can be named and have the defaults
+\code{mean = 0}, \code{sd = 1}, \code{lower = -Inf} and \code{upper = Inf}, for example
+\code{riTnorm(mean = 5, sd = 2, lower = 0)}; \code{df} and \code{phi} have no default.
+A low-level \code{rxode2()} model needs every argument, in order.
+
+A bound of \code{-Inf}, \code{Inf} or \code{NA} does not bound that side. The draw is
+\code{NA} when \code{lower} is not below \code{upper}.
+
+Independent draws need no joint distribution, so only \code{rxTnormAr()} is
+multivariate. \code{phi} is the correlation of a record with the one before
+it, \verb{|phi| < 1}; \code{phi = 0} starts a new independent block. All the
+records of the subject are drawn together, so an early record also
+reflects the bounds of the later ones. Each record is instead drawn
+given the one before it when:
+\itemize{
+\item the model doses while solving (such as with \code{bolus()}), since the
+later records are then not known yet;
+\item a block has more than 500 records, or cannot be drawn jointly (with a
+warning).
+}
+}
+
 \subsection{Inverse CDFs}{
 
 A group of these deserves a word, because they exist for one purpose:
@@ -942,6 +1036,41 @@ same model line simulates the autocorrelated residual in \code{rxode2} and
 estimates the correlation in \code{nlmixr2} (the \code{nlm}, \code{focei}/\code{foce} and
 \code{saem} families support it; \code{fo}, \code{foi}, \code{nlme} and \code{nls} do not). See
 Karlsson et al. (1995) for the continuous-time AR(1) residual model.
+}
+
+\subsection{Simulating inside the bounds of censored data}{
+
+When the data have a \code{LIMIT} column, \code{rxSolve()} of a model function or
+a fit draws normal, t and Cauchy residuals inside the bounds it sets:
+\itemize{
+\item M4: with \code{CENS = 1} (or \code{-1}) and a finite \code{LIMIT}, \code{LIMIT} is the
+lowest (or highest) value of the endpoint.
+\item M2: with \code{CENS = 0} and a \code{LIMIT} on every observation of the
+endpoint, simulations stay on the observed side of \code{LIMIT}.
+\item M3: without a \code{LIMIT} the endpoint is not bounded.
+}
+
+The simulation model made from the model function has these lines after
+the usual ones (here for \code{cp ~ add(add.sd)}):
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{if (rxControl(simBounds) &&
+      (present(rx.simLower.cp) || present(rx.simUpper.cp))) \{
+  sim <- rxTBSi(rxTnorm(rx_pred_, sqrt(rx_r_), rxTBS(rx.simLower.cp, ...),
+                        rxTBS(rx.simUpper.cp, ...)), ...)
+\}
+}\if{html}{\out{</div>}}
+
+The same compiled model thus simulates with and without bounds:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{rxSolve(mod, data)                                     # bounds from LIMIT
+rxSolve(mod, data, simBounds = FALSE)                  # no bounds
+rxSolve(mod, data, params = c(rx.simLower.cp = 0))     # your own bound
+}\if{html}{\out{</div>}}
+
+A t or Cauchy endpoint uses \code{rxTt()}. With \code{ar()}, the normal residuals
+of a subject are drawn jointly by \code{rxTnormAr()}. An \code{ar()} process with
+t innovations is not a multivariate t, so each innovation is drawn by
+\code{rxTt()} given the residual before it.
 }
 
 \subsection{Distributions of known likelihoods}{

@@ -26,34 +26,33 @@
   }
   .lower <- as.name(paste0("rx.simLower.", var))
   .upper <- as.name(paste0("rx.simUpper.", var))
-  # mean + sqrt(variance) * draw
+  .tbs <- function(bound) bquote(rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+  # mean + sd * draw
   .sum <- if (.ar) lines[[.w]][[3]] else lines[[.sim]][[3]][[2]]
+  .sd <- .sum[[3]][[2]]
   .draw <- .sum[[3]][[3]]
-  .nu <- 0
-  if (is.call(.draw)) {
+  .new <- lines[[.sim]]
+  if (!is.call(.draw)) {
+    .trunc <- if (.ar) {
+      # the ar() residuals of a subject are drawn jointly
+      .phi <- as.name(paste0("rx.arPhi.", var))
+      bquote(rxTnormAr(rx_pred_, sqrt(rx_r_), .(.tbs(.lower)), .(.tbs(.upper)), .(.phi)))
+    } else {
+      bquote(rxTnorm(.(.sum[[2]]), .(.sd), .(.tbs(.lower)), .(.tbs(.upper))))
+    }
+  } else {
     if (length(.draw) > 1L && identical(.draw[[1]], quote(rcauchy))) {
       return(lines) # not a standard draw
     }
     .nu <- switch(as.character(.draw[[1]]), rt = .draw[[2]], rcauchy = 1)
+    # with ar(), the t innovation given the residual before it
+    .mean <- if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]]
+    .trunc <- bquote(rxTt(.(.nu), .(.mean), .(.sd), .(.tbs(.lower)), .(.tbs(.upper))))
   }
-  .mean <- if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]]
-  .sum[[3]][[3]] <- bquote(rxTruncZ(
-    .(.draw),
-    .(.lower),
-    .(.upper),
-    .(.mean),
-    .(.sum[[3]][[2]][[2]]),
-    rx_lambda_,
-    rx_yj_,
-    rx_low_,
-    rx_hi_,
-    .(.nu)
-  ))
-  .new <- lines[[.sim]]
   if (.ar) {
-    .new <- list(bquote(.(as.name(.res)) <- .(.sum)), .new)
+    .new <- list(bquote(.(as.name(.res)) <- .(.trunc) - rx_pred_), .new)
   } else {
-    .new[[3]][[2]] <- .sum
+    .new[[3]][[2]] <- .trunc
     .new <- list(.new)
   }
   c(

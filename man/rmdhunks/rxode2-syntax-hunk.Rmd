@@ -206,6 +206,93 @@ fraction kept inside `(0, 1)` with `fr <- clamp(f0, 0.01, 0.99)`. It is
 outside. It takes exactly three arguments, and literal bounds must have
 `lo <= hi`.
 
+### Optional inputs (`present()`)
+
+`present(x)` is `1` when the data, `iCov` or `params` supply `x` and `0`
+otherwise. `x` is then an optional input: a solve without it does not
+stop, and its value is `NA`. One model can therefore serve data with and
+without a covariate:
+
+``` r
+cl <- exp(tcl + eta.cl)
+if (present(WT)) {
+  cl <- cl * (WT / 70)^0.75
+}
+```
+
+A supplied `NA` counts as present. The model cannot assign `x` itself,
+since `present()` asks about an input; give the assigned value another
+name.
+
+### Options of the solve (`rxControl()`)
+
+`rxControl(option)` in a model is the value of that `rxSolve()` option
+(an argument of `rxSolve()`/`rxControl()`) in the current solve. It works
+in model functions and in low-level `rxode2()` models, and does not make
+the option a parameter or a covariate:
+
+``` r
+if (rxControl(simBounds)) {
+  y <- rxTnorm(cp, add.sd, 0, Inf)
+} else {
+  y <- rxnorm(cp, add.sd)
+}
+```
+
+- The argument is the bare name of the option.
+- The option must be a single number or a logical (`1` for `TRUE`, `0` for
+  `FALSE`); any other option, or a name that is not an option, stops the
+  solve.
+- An option that is `NULL` is `NA`, so test it with `is.na()`.
+- Options given as text with an internal code, like `method`, have the
+  value of that code.
+
+In R code `rxControl()` is still the function that builds the list of
+options.
+
+### Truncated random draws
+
+These functions draw inside `[lower, upper]` with the samplers of
+`rxRmvn()` and `rxRmvt()` (see their help for the references), which
+stay accurate when the bounds are far in the tail:
+
+| Function                                | Draw |
+|-----------------------------------------|------|
+| `rxTnorm(mean, sd, lower, upper)`       | normal, independent for each record |
+| `rxTt(df, mean, sd, lower, upper)`      | t with scale `sd`, independent for each record (`df = 1` is Cauchy) |
+| `rxTnormAr(mean, sd, lower, upper, phi)`| multivariate normal over the records of a subject, with autoregressive correlation |
+| `riTnorm(mean, sd, lower, upper)`       | normal, one draw for each individual |
+| `riTt(df, mean, sd, lower, upper)`      | t with scale `sd`, one draw for each individual |
+
+As with `rxnorm()` and `rinorm()`, the `rx` functions draw for each record
+and the `ri` functions draw once when the individual is initialized, a
+value that all its records share. The latter suits a truncated individual
+parameter:
+
+``` r
+cl <- riTnorm(5, 2, 0, Inf)
+```
+
+In a model function the arguments can be named and have the defaults
+`mean = 0`, `sd = 1`, `lower = -Inf` and `upper = Inf`, for example
+`riTnorm(mean = 5, sd = 2, lower = 0)`; `df` and `phi` have no default. A
+low-level `rxode2()` model needs every argument, in order.
+
+A bound of `-Inf`, `Inf` or `NA` does not bound that side. The draw is
+`NA` when `lower` is not below `upper`.
+
+Independent draws need no joint distribution, so only `rxTnormAr()` is
+multivariate. `phi` is the correlation of a record with the one before
+it, `|phi| < 1`; `phi = 0` starts a new independent block. All the
+records of the subject are drawn together, so an early record also
+reflects the bounds of the later ones. Each record is instead drawn given
+the one before it when:
+
+- the model doses while solving (such as with `bolus()`), since the later
+  records are then not known yet;
+- a block has more than 500 records, or cannot be drawn jointly (with a
+  warning).
+
 ### Inverse CDFs
 
 A group of these deserves a word, because they exist for one purpose:
@@ -455,6 +542,41 @@ model line simulates the autocorrelated residual in `rxode2` and
 estimates the correlation in `nlmixr2` (the `nlm`, `focei`/`foce` and
 `saem` families support it; `fo`, `foi`, `nlme` and `nls` do not). See
 Karlsson et al. (1995) for the continuous-time AR(1) residual model.
+
+### Simulating inside the bounds of censored data
+
+When the data have a `LIMIT` column, `rxSolve()` of a model function or a
+fit draws normal, t and Cauchy residuals inside the bounds it sets:
+
+- M4: with `CENS = 1` (or `-1`) and a finite `LIMIT`, `LIMIT` is the lowest
+  (or highest) value of the endpoint.
+- M2: with `CENS = 0` and a `LIMIT` on every observation of the endpoint,
+  simulations stay on the observed side of `LIMIT`.
+- M3: without a `LIMIT` the endpoint is not bounded.
+
+The simulation model made from the model function has these lines after
+the usual ones (here for `cp ~ add(add.sd)`):
+
+``` r
+if (rxControl(simBounds) &&
+      (present(rx.simLower.cp) || present(rx.simUpper.cp))) {
+  sim <- rxTBSi(rxTnorm(rx_pred_, sqrt(rx_r_), rxTBS(rx.simLower.cp, ...),
+                        rxTBS(rx.simUpper.cp, ...)), ...)
+}
+```
+
+The same compiled model thus simulates with and without bounds:
+
+``` r
+rxSolve(mod, data)                                     # bounds from LIMIT
+rxSolve(mod, data, simBounds = FALSE)                  # no bounds
+rxSolve(mod, data, params = c(rx.simLower.cp = 0))     # your own bound
+```
+
+A t or Cauchy endpoint uses `rxTt()`. With `ar()`, the normal residuals of
+a subject are drawn jointly by `rxTnormAr()`. An `ar()` process with t
+innovations is not a multivariate t, so each innovation is drawn by
+`rxTt()` given the residual before it.
 
 ### Distributions of known likelihoods
 

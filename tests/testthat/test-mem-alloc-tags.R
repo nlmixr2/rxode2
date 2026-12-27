@@ -105,6 +105,7 @@
   .spl <- rxMemorySplineCovComponents_(1L, 1)
   .ros4 <- rxMemoryRos4Components_(1L, 1L)
   .tape <- rxMemoryDrawTapeComponents_(1L, 1L, 1)
+  .joint <- rxMemoryJointDrawComponents_(1, 1L)
   .cross <- rxMemoryCrossComponents_(1L, 1L, 1L)
   setdiff(
     c(
@@ -114,6 +115,7 @@
       names(.spl),
       names(.ros4),
       names(.tape),
+      names(.joint),
       names(.cross),
       names(rxMemoryTteComponents_(1L, 1L, 1)),
       names(rxMemoryLhsStoreComponents_(1L, 1L, 1)),

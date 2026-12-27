@@ -5,6 +5,7 @@
 // [[Rcpp::interfaces(r,cpp)]]
 #include <RcppArmadillo.h>
 #include <cstring>
+#include "rxTmv.h"
 #include "../inst/include/rxode2.h"       /* rxLlikSaveSize; pulls in rxode2parseStruct.h */
 #include "invCdfMemo.h"
 #include "../inst/include/rxMemoryCalc.h" /* rx_mem_layout, rxFillMemLayout()             */
@@ -399,6 +400,20 @@ NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
 NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) {
   return NumericVector::create(Named("drawTape") =
                                rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
+}
+
+//' Report the bytes of the joint draws of rxTnormAr()
+//'
+//' Each thread keeps the records of one subject and the matrices of their
+//' joint draw (\code{src/rxTmv.cpp}).
+//'
+//' @param maxAllTimes Largest number of records of a subject.
+//' @param cores Number of threads.
+//' @return Named numeric vector with \code{jointDraw} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryJointDrawComponents_(double maxAllTimes, int cores) {
+  return NumericVector::create(Named("jointDraw") = rxTmvBytes(maxAllTimes, cores));
 }
 
 //' Report the bytes of the per-subject crossTime()/crossValue() state

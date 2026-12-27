@@ -18,12 +18,17 @@
   optional input: a solve without it no longer stops, and its value is `NA`.
 - `rxSolve()` of a ui model or a fit simulates inside the bounds of censored data.  When the data have a `LIMIT` (M2 or
   M4), the residual error of normal, t and Cauchy endpoints (also with `ar()` or a transformation) is drawn from its
-  distribution truncated at the bounds, so results change for such data; `simBounds = FALSE` gives the previous
+  distribution truncated at the bounds, jointly over a subject for normal `ar()` residuals, so results change for such
+  data; `simBounds = FALSE` gives the previous
   simulation.  `rxSimBounds()` returns the bounds, and the parameters `rx.simLower.<endpoint>` and
   `rx.simUpper.<endpoint>` set them directly.
 - `rxControl(<option>)` in any model, a model function or a low-level `rxode2()` model, is the value of that numeric or
   logical `rxSolve()` option.  The simulation model generated from a model function reads `rxControl(simBounds)`, so the
   same compiled model simulates with and without bounds.
+- Models can draw from truncated distributions with the samplers of `rxRmvn()` and `rxRmvt()`:
+  `rxTnorm(mean, sd, lower, upper)`, `rxTt(df, mean, sd, lower, upper)` and
+  `rxTnormAr(mean, sd, lower, upper, phi)`, one autoregressive multivariate normal draw over the records of a subject.
+  `riTnorm()` and `riTt()` draw once for each individual.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

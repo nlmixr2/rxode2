@@ -677,6 +677,7 @@ void reset(void) {
   tb.lvlStr     = 0;
   tb.dummyLhs   = 0;
   tb.nInd       = 0;
+  tb.nTnormAr   = 0;
   tb.simflg     = 0;
   tb.rng        = 0;
   tb.nLlik      = 0;

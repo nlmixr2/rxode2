@@ -104,7 +104,8 @@ infusions the rate or duration is set via `RATE` or `DUR`.
 
 `CENS` indicates whether the observation in `DV` is censored:
 
-- `CENS = 0`: not censored; `LIMIT` is ignored.
+- `CENS = 0`: not censored; `LIMIT` is ignored unless every observation of the
+  endpoint has one (M2), when simulations stay on the observed side of it.
 - `CENS = 1`: left censored (e.g., below the limit of quantification);
   the true value lies in (`LIMIT`, `DV`).
 - `CENS = -1`: right censored (above limit of quantification); the

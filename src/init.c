@@ -26,6 +26,8 @@ extern int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                        double _rate, double _ii, int _addl, int _ss,
                        int _isDur);
 extern double _rxTte(int cSub, double t, int what, int cmtBase, int cmtSens, double code);
+extern double _rxTmv(int site, double df, double mean, double sd, double lower, double upper, double phi);
+extern double _riTmv(int id, double df, double mean, double sd, double lower, double upper);
 extern double _rxCross(int cSub, double t, int what, int k, double g, double dir);
 extern void _rxCrossRegister(int on, DL_FUNC lsoda, DL_FUNC dydtF, DL_FUNC lhs, int nlhs,
                              const char **state, int n);
@@ -1192,6 +1194,7 @@ SEXP _rxode2_rxMemoryRos4Components_(SEXP,SEXP);
 SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxCovCacheOn_(SEXP);
 SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryJointDrawComponents_(SEXP,SEXP);
 SEXP _rxode2_rxMemoryCrossComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryTteComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryLhsStoreComponents_(SEXP,SEXP,SEXP);
@@ -1519,6 +1522,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
     {"_rxode2_rxCovCacheOn_", (DL_FUNC) &_rxode2_rxCovCacheOn_, 1},
     {"_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC) &_rxode2_rxMemoryDrawTapeComponents_, 3},
+    {"_rxode2_rxMemoryJointDrawComponents_", (DL_FUNC) &_rxode2_rxMemoryJointDrawComponents_, 2},
     {"_rxode2_rxMemoryCrossComponents_", (DL_FUNC) &_rxode2_rxMemoryCrossComponents_, 3},
     {"_rxode2_rxMemoryTteComponents_", (DL_FUNC) &_rxode2_rxMemoryTteComponents_, 3},
     {"_rxode2_rxMemoryLhsStoreComponents_", (DL_FUNC) &_rxode2_rxMemoryLhsStoreComponents_, 3},
@@ -1676,6 +1680,8 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_setThreadInd", (DL_FUNC) &_setThreadInd);
   R_RegisterCCallable("rxode2", "_rxPushDose",   (DL_FUNC) &_rxPushDose);
   R_RegisterCCallable("rxode2", "_rxTte",        (DL_FUNC) &_rxTte);
+  R_RegisterCCallable("rxode2", "_rxTmv",        (DL_FUNC) &_rxTmv);
+  R_RegisterCCallable("rxode2", "_riTmv",        (DL_FUNC) &_riTmv);
   R_RegisterCCallable("rxode2", "_rxCross",      (DL_FUNC) &_rxCross);
   R_RegisterCCallable("rxode2", "_rxCrossRegister", (DL_FUNC) &_rxCrossRegister);
 
