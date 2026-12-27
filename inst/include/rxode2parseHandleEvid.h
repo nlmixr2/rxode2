@@ -3700,6 +3700,16 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind, onPos, yR);
 }
 
+// the hierarchy (with the deferred first-order jumps, as _esEv3Copy()) and the
+// infusion rates before the event, for the third-order jump
+static inline void _esEv3PreState(rx_solving_options_ind *ind, double *pre,
+                                  double *yp, double *IR, int neq) {
+  double *y = _esEv3Copy(ind, yp, neq);
+  memcpy(pre + neq, y != NULL ? y : yp, (size_t)neq * sizeof(double));
+  if (y != NULL) free(y);
+  memcpy(pre + 2 * neq, IR, (size_t)neq * sizeof(double));
+}
+
 // Captures the state needed for `_esWindow2()`'s Leibniz
 // term, BEFORE an infusion-boundary event mutates InfusionRate/yp: for ODE
 // models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
@@ -3738,10 +3748,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
     double *_pre = (double*) rxMemCalloc(fixed, _n, sizeof(double));
     if (_pre != NULL) {
       memcpy(_pre, yp + _ns, (size_t)_ns * _np * sizeof(double));
-      if (_ev3) {
-        memcpy(_pre + neq, yp, (size_t)neq * sizeof(double));
-        memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
-      }
+      if (_ev3) _esEv3PreState(ind, _pre, yp, InfusionRate, neq);
     }
     return _pre;
   }
@@ -3751,14 +3758,9 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
     _esCycleHist cycle(&(rx_global.subjects[id]));
     _esDydt(_esNj, _esRhsT(xout), yp, _pre);
-    if (_ev3) {
-      // the true state, as the post side's (_esEv3Copy()): with the deferred
-      // jumps of another dose arriving at this time
-      double *_y = _esEv3Copy(ind, yp, neq);
-      memcpy(_pre + neq, _y == NULL ? yp : _y, (size_t)neq * sizeof(double));
-      free(_y);
-      memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
-    }
+    // the true state, as the post side's (_esEv3Copy()): with the deferred
+    // jumps of another dose arriving at this time
+    if (_ev3) _esEv3PreState(ind, _pre, yp, InfusionRate, neq);
   }
   return _pre;
 }
