@@ -21,9 +21,9 @@
   distribution truncated at the bounds, so results change for such data; `simBounds = FALSE` gives the previous
   simulation.  `rxSimBounds()` returns the bounds, and the parameters `rx.simLower.<endpoint>` and
   `rx.simUpper.<endpoint>` set them directly.
-- `rxControl(<option>)` in the simulation model of a model function is the value of that numeric or logical `rxSolve()`
-  option.  The generated simulation model reads `rxControl(simBounds)`, so the same compiled model simulates with and
-  without bounds.
+- `rxControl(<option>)` in any model, a model function or a low-level `rxode2()` model, is the value of that numeric or
+  logical `rxSolve()` option.  The simulation model generated from a model function reads `rxControl(simBounds)`, so the
+  same compiled model simulates with and without bounds.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

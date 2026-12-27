@@ -127,7 +127,7 @@ transitDose(cmt),Bolus doses into cmt become phantom doses: they drive transit()
 is.na(),Determine if a value is NA,
 is.nan(),Determine if a value is NaN,
 present(x),"1 if the data, iCov or params supply the covariate or parameter x, 0 otherwise; x is then an optional input (NA when not supplied)",
-rxControl(x),"The value of the numeric or logical rxSolve() option x in this solve, e.g. rxControl(simBounds); used by the simulation model of a model function (NA for an option that is NULL)",
+rxControl(x),"The value of the numeric or logical rxSolve() option x in this solve, e.g. rxControl(simBounds) (NA for an option that is NULL)",
 is.infinite(),Check to see if the value is infinite,
 rinorm(x),Generate one deviate of from a normal distribution for each individual,
 rinormV(x),Generate one deviate from low discrepancy normal for each individual,

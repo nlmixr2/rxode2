@@ -149,27 +149,6 @@ rxTest({
     expect_length(.ui$allCovs, 0)
   })
 
-  test_that("rxControl() reads the options of the solve", {
-    .m <- rxode2("d/dt(a) = -0.1*a; b = rxControl(simBounds); s = rxControl(maxsteps); n = rxControl(ssAtol)")
-    .r <- rxSolve(.m, et(0:1), maxsteps = 1234L, returnType = "data.frame")
-    expect_equal(.r$b, c(1, 1))
-    expect_equal(.r$s, c(1234, 1234))
-    .r <- rxSolve(.m, et(0:1), simBounds = FALSE)
-    expect_equal(.r$b, c(0, 0))
-    expect_false(any(grepl("rxControl", names(.r$params))))
-    expect_equal(rxToSE("rxControl(simBounds)"), "rxControl(simBounds)")
-    expect_equal(rxFromSE("rxControl(simBounds)"), "rxControl(simBounds)")
-    expect_error(rxSolve(rxode2("b = rxControl(notAnOption)"), et(0)), "notAnOption")
-    expect_error(suppressMessages(rxode2("b = rxControl(1)")))
-    expect_error(suppressMessages(rxode2("rxControl.cores = 1; b = rxControl(cores)")))
-    .u <- function() {
-      model({
-        cp <- a0 * rxControl(simBounds)
-      })
-    }
-    expect_equal(.u()$allCovs, "a0")
-  })
-
   test_that("one compiled model simulates with and without bounds", {
     .m <- .mod("add(s)", "")()$simulationModel
     .p <- c(k = 0.1, eta.k = 0, s = 20, rxerr.cp = -2, rx.simLower.cp = 5)

@@ -34,6 +34,7 @@ tieOrder-events
 cov
 cov-spline
 present
+model-rxControl
 sim-bounds
 keep
 data-frame
