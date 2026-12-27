@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `lag()` and the other backward reads of a calculated variable are right in `d/dt()` after a steady-state dose.
   Solving the steady state cleared the calculated variables, so during the solve the dose's record read a missing
   previous value (0 with `lag0()`), while the output columns showed the right one.  The steady state itself is now
