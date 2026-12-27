@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 * Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
   depends on a parameter only through `delay()` and `f()` reads the dose times;
   at the stop of a data duration whose `alag()` reads `delay()`; for an infusion
