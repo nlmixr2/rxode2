@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `method = "liblsoda"` with `dense = TRUE` on a `delay()` model: the solver stops at every dose it has scheduled
   itself (steady state with a lag time), not only the first.  The record index macros had no parentheses around their
   arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
