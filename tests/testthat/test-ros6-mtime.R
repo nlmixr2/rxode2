@@ -11,4 +11,14 @@ rxTest({
       expect_equal(rxSolve(m, ev, method = me, atol = 1e-8, rtol = 1e-8)$central, ref, tolerance = 1e-6, info = me)
     }
   })
+
+  test_that("a rate guarded at time 0 is read at 0, not at a subnormal time next to it", {
+    .m <- rxode2("h = 1\nif (t > 0) h = sin(t)*sin(t)/(t*t)\nd/dt(x) = -lam*h*x\nx(0) = 1")
+    .e <- et(c(0, 0.5, 1, 4))
+    .ref <- rxSolve(.m, c(lam = 0.3), .e, method = "dop853", atol = 1e-12, rtol = 1e-12)$x
+    for (.me in c("ros6", "ros43", "ros54p")) {
+      .x <- rxSolve(.m, c(lam = 0.3), .e, method = .me, atol = 1e-8, rtol = 1e-8)$x
+      expect_equal(.x, .ref, tolerance = 1e-6, info = .me)
+    }
+  })
 })
