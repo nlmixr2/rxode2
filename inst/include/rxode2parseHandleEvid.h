@@ -2582,6 +2582,32 @@ static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int ne
 // ev3 at a bolus / replace / multiply into c: y0 the pre-event copy
 // (_esEv3Copy before any jump), the post state x_c = xcPost, g0 = alpha for
 // multiply.  yp's orders 1 and 2 are already jumped.
+// The f() rows of the third-order table tr, read at yF.
+static inline void _esEv3FRows(_esEv3Tr *tr, int id, double xout, double *yF) {
+  double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(tr->ns, tr->np, tr->n3), sizeof(double));
+  if (bF != NULL) {
+    d3FEs(id, xout, yF, bF);
+    memcpy(tr->buf, bF, (size_t)tr->ns * tr->n3 * sizeof(double));
+    free(bF);
+  }
+}
+
+// The stop coefficients tau and g of each of the n3 slices of tr, from the lag and f()
+// derivative rows L1, L2, F1, F2 for compartment c.
+static inline void _esEv3StopCoef(_esEv3Tr *tr, int c, double rawAmt, double g0,
+                                  double *L1, double *L2, double *F1, double *F2,
+                                  double *tauS, double *gS) {
+  for (int s = 0; s < tr->n3; s++) {
+    const double *sl = _esEv3Sl(tr, s);
+    double *tau = tauS + 8 * s, *g = gS + 8 * s;
+    _esEv3Q(tr, sl, s, c, L1, L2, tr->bufL, 1, tau);
+    tau[0] = 0.0;
+    _esEv3Q(tr, sl, s, c, F1, F2, tr->buf, 0, g);
+    for (int m = 1; m < 8; m++) g[m] *= rawAmt;
+    g[0] = g0;
+  }
+}
+
 static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *yF, double *IR,
                                int neq, int c, int kind, double rawAmt, double g0,
                                double xcPost, int onPre, int onPost,
@@ -2594,15 +2620,7 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
   }
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   if (yF == NULL) yF = y0;
-  if (yF != y0) {
-    // the f() rows
-    double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
-    if (bF != NULL) {
-      d3FEs(id, xout, yF, bF);
-      memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
-      free(bF);
-    }
-  }
+  if (yF != y0) _esEv3FRows(&tr, id, xout, yF);
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
@@ -2613,15 +2631,7 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
     if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
     if (dF != NULL) dF(id, xout, yF, F1);
     if (d2FEs != NULL) d2FEs(id, xout, yF, F2);
-    for (int s = 0; s < n3; s++) {
-      const double *sl = _esEv3Sl(&tr, s);
-      double *tau = tauS + 8 * s, *g = gS + 8 * s;
-      _esEv3Q(&tr, sl, s, c, L1, L2, tr.bufL, 1, tau);
-      tau[0] = 0.0;
-      _esEv3Q(&tr, sl, s, c, F1, F2, tr.buf, 0, g);
-      for (int m = 1; m < 8; m++) g[m] *= rawAmt;
-      g[0] = g0;
-    }
+    _esEv3StopCoef(&tr, c, rawAmt, g0, L1, L2, F1, F2, tauS, gS);
     y1[c] = xcPost;
     _esEv3Jump(&tr, id, xout, yp, y0, NULL, y1, IR, neq, c, kind, tauS, gS, onPre, onPost, ind);
   }
