@@ -6565,8 +6565,28 @@ static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std:
   return 1;
 }
 
+// f_t(t, y) added to ft (ns): the time partial and covariate slopes of the dLagJac table, else a difference in time
+static inline bool esSSFt(rx_solving_options_ind *ind, int id, double t, double *y, int neq, double *ft) {
+  int ns = _rxEsNState, np2 = _rxEsNParam2;
+  double *G = _esRhsQ(id, t, y, ns, np2);
+  if (G == NULL) return false;
+  size_t to = (size_t)ns * ns * np2 + np2 + 1;
+  std::vector<double> w;
+  rxMemAssign(fixed, w, 2 * (size_t)ns, 0.0);
+  bool ok = true;
+  if (_esRhsQOk(G, ns, np2) && G[to] == 1.0) {
+    for (int k = 0; k < ns; ++k) ft[k] += G[to + 1 + k];
+    _esFtCov(id, t, ns, G, G, ft, w.data(), ind);
+  } else {
+    ok = _esFtFd(id, t, y, ns, neq, w.data(), ft, ind);
+  }
+  free(G);
+  return ok;
+}
+
 // The moving-time part of the second-order rows, both parameters moving the record:
-// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)), zero when J is constant
+// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)) + f_t(x-) + f_t(x_ss) - f_t(x+),
+// zero when J is constant and the equations do not read the time
 static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<double> &T) {
   int ns = _rxEsNState;
   std::vector<double> w, ab;
@@ -6579,6 +6599,13 @@ static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<dou
   for (int j = 0; j < 4; ++j) {
     if (!_esJv(s.id, s.t, s.y[j < 3 ? j : 2], ns, s.neq, vs[j], w.data(), NULL, s.ind)) return 0;
     for (int k = 0; k < ns; ++k) T[k] += sg[j] * w[k];
+  }
+  if (dLagJacEs == NULL || _rxEsUseCalcJac) return 1;
+  for (int j = 0; j < 3; ++j) {
+    std::vector<double> ft;
+    rxMemAssign(fixed, ft, ns, 0.0);
+    if (!esSSFt(s.ind, s.id, s.t, s.y[j], s.neq, ft.data())) return 0;
+    for (int k = 0; k < ns; ++k) T[k] += (j < 2 ? ft[k] : -ft[k]);
   }
   return 1;
 }
@@ -7001,24 +7028,17 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
 static inline void esSSMovedLag2(rx_solving_options_ind *ind, int id, int cmt, double t, double *yp, int neq,
                                  const std::vector<double> &post, const double *lag, const std::vector<double> &f) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  std::vector<double> lagQ, lag2, ft, ft2, w;
+  std::vector<double> lagQ, lag2, ft;
   rxMemAssign(fixed, lagQ, (size_t)ns * np2, 0.0);
   rxMemAssign(fixed, lag2, (size_t)ns * np * np2, 0.0);
   rxMemAssign(fixed, ft, ns, 0.0);
-  rxMemAssign(fixed, ft2, ns, 0.0);
-  rxMemAssign(fixed, w, 2 * (size_t)ns, 0.0);
   rxEsLag(dLagQEs, id, t, yp, lagQ.data());
   rxEsLag(d2LagEs, id, t, yp, lag2.data());
   double *G = _esRhsQ(id, t, yp, ns, np2);  // G[k][q] = J x0_q + f_q
   if (G == NULL) return;
-  size_t to = (size_t)ns * ns * np2 + np2 + 1;  // the table's time partial
-  bool haveFt = true;
-  if (_esRhsQOk(G, ns, np2) && G[to] == 1.0) {
-    for (int k = 0; k < ns; ++k) ft[k] = G[to + 1 + k];
-    _esFtCov(id, t, ns, G, G, ft.data(), ft2.data(), ind);
-  } else {
-    haveFt = _esFtFd(id, t, yp, ns, neq, w.data(), ft.data(), ind);
-  }
+  // the running infusions' d(rate)/dq, which the table leaves out
+  _esGOverlay(id, t, yp, ns, np, np2, neq, cmt, G, ind);
+  bool haveFt = esSSFt(ind, id, t, yp, neq, ft.data());
   for (int p = 0; haveFt && p < np; ++p) {
     for (int q = 0; q < np2; ++q) {
       double tp = lag[cmt * np + p], tq = lagQ[cmt * np2 + q], tpq = lag2[cmt * (np * np2) + p * np2 + q];
