@@ -865,7 +865,7 @@ struct rxAdjRecList {
         return clockAt(eng, i, tLand, tRead, c, h, value, block);
       };
       const Clock up = moved(d), down = moved(-d);
-      if (up.v == down.v) continue;
+      if (up.v == down.v && up.f == down.f) continue;   // (the value can rest where a derivative does not: eta = 0)
       if (j < 0 || etaMoves(c2, lag.at(j))) {
         why = "a dose whose f(), rate() or dur() reads the time of another dose, which an eta or an unknown lag moves";
         return;

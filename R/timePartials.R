@@ -29,12 +29,15 @@
 # step functions, constant between two jumps as well
 .rxTimeStep <- c("floor", "ceil", "ceiling", "round", "trunc", "sign")
 
+# whether a branch of ifelse() is the one taken
+.rxTimeSide <- c("rx_tpI", "rx_tpN")
+
 # the functions of the dose history (tad() and tafd() load as t - tlast() and t - tfirst())
 .rxTimeHist <- c("tlast", "tfirst", "tad0", "tafd0", "tlast0", "tfirst0")
 
 #' Functions of the time that symengine cannot differentiate, written with ones it can
 #'
-#' `ifelse(c, a, b)` is `c a + (1 - c) b`, `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
+#' `ifelse(c, a, b)` is `rx_tpI(c) a + rx_tpN(c) b` (1 and 0, 0 and 1: [.rxTimeBranch()]), `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
 #' @noRd
 .rxTimeRewrite <- function(e) {
   .a <- symengine::Symbol("rx_tpA_")
@@ -53,11 +56,27 @@
     .x <- lapply(seq_along(.x), function(.i) .x[[.i]])
     .to <- switch(
       sub("\\(.*$", "", names(.c)[1L]),
-      ifelse = .x[[1L]] * .x[[2L]] + (1 - .x[[1L]]) * .x[[3L]],
+      ifelse = .fill("rx_tpI(rx_tpA_)", .x[1L]) * .x[[2L]] + .fill("rx_tpN(rx_tpA_)", .x[1L]) * .x[[3L]],
       rxMod = .x[[1L]] - .x[[2L]] * .fill("trunc(rx_tpA_/rx_tpB_)", .x),
       (2 * .fill("rxGt(rx_tpA_, 0)", .x) - 1) * .x[[1L]]
     )
     e <- symengine::subs(e, .c[[1L]], .to)
+  }
+}
+
+#' The branch markers of [.rxTimeRewrite()] as `ifelse(c, 1, 0)` and `ifelse(c, 0, 1)`
+#'
+#' [rxFromSE()] takes what they multiply into the branch, so one that is not taken is not evaluated.
+#' @noRd
+.rxTimeBranch <- function(e) {
+  repeat {
+    .c <- .rxSeCalls(e, .rxTimeSide)
+    if (length(.c) == 0L) {
+      return(e)
+    }
+    .t <- if (startsWith(names(.c)[1L], "rx_tpI")) "ifelse(rx_tpA_, 1, 0)" else "ifelse(rx_tpA_, 0, 1)"
+    .t <- symengine::subs(symengine::S(.t), symengine::Symbol("rx_tpA_"), symengine::get_args(.c[[1L]])[[1L]])
+    e <- symengine::subs(e, .c[[1L]], .t)
   }
 }
 
@@ -98,7 +117,9 @@
   for (.i in seq_along(calls)) {
     .a <- symengine::get_args(calls[[.i]])
     .fn <- sub("\\(.*$", "", names(calls)[.i])
-    if (!(.fn %in% c("rxAnd", "rxOr", "rxNot"))) {
+    # (the condition of an ifelse() is usually a comparison, with sides of its own)
+    .in <- .fn %in% .rxTimeSide && length(.rxSeCalls(.a[[1L]], c(.rxTimeCmp, .rxTimeStep))) > 0L
+    if (!.in && !(.fn %in% c("rxAnd", "rxOr", "rxNot"))) {
       .x <- if (.fn %in% .rxTimeCmp) .a[[1L]] - .a[[2L]] else .a[[1L]]
       .dist <- if (.fn %in% c("floor", "ceil", "ceiling", "trunc")) {
         .off(.x, "floor(rx_tpA_ + 1/2)")
@@ -154,7 +175,7 @@
   if (!.hist && length(.time) == 0L && length(.iv) == 0L) {
     return(.no)
   }
-  .c <- .rxTimeHold(.rxTimeRewrite(sym), c(.rxTimeCmp, .rxTimeStep), "rx_tpC")
+  .c <- .rxTimeHold(.rxTimeRewrite(sym), c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")
   .h <- .rxTimeHold(.c$e, .rxTimeHist, "rx_tpH")
   .e <- .h$e
   .fn <- sub("\\(.*$", "", names(.h$call))
@@ -206,7 +227,7 @@
       return(list(d = NA, history = .hist))
     }
     .e <- .s
-    .d[[.o]] <- .rxTimeRelease(.rxTimeRelease(.s, .h), .c)
+    .d[[.o]] <- .rxTimeBranch(.rxTimeRelease(.rxTimeRelease(.s, .h), .c))
   }
   if (.rxSEisZero(.d[[1L]])) {
     .d <- NULL

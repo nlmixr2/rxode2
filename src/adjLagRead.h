@@ -181,10 +181,14 @@ struct rxAdjLagRows {
     return -1;
   }
   // alag() of record i (into c) reads the time of an earlier dose (tad(), tlast(), tafd(), ...), which moves with that
-  // dose's own lag: adds d alag / d time (a central difference) times its row
-  void clock(rx_solving_options_ind *ind, int i, int c, int nBase, int np, int eta0, const rxAdjLagRead &r, double *y) {
+  // dose's own lag: adds d alag / d time (a central difference) times its row, and to the rows of the nP eta tangents
+  // of c (state ns + a ns + c) the same of d alag / d eta, which ev() gives
+  template <class Ev> void clock(rx_solving_options_ind *ind, int i, int c, int nBase, int np, int ns, int nP,
+                                 const rxAdjLagRead &r, double *y, Ev &&ev) {
     if (r.hist < 0 || ind->fns == NULL || ind->fns->lag == NULL) return;
     const double d = 1e-6 * std::max(1.0, fabs(r.t));
+    const int nT = c < ns ? nP : 0, eta0 = np - nP;
+    std::vector<double> e[2];   // d alag / d eta with the time moved up and down
     for (int c2 = 0; c2 < nBase; ++c2) for (int what = 1; what <= 2; ++what) {
       const double tl = what == 1 ? ind->tlastS[c2] : ind->tfirstS[c2];
       if (ISNA(tl) || !R_FINITE(tl)) continue;
@@ -193,20 +197,27 @@ struct rxAdjLagRows {
       for (int s = 0; s < 2; ++s) {
         rxAdjClockMove(ind, c2, s ? -d : d, what);
         v[s] = ind->fns->lag(ind->id, c, r.t, y);
+        if (nT > 0) {
+          const double *b = ev(r.t, i) + (size_t)c * np + eta0;
+          rxMemAssign(adjointSweep, e[s], b, b + nT);
+        }
         if (what == 1) { ind->tlastS[c2] = tl; ind->tlast = t0; } else { ind->tfirstS[c2] = tl; ind->tfirst = t0; }
       }
-      const int j = v[0] == v[1] ? -1 : setter(ind, c2, tl);
+      const int j = v[0] == v[1] && e[0] == e[1] ? -1 : setter(ind, c2, tl);
       if (j < 0) continue;
       const double *l = at(j) + (size_t)c2 * np, g = (v[0] - v[1]) / (2.0 * d);
       for (int p = 0; p < np; ++p) {
         row[i][(size_t)c * np + p] += g * l[p];
+        for (int a = 0; a < nT; ++a)
+          row[i][(size_t)(ns + a * ns + c) * np + p] += (e[0][a] - e[1][a]) / (2.0 * d) * l[p];
         etaClock = etaClock || (p >= eta0 && l[p] != 0.0);
       }
     }
   }
-  // ev(t, i): the dlag block at time t, at the state record i lands on.  eta0: the first parameter that is an eta
-  template <class Ev> void build(rx_solving_options_ind *ind, const rx_solving_options *op, int nBase, int np, int eta0,
-                                 Ev &&ev) {
+  // ev(t, i): the dlag block at time t, at the state record i lands on.  ns, nP: the model's states and the etas with
+  // tangents, the last parameters (rxAdjTanLay)
+  template <class Ev> void build(rx_solving_options_ind *ind, const rx_solving_options *op, int nBase, int np, int ns,
+                                 int nP, Ev &&ev) {
     rxMemAssign(adjointSweep, row, ind->n_all_times, std::vector<double>());
     rxMemAssign(adjointSweep, none, (size_t)nBase * np, 0.0);
     std::vector<double> y(op->neq + op->extraCmt + 1, 0.0);
@@ -217,7 +228,7 @@ struct rxAdjLagRows {
       const rxAdjLagAt at(ind, *r);
       const double *l = ev(r->t, i);
       rxMemAssign(adjointSweep, row[i], l, l + (size_t)nBase * np);
-      clock(ind, i, c, nBase, np, eta0, *r, y.data());
+      clock(ind, i, c, nBase, np, ns, nP, *r, y.data(), ev);
     }
   }
 };

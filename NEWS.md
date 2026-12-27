@@ -46,6 +46,11 @@
 - `method = "liblsodaadj"`: a state that is at an equilibrium for the first part of an interval only (until a covariate
   or a switch in time moves it), or that starts close to one, has accurate sensitivities too (up to 26 % off).
 
+- The seeded adjoints: the derivative to an eta of an `f()` or `alag()` that reads the time of an earlier dose
+  (`tafd0()`, `tlast()`, ...) now follows a parameter that moves that dose, also at eta = 0; an `ifelse()` in `f()` or in
+  a right-hand side no longer gives `NaN` when the branch that is not taken has no value.  `method = "ros4s"` solves with
+  `rtol = 0`, and `method = "abs"` counts the later arrival of a dose in an expansion without `f()` derivatives.
+
 - A `delay()` model solved with `"liblsoda"` read the times of the second and later pushed doses outside their buffer.
 
 - `method = "liblsodaadj"`: second-order (pair) rows of a lagged `ss = 1` infusion that lasts longer than its interval

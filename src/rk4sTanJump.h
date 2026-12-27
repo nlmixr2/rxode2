@@ -165,7 +165,8 @@ struct rk4sTanEng : rk4sTan {
       "a dose pushed by the model during the solve moves the eta tangents";
   }
   void table() {
-    if (op->adjDlagOff >= 0) jl.lag.build(ind, op, nBase, np, np - jl.L.nP, [&](double t, int i) -> const double * {
+    if (op->adjDlagOff >= 0) jl.lag.build(ind, op, nBase, np, jl.L.ns, jl.L.nP,
+                                              [&](double t, int i) -> const double * {
       stateAfter(i);
       calc_lhs(cSub, t, A.data(), ind->lhs);
       return ind->lhs + op->adjDlagOff;

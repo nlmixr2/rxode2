@@ -122,7 +122,8 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           _j.factor = getAmt(ind, ind->id, _cmt, _j.raw, t, _y.data());
         }
         ev.push_back(_j);
-      } else if (_whI == 0 && _wh0 == EVID0_REGULAR && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
+      } else if (_whI == 0 && _wh0 == EVID0_REGULAR &&
+                 (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->hasDelay)) {   // (delay(): its later arrival)
         double _amt = getDose(ind, ind->ix[i]);
         std::vector<double> _y(eff, 0.0);
         for (int b = 0; b < nBase; ++b) _y[b] = yPost[b];

@@ -193,7 +193,7 @@ struct rk4s_doseBlocks {
       calc_lhs(cSub, tt, A, ind->lhs);
       return ind->lhs + op->adjDlagOff;
     };
-    lagRows.build(ind, op, op->adjNbase, (int)(len / op->adjNbase), INT_MAX, at);
+    lagRows.build(ind, op, op->adjNbase, (int)(len / op->adjNbase), 0, 0, at);
     if (std::all_of(doses.begin(), doses.end(), [](const rk4s_dose &d) { return d.idx >= 0; })) return;
     ind->_newind = 2;
     const double *l = at(t, -1);
@@ -9507,7 +9507,7 @@ struct rk4s_dde {
     }
     if (lagRows.row.empty()) {
       std::vector<double> A(eff, 0.0);
-      lagRows.build(ind, &op_global, nBase, np, INT_MAX, [&](double t, int) -> const double * {
+      lagRows.build(ind, &op_global, nBase, np, 0, 0, [&](double t, int) -> const double * {
         calc_lhs(cSub, t, A.data(), ind->lhs); return ind->lhs + dlagOff; });
     }
     const double *dl = lagRows.at(d.idx) + (size_t)d.cmt * np;
