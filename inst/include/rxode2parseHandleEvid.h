@@ -4592,7 +4592,7 @@ static inline void _ssAddSalt(double *salt, const std::vector<double> &add, int 
   for (size_t k = 0; k < add.size(); ++k) salt[k] += add[k];
 }
 
-static inline int handle_evid(int evid, int neq,
+static inline int _esHandleEvidBase(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
                               double *dose,
@@ -7012,6 +7012,10 @@ static inline void _esLagCovSide(_esLagCovT *s, int after, int id, int neq, doub
   _esLagCovSwitch(id, neq, yp, xout, after ? xout : xout - d, after ? xout + d : xout, s, ind);
 }
 
+static inline int handle_evid(int evid, int neq, int *BadDose, double *InfusionRate,
+                              double *dose, double *yp, double xout, int id,
+                              rx_solving_options_ind *ind);
+
 // handle_evid() of a dose with its dose-time sensitivities, for the records and
 // the pushed (extra) doses alike
 static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
@@ -7044,6 +7048,45 @@ static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, doub
     _esClockArm(rx, ind, neqTl, xout, yp);
   }
   return he;
+}
+
+// An event reads and writes the state it arrives at, so the first-order jumps
+// another dose at this time deferred (_esApplyOrDeferJump()) are applied while
+// it is handled and deferred again afterwards.  Those of a compartment the
+// event replaces, scales or turns off stay applied: the event has used them.
+static inline int handle_evid(int evid, int neq,
+                              int *BadDose,
+                              double *InfusionRate,
+                              double *dose,
+                              double *yp,
+                              double xout, int id,
+                              rx_solving_options_ind *ind) {
+  int ns = _rxEsNState, n = ns * (1 + _rxEsNParam);
+  if (n > neq) n = neq;
+  double *held = NULL;
+  if (!isObs(evid) && _esOn() && ind->esHasPending && ind->esPendingJump != NULL && n > ns) {
+    held = (double*) rxMemMalloc(fixed, (size_t)n * sizeof(double));
+  }
+  if (held == NULL) {
+    return _esHandleEvidBase(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
+  }
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  int used = !isIgnoredDose(ind, ind->ixds) &&
+    (wh0 == EVID0_OFF || whI == EVIDF_REPLACE || whI == EVIDF_MULT);
+  for (int j = ns; j < n; j++) {
+    held[j] = ind->esPendingJump[j];
+    yp[j] += held[j];
+    ind->esPendingJump[j] = 0.0;
+  }
+  int ret = _esHandleEvidBase(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
+  for (int j = ns; j < n; j++) {
+    if (used && (j - ns) % ns == cmt) continue;
+    yp[j] -= held[j];
+    ind->esPendingJump[j] += held[j];
+  }
+  free(held);
+  return ret;
 }
 
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {

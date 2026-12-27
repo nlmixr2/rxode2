@@ -2125,8 +2125,8 @@ rxTest({
     expect_no_error(rxSolve(.mx, .e, c(tp = 0.2), covsInterpolation = "locf"))
   })
 
-  test_that("third-order jumps at an infusion switch keep another dose's pending lag jump", {
-    # the depot jump is still pending when the central infusion is switched on
+  test_that("an event sees another dose's pending lag jump (replace, multiply, bolus, infusion)", {
+    # the depot jump of central is still pending when the next record is handled
     .m <- "
       alag(depot) <- exp(tp)
       alag(central) <- exp(tp)
@@ -2135,33 +2135,33 @@ rxTest({
     "
     .ode <- rxode2(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump")
     .mx <- rxode2(rxSensMatExp(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"), eventSens = "jump")
+    .t <- c(5, 7, 9, 12)
+    .d <- et(amt = 100, cmt = "depot", time = 1)
     .cases <- list(
-      data = list(
-        e = et(amt = 100, cmt = "depot", time = 1) |>
-          et(amt = 48, rate = 20, cmt = "central", time = 1) |>
-          et(c(2, 4, 6, 9)),
-        tie = "data"
-      ),
-      replace = list(
-        e = et(amt = 100, cmt = "depot") |>
-          et(amt = 20, cmt = "depot", time = 3, evid = 5) |>
-          et(amt = 48, rate = 20, cmt = "central", time = 3) |>
-          et(c(5, 7, 9, 12)),
-        tie = "evid"
-      )
+      replace = .d |> et(amt = 20, cmt = "central", time = 1, evid = 5) |> et(.t),
+      multiply = .d |> et(amt = 0.5, cmt = "central", time = 1, evid = 6) |> et(.t),
+      bolus = .d |> et(amt = 20, cmt = "central", time = 1) |> et(.t),
+      infusion = .d |> et(amt = 48, rate = 20, cmt = "central", time = 1) |> et(.t)
+    )
+    .lv <- c(
+      "central",
+      "rx__sens_central_BY_tp__",
+      "rx__sens_central_BY_tp_BY_tp__",
+      "rx__sens_central_BY_tp_BY_tp_BY_tp__"
     )
     .h <- 1e-4
     for (.nm in names(.cases)) {
-      .c <- .cases[[.nm]]
       for (.mod in list(ode = .ode, matExp = .mx)) {
         .sol <- function(p) {
-          as.data.frame(rxSolve(.mod, .c$e, c(tp = p), atol = 1e-12, rtol = 1e-12, tieOrder = .c$tie))
+          as.data.frame(rxSolve(.mod, .cases[[.nm]], c(tp = p), atol = 1e-12, rtol = 1e-12, tieOrder = "data"))
         }
+        .a <- .sol(-0.5)
         .u <- .sol(-0.5 + .h)
-        .d <- .sol(-0.5 - .h)
-        .fd <- (.u$rx__sens_central_BY_tp_BY_tp__ - .d$rx__sens_central_BY_tp_BY_tp__) / (2 * .h)
-        .s3 <- .sol(-0.5)$rx__sens_central_BY_tp_BY_tp_BY_tp__
-        expect_lt(max(abs(.s3 - .fd)) / max(abs(.fd)), 1e-5, label = .nm)
+        .dn <- .sol(-0.5 - .h)
+        for (.o in 1:3) {
+          .fd <- (.u[[.lv[.o]]] - .dn[[.lv[.o]]]) / (2 * .h)
+          expect_lt(max(abs(.a[[.lv[.o + 1]]] - .fd)) / max(abs(.fd)), 1e-5, label = paste(.nm, "order", .o))
+        }
       }
     }
   })
