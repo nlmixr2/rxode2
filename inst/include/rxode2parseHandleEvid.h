@@ -2505,7 +2505,7 @@ typedef struct _esEv3Side {
 
 static inline int _esEv3On(void) {
   return _esOn() && _rxEsNParam3 > 0 && _rxEsNParam2 > 0 && _rxEsNParam > 0 &&
-    d3FEs != NULL && !_rxEsUseCalcJac && dydtEs != NULL;
+    d3FEs != NULL && (_rxEsUseCalcJac || dydtEs != NULL);
 }
 
 // any third-order jump (the full ev3, or the fixed-time fallback _esEv3Fixed)
@@ -2612,7 +2612,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
 }
 
 // Fixed-time third-order jump when the full ev3 tables are unavailable
-// (matExp()/indLin(), or a slot without its second-order pairs): the slot's own
+// (a slot without its second-order pairs): the slot's own
 // compartment only, z = u + amt*d3F (add), amt*d3F (replace) or alpha*u
 // (multiply, exact for a parameter-free f()).  Needs flag bit 4.
 static inline void _esEv3Fixed(int id, double xout, double *yp, double *y0, int neq,
@@ -3729,18 +3729,23 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   // means no jump-sensitivity information is needed, so there is nothing
   // for this function's caller to consume regardless.
   if (!_esOn()) return NULL;
+  // ev3: also the pre-event hierarchy and infusion rates
+  int _ev3 = _esEv3On();
   if (_rxEsUseCalcJac) {
     int _ns = _rxEsNState, _np = _rxEsNParam;
     if (_np <= 0 || _ns <= 0) return NULL;
-    double *_pre = (double*) calloc((size_t)_ns * _np, sizeof(double));
+    size_t _n = _ev3 ? 3 * (size_t)neq : (size_t)_ns * _np;
+    double *_pre = (double*) rxMemCalloc(fixed, _n, sizeof(double));
     if (_pre != NULL) {
       memcpy(_pre, yp + _ns, (size_t)_ns * _np * sizeof(double));
+      if (_ev3) {
+        memcpy(_pre + neq, yp, (size_t)neq * sizeof(double));
+        memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
+      }
     }
     return _pre;
   }
   if (dydtEs == NULL) return NULL;
-  // ev3: also the pre-event hierarchy and infusion rates
-  int _ev3 = _esEv3On();
   double *_pre = (double*) rxMemCalloc(fixed, (size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;

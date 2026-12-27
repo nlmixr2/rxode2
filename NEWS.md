@@ -1536,6 +1536,10 @@
 - A model rebuilt from `ui$fun` (as nlmixr2 does before fitting) keeps the variables its own R functions read from outside
   the model function.  Solving or fitting it failed with "object '...' not found" (#3163).
 
+- Third-order sensitivities (`calcSens3`) of a `matExp()` / `indLin()` model to the `f()` of an infusion with a data
+  rate were 0, without a message; they are now calculated (#3138).  A modeled `alag()`, `rate()` or `dur()`, refused
+  before for these models, is calculated too.  As for other models, a right-hand side that reads the time is not
+  covered.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's

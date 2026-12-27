@@ -2016,7 +2016,7 @@ rxTest({
     }
   })
 
-  test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {
+  test_that("matExp() third-order sensitivities match the ODE form at an f() bolus", {
     .ode <- "
       f(depot) <- exp(tf)
       d/dt(depot) <- -0.7 * depot
@@ -2025,7 +2025,7 @@ rxTest({
     .s <- c("tf", "tcl")
     .od <- rxode2(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
     .mx <- rxode2(rxSensMatExp(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s), eventSens = "jump")
-    expect_equal(bitwAnd(.mx$eventSensInfo$ev3$flag, 4L), 4L)
+    expect_equal(bitwAnd(.mx$eventSensInfo$ev3$flag, 2L), 2L)
     .e <- et(amt = 100, cmt = "depot") |> et(amt = 50, time = 3, cmt = "depot") |> et(seq(0.5, 8, by = 0.5))
     .p <- c(tf = -0.2, tcl = -1)
     .a <- as.data.frame(rxSolve(.od, .e, .p, atol = 1e-12, rtol = 1e-12))
@@ -2035,6 +2035,45 @@ rxTest({
     for (.c in .c3) {
       expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
     }
+  })
+
+  test_that("matExp() third-order sensitivities at a moving event match the ODE form (#3138)", {
+    .ode <- "d/dt(central) <- -exp(tcl) * central"
+    .s <- c("tcl", "tp")
+    .t <- c(2, 4.5, 6, 9)
+    .cases <- list(
+      # f() moving a data-rate stop
+      drate = list(m = "f(central) <- exp(tp)", p = 0.2, e = et(amt = 48, time = 1, rate = 20)),
+      lag = list(m = "alag(central) <- exp(tp)", p = -0.5, e = et(amt = 48, time = 1)),
+      rate = list(m = "rate(central) <- exp(tp)", p = 3, e = et(amt = 48, time = 1, rate = -1)),
+      dur = list(m = "dur(central) <- exp(tp)", p = 0.2, e = et(amt = 48, time = 1, rate = -2))
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .m <- paste(.c$m, .ode, sep = "\n")
+      .od <- rxode2(.m, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .mx <- rxode2(rxSensMatExp(.m, calcSens = .s, calcSens2 = .s, calcSens3 = .s), eventSens = "jump")
+      .e <- .c$e |> et(.t)
+      .p <- c(tcl = -1, tp = .c$p)
+      .a <- as.data.frame(rxSolve(.od, .e, .p, atol = 1e-12, rtol = 1e-12))
+      .b <- as.data.frame(rxSolve(.mx, .e, .p, atol = 1e-12, rtol = 1e-12))
+      .c3 <- grep("_BY_.*_BY_.*_BY_", names(.a), value = TRUE)
+      expect_true(max(abs(.a$rx__sens_central_BY_tp_BY_tp_BY_tp__)) > 1, label = .nm)
+      for (.v in .c3) {
+        expect_equal(.b[[.v]], .a[[.v]], tolerance = 1e-6, label = paste(.nm, .v))
+      }
+    }
+  })
+
+  test_that("matExp() third-order sensitivities of a moving event are refused when the model reads the time", {
+    .m <- "
+      alag(central) <- exp(tp)
+      d/dt(central) <- -0.2 * exp(-0.01 * t) * central
+    "
+    expect_error(
+      rxode2(rxSensMatExp(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"), eventSens = "jump"),
+      "calcSens3.*alag\\(\\)"
+    )
   })
 
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {

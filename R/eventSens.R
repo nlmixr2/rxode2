@@ -1875,10 +1875,13 @@
   .s
 }
 
+# symbols that make a right-hand side read the time
+.rxEventSensTimeSyms <- c("t", "time", "tad", "tafd", "tlast", "tfirst", "podo", "dose")
+
 #' Does no physical right-hand side read the time?
 #' @noRd
 .rxEventSensAuto <- function(model, states) {
-  .t <- c("t", "time", "tad", "tafd", "tlast", "tfirst", "podo", "dose")
+  .t <- .rxEventSensTimeSyms
   all(vapply(
     states,
     function(.st) {
@@ -1901,14 +1904,13 @@
 #' so they need the pairs (a, c0) and (c0, c1).  A right-hand side that reads the
 #' time takes them from differences along the solution (no helper direction).
 #' @param map Filtered `.rxEventSensMap()` result.
-#' @param useCalcJac matExp()/indLin() model.
 #' @param auto `derivs$auto3`.
 #' @return `NULL` without third-order compartments, else list(n3, flag, vals):
 #'   flag bit 1 = fixed-time jumps, 2 = moving-time jumps too, 4 = the
 #'   fixed-time fallback on each slot's own compartment only, 8 = moving-time
 #'   jumps by differences in time; vals the trailer.
 #' @noRd
-.rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
+.rxEventSensEv3Tab <- function(map, auto = TRUE) {
   .m2 <- map$map2
   .m3 <- map$map3
   if (is.null(.m3) || nrow(.m3) == 0L) {
@@ -1923,7 +1925,6 @@
   .ok <- !is.null(.m2) &&
     nrow(.m2) > 0L &&
     is.null(map$pruned) &&
-    !useCalcJac &&
     .rxEventSensLayoutOk(.st, .sp, map$map) &&
     all(c(.sl$p, .sl$q, .sl$r) %in% .sp)
   .p2 <- if (is.null(.m2)) character(0) else unique(.m2$p)
@@ -1964,7 +1965,7 @@
     )
   }))
   .ok <- .ok && !anyNA(.slv) && all(.slv >= 0L)
-  # fixed-time fallback (matExp()/indLin(), missing pairs): each slot's first-order
+  # fixed-time fallback (missing pairs): each slot's first-order
   # indices and own compartments
   .w <- 6L + 4L * .ns
   .fix <- !.ok &&
@@ -2697,6 +2698,18 @@
     }
     data.frame(k = .k, par = .j, expr = .e, stringsAsFactors = FALSE)
   }
+  ## matExp()/indLin() has no rx__d_dt_: its right-hand side is the rate
+  ## constants and the indLin() forcings
+  .rhsSyms <- function() {
+    .names <- if (.rxEventSensUseCalcJac(obj)) {
+      grep("^(k[_.]|rx__indLinForce_)", ls(.model, all.names = TRUE), value = TRUE)
+    } else {
+      paste0("rx__d_dt_", .states, "__")
+    }
+    unlist(lapply(.names, function(.n) {
+      if (exists(.n, envir = .model, inherits = FALSE)) .rxEventSensFreeSyms(get(.n, envir = .model))
+    }))
+  }
   .buildRhsPar <- function() {
     if (is.null(map$map3) || !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt))) {
       return(character(0))
@@ -2704,9 +2717,7 @@
     .mv <- rxModelVars(obj)
     .mp <- .mv$params
     .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
-    .fv <- unlist(lapply(paste0("rx__d_dt_", .states, "__"), function(.n) {
-      if (exists(.n, envir = .model, inherits = FALSE)) .rxEventSensFreeSyms(get(.n, envir = .model))
-    }))
+    .fv <- .rhsSyms()
     .keep <- !grepl("^(THETA|ETA)\\[[0-9]+\\]$", .mp)
     # an lhs that lag() keeps as a symbol, or its snapshot, may carry any covariate
     if (any(.fv %in% .rxSEres(.mv$lhs) | grepl("^rx_(lag|lead|diff)0?v[0-9]+_", .fv))) {
@@ -2731,7 +2742,11 @@
     ## take its time derivatives from the sensitivity rows (else differences)
     auto3 = is.null(map$map3) ||
       !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt)) ||
-      .rxEventSensAuto(.model, .states),
+      if (.rxEventSensUseCalcJac(obj)) {
+        !any(.rhsSyms() %in% .rxEventSensTimeSyms)
+      } else {
+        .rxEventSensAuto(.model, .states)
+      },
     ## model parameters the physical right-hand side reads: an interpolated
     ## covariate among them refuses a moving ev3 jump (.rxEventSens3CovCheck())
     rhsPar = .buildRhsPar(),
@@ -4321,7 +4336,7 @@ rxEventSensDeactivate <- function() {
     return(NULL)
   }
   .d <- .rxEventSensDerivs(obj, map = .map)
-  .ev3 <- .rxEventSensEv3Tab(.map, .rxEventSensUseCalcJac(obj), isTRUE(.d$auto3))
+  .ev3 <- .rxEventSensEv3Tab(.map, isTRUE(.d$auto3))
   # the third-order jump of a moving event needs the ev3 tables with moving rows
   if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L)) {
     .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")
@@ -4331,8 +4346,8 @@ rxEventSensDeactivate <- function() {
         "third-order sensitivities (calcSens3) are not supported with a modeled ",
         paste(.bad, collapse = "/"),
         " that depends on a sensitivity parameter in this model (the exact moving-event ",
-        "jump needs the dense layout without matExp()/indLin() and second-order ",
-        "sensitivities of the parameter); use ",
+        "jump needs the dense layout, a right-hand side that does not read the time, ",
+        "and second-order sensitivities of the parameter); use ",
         "calcSens/calcSens2 only, or fix the alag()/rate()/dur() to constants",
         call. = FALSE
       )
