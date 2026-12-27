@@ -718,6 +718,10 @@
 
 ## Bug fixes
 
+- Changing a column of an event table with many subjects (for example `ev$occ <- ...`), `ev[i, ]` and
+  expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
+  allocated about 10 GB of temporary memory, and in a long R session could end in
+  "Cannot allocate memory" at the next process start.
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
