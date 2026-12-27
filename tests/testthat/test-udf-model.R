@@ -46,6 +46,36 @@ rxTest({
     expect_equal(suppressMessages(rxSolve(m, e))$y, rep(6, 4))
   })
 
+  test_that("a model user function with several statements stays in the model", {
+    m <- function() {
+      udfLines <- function(x, big) {
+        r <- 2 * x
+        if (big == 1) {
+          r <- r * 10
+        }
+        r
+      }
+      ini({
+        t1 <- 3
+        big <- fix(1)
+      })
+      model({
+        y <- udfLines(t1, big)
+      })
+    }
+    f <- suppressMessages(m())
+    .kept <- function(ui) {
+      .fun <- ui$fun
+      expect_false(any(deparse(.fun) == "    NULL"))
+      # the written model is complete: it solves without the original
+      expect_equal(body(eval(body(.fun)[[2]][[3]])), body(f$meta$udfLines), ignore_attr = TRUE)
+      suppressMessages(rxSolve(.fun, e))$y
+    }
+    expect_equal(.kept(f), rep(60, 4))
+    expect_equal(.kept(suppressMessages(f |> ini(t1 = 4))), rep(80, 4))
+    expect_equal(.kept(suppressMessages(f |> model(y <- udfLines(t1, big) + 1))), rep(61, 4))
+  })
+
   test_that("a model user function that cannot be converted stays an R function", {
     mk <- function(k) {
       udfR1416 <- function(x) x + k
