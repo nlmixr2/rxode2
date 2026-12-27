@@ -737,6 +737,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - A `linCmt()` model kept none of its initial amounts, such as `central(0)`, when a lag moved the first record
   of a subject past the start of the solve and no observation came before it.
 
