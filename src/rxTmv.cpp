@@ -34,9 +34,10 @@ static inline sitmo::threefry &rxTmvEng(void) {
 static void rxTmvBlock(rxTmvState &s, std::vector<size_t> &ix, sitmo::threefry &eng) {
   if (ix.empty()) return;
   bool ok = false;
-  if (ix.size() > 1) {
+  std::vector<arma::uword> keep = rxTmvDrawn(s.rec, ix);
+  if (keep.size() > 1) {
     try {
-      ok = ix.size() <= RXTMV_MAX_JOINT && rxTmvJoint(s.rec, ix, s.val, eng);
+      ok = keep.size() <= RXTMV_MAX_JOINT && rxTmvJoint(s.rec, ix, keep, s.val, eng);
     } catch (...) {
       ok = false;
     }

@@ -17,7 +17,10 @@
     is.call(line) && identical(line[[1]], quote(`<-`)) && identical(line[[2]], as.name(name))
   }
   .which <- function(name) which(vapply(lines, .is, logical(1), name = name))
-  .res <- paste0("rx.arRes.", var)
+  # the ar() residual; with rx.arNew.<var> its state advances at observations only
+  .arNew <- paste0("rx.arNew.", var)
+  .obsState <- length(.which(.arNew)) == 1L
+  .res <- if (.obsState) .arNew else paste0("rx.arRes.", var)
   .w <- .which(.res)
   .ar <- length(.w) == 1L
   .sim <- .which("sim")
@@ -26,7 +29,11 @@
   }
   .lower <- as.name(paste0("rx.simLower.", var))
   .upper <- as.name(paste0("rx.simUpper.", var))
-  .tbs <- function(bound) bquote(rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+  .tbs <- function(bound) {
+    .ret <- bquote(rxTBS(.(bound), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+    # the ar() residual at a dose is not observed, so it is not bounded (NA)
+    if (.ar && !.obsState) bquote(ifelse(rx__isObs__, .(.ret), NA)) else .ret
+  }
   # mean + sd * draw
   .sum <- if (.ar) lines[[.w]][[3]] else lines[[.sim]][[3]][[2]]
   .sd <- .sum[[3]][[2]]
@@ -49,7 +56,13 @@
     .mean <- if (.ar) bquote(rx_pred_ + .(.sum[[2]])) else .sum[[2]]
     .trunc <- bquote(rxTt(.(.nu), .(.mean), .(.sd), .(.tbs(.lower)), .(.tbs(.upper))))
   }
-  if (.ar) {
+  .cond <- bquote(rxControl(simBounds) && (present(.(.lower)) || present(.(.upper))))
+  if (.obsState) {
+    # drawn at observations, and then the state is the bounded residual
+    .cond <- bquote(rx__isObs__ && .(.cond))
+    .state <- as.name(paste0("rx.arRes.", var))
+    .new <- list(bquote(.(as.name(.res)) <- .(.trunc) - rx_pred_), bquote(.(.state) <- .(as.name(.res))), .new)
+  } else if (.ar) {
     .new <- list(bquote(.(as.name(.res)) <- .(.trunc) - rx_pred_), .new)
   } else {
     .new[[3]][[2]] <- .trunc
@@ -59,7 +72,7 @@
     lines,
     list(call(
       "if",
-      bquote(rxControl(simBounds) && (present(.(.lower)) || present(.(.upper)))),
+      .cond,
       as.call(c(list(quote(`{`)), .new))
     ))
   )

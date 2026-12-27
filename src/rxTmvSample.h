@@ -130,21 +130,24 @@ static arma::mat rxTmvCov(const std::vector<rxTmvRec> &rec, const std::vector<si
   return S;
 }
 
-// Joint draw of the block rec[ix] into val[ix]; a record without variance is its
-// mean.  false on failure
-static bool rxTmvJoint(const std::vector<rxTmvRec> &rec, const std::vector<size_t> &ix,
-                       std::vector<double> &val, sitmo::threefry &eng) {
-  arma::mat S = rxTmvCov(rec, ix);
+// Records of rec[ix] to draw.  One with sd = 0 follows from the residual before
+// it, so it needs no draw (and would make the covariance singular)
+static std::vector<arma::uword> rxTmvDrawn(const std::vector<rxTmvRec> &rec,
+                                           const std::vector<size_t> &ix) {
   std::vector<arma::uword> keep;
   for (size_t i = 0; i < ix.size(); ++i) {
-    if (S.at(i, i) > 0.0) {
-      keep.push_back(i);
-    } else {
-      val[ix[i]] = rec[ix[i]].mean;
-    }
+    if (rec[ix[i]].sd > 0.0) keep.push_back(i);
   }
+  return keep;
+}
+
+// Joint draw of the records `keep` of the block rec[ix] into val[ix], the others
+// computed from it.  false on failure
+static bool rxTmvJoint(const std::vector<rxTmvRec> &rec, const std::vector<size_t> &ix,
+                       const std::vector<arma::uword> &keep, std::vector<double> &val,
+                       sitmo::threefry &eng) {
+  arma::mat S = rxTmvCov(rec, ix);
   int d = keep.size();
-  if (d == 0) return true;
   arma::uvec k(keep);
   arma::mat Sk = S.submat(k, k);
   arma::vec sd = sqrt(Sk.diag());
@@ -162,6 +165,12 @@ static bool rxTmvJoint(const std::vector<rxTmvRec> &rec, const std::vector<size_
   if (!ok || !A.is_finite()) return false;
   for (int i = 0; i < d; ++i) {
     val[ix[keep[i]]] = rec[ix[keep[i]]].mean + sd[i]*A[i];
+  }
+  double e = 0.0;
+  for (size_t i : ix) {
+    const rxTmvRec &r = rec[i];
+    if (!(r.sd > 0.0)) val[i] = r.mean + r.phi*e;
+    e = val[i] - r.mean;
   }
   return true;
 }

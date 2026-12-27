@@ -9,7 +9,9 @@
 #'
 #' @param mean,location Location of the distribution before truncation.
 #' @param sd,scale Scale of the distribution before truncation (the standard
-#'   deviation for the normal).
+#'   deviation for the normal). With 0 nothing is drawn and the bounds do not
+#'   apply: the value is the mean, plus `phi` times the residual before it for
+#'   `rxTnormAr()` and `rxTtAr()`.
 #' @param df Degrees of freedom.
 #' @param lower,upper Bounds; `-Inf`, `Inf` or `NA` does not bound that side.
 #' @param phi Autoregressive coefficient of each element on the one before it,
@@ -95,12 +97,15 @@ rxTtAr <- function(df, mean = 0, sd = 1, lower = -Inf, upper = Inf, phi, n = 1L,
 #' @noRd
 .rxTruncDraw <- function(df, mean, sd, lower, upper, n, ncores) {
   checkmate::assertNumber(mean, finite = TRUE)
-  checkmate::assertNumber(sd, lower = .Machine$double.xmin, finite = TRUE)
+  checkmate::assertNumber(sd, lower = 0, finite = TRUE)
   checkmate::assertNumber(lower, na.ok = TRUE)
   checkmate::assertNumber(upper, na.ok = TRUE)
   checkmate::assertCount(n)
   checkmate::assertCount(ncores)
   .b <- .rxTruncBounds(lower, upper)
+  if (sd == 0) {
+    return(rep(as.double(mean), n))
+  }
   .l <- (.b$lower - mean) / sd
   .u <- (.b$upper - mean) / sd
   if (df == 0) {
@@ -139,7 +144,7 @@ rxTtAr <- function(df, mean = 0, sd = 1, lower = -Inf, upper = Inf, phi, n = 1L,
   .d <- length(mean)
   .len <- function(x) length(x) %in% c(1L, .d)
   checkmate::assertNumeric(mean, finite = TRUE, any.missing = FALSE, min.len = 1)
-  checkmate::assertNumeric(sd, lower = .Machine$double.xmin, finite = TRUE, any.missing = FALSE)
+  checkmate::assertNumeric(sd, lower = 0, finite = TRUE, any.missing = FALSE)
   checkmate::assertNumeric(phi, lower = -1, upper = 1, any.missing = FALSE)
   checkmate::assertCount(n)
   checkmate::assertCount(ncores)
@@ -153,12 +158,24 @@ rxTtAr <- function(df, mean = 0, sd = 1, lower = -Inf, upper = Inf, phi, n = 1L,
   sd <- rep_len(sd, .d)
   phi <- rep_len(phi, .d)
   .ret <- lapply(split(seq_len(.d), cumsum(phi == 0 | seq_len(.d) == 1L)), function(i) {
-    .s <- .rxTruncArCov(sd[i], phi[i])
-    if (df == 0) {
-      rxRmvn(n, mean[i], .s, lower = .b$lower[i], upper = .b$upper[i], ncores = ncores)
-    } else {
-      rxRmvt(n, mean[i], .s, df = df, lower = .b$lower[i], upper = .b$upper[i], ncores = ncores)
+    # an element with sd = 0 follows from the one before it, without a draw
+    .w <- which(sd[i] > 0)
+    .k <- i[.w]
+    .e <- matrix(0, n, length(i))
+    if (length(.k) > 0L) {
+      .s <- .rxTruncArCov(sd[i], phi[i])[.w, .w, drop = FALSE]
+      .l <- .b$lower[.k] - mean[.k]
+      .u <- .b$upper[.k] - mean[.k]
+      if (df == 0) {
+        .e[, .w] <- rxRmvn(n, rep(0, length(.k)), .s, lower = .l, upper = .u, ncores = ncores)
+      } else {
+        .e[, .w] <- rxRmvt(n, rep(0, length(.k)), .s, df = df, lower = .l, upper = .u, ncores = ncores)
+      }
     }
+    for (.j in setdiff(seq_along(i), c(1L, .w))) {
+      .e[, .j] <- phi[i[.j]] * .e[, .j - 1L]
+    }
+    sweep(.e, 2, mean[i], `+`)
   })
   matrix(unlist(.ret, use.names = FALSE), nrow = n)
 }

@@ -46,7 +46,9 @@ rxTtAr(
 \item{mean, location}{Location of the distribution before truncation.}
 
 \item{sd, scale}{Scale of the distribution before truncation (the standard
-deviation for the normal).}
+deviation for the normal). With 0 nothing is drawn and the bounds do not
+apply: the value is the mean, plus \code{phi} times the residual before it for
+\code{rxTnormAr()} and \code{rxTtAr()}.}
 
 \item{lower, upper}{Bounds; \code{-Inf}, \code{Inf} or \code{NA} does not bound that side.}
 

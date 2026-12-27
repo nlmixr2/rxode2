@@ -754,8 +754,9 @@ The records of a block of \code{rxTtAr()} share the \code{df} of its first one.
 The \code{rx} functions can also be called from R, see \code{rxTnorm()}.
 
 A bound of \code{-Inf}, \code{Inf} or \code{NA} does not bound that side. The draw is
-\code{NA} when \code{lower} is not below \code{upper}. With \code{sd = 0} it is the mean,
-even outside the bounds.
+\code{NA} when \code{lower} is not below \code{upper}. With \code{sd = 0} nothing is drawn:
+the value is the mean (plus \code{phi} times the residual before it for
+\code{rxTnormAr()} and \code{rxTtAr()}), and the bounds do not apply.
 
 Independent draws need no joint distribution, so only \code{rxTnormAr()} and
 \code{rxTtAr()} are multivariate. The residual before truncation is

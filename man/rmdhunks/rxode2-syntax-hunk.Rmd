@@ -285,8 +285,9 @@ The records of a block of `rxTtAr()` share the `df` of its first one. The
 `rx` functions can also be called from R, see `rxTnorm()`.
 
 A bound of `-Inf`, `Inf` or `NA` does not bound that side. The draw is
-`NA` when `lower` is not below `upper`. With `sd = 0` it is the mean, even
-outside the bounds.
+`NA` when `lower` is not below `upper`. With `sd = 0` nothing
+is drawn: the value is the mean (plus `phi` times the residual before it for
+`rxTnormAr()` and `rxTtAr()`), and the bounds do not apply.
 
 Independent draws need no joint distribution, so only `rxTnormAr()` and
 `rxTtAr()` are multivariate. The residual before truncation is

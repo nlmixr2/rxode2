@@ -108,4 +108,51 @@ rxTest({
       expect_lt(abs(cor(.y[, 1], .y[, 3])), 0.06)
     }
   })
+
+  test_that("a record with sd = 0 needs no draw", {
+    # the third record follows from the second; the others are drawn jointly without it
+    .m <- rxode2("y = rxTnormAr(5, 1 - (t == 2), 5, Inf, 0.6)")
+    expect_no_warning(.s <- rxSolve(.m, et(0:3) |> et(id = 1:4000), seed = 1, returnType = "data.frame"))
+    .y <- matrix(.s$y, ncol = 4, byrow = TRUE) - 5
+    expect_equal(.y[, 3], 0.6 * .y[, 2])
+    expect_true(all(.y >= 0))
+    .r <- rxWithSeed(2, rxTnormAr(rep(5, 4), c(1, 1, 0, 1), lower = 5, phi = 0.6, n = 4000)) - 5
+    expect_equal(.r[, 3], 0.6 * .r[, 2])
+    for (.i in c(1, 2, 4)) {
+      expect_gt(.ks(.y[, .i], .r[, .i]), 0.001)
+    }
+    # no draw at all: the mean, without the limit of a joint draw
+    .m <- rxode2("y = rxTnormAr(5, 0, 6, Inf, 0.6)")
+    expect_no_warning(.s <- rxSolve(.m, et(0:600), returnType = "data.frame"))
+    expect_true(all(.s$y == 5))
+    # the other draws of the model are the same as without it
+    .x <- function(y) .solve(rxode2(paste0("y = ", y, "; x = rxnorm()")), 5, 0:3, seed = 3)$x
+    expect_identical(.x("rxTnorm(5, 0, 6, 7)"), .x("5"))
+    expect_true(all(.solve(rxode2("y = riTt(4, 5, 0, 6, 7)"), 5, 0:3)$y == 5))
+    expect_identical(rxTnorm(5, 0, 6, 7, n = 3), rep(5, 3))
+    expect_equal(rxTnormAr(1:3, 0, phi = 0.5, n = 2), matrix(1:3, 2, 3, byrow = TRUE))
+  })
+
+  test_that("bounds do not apply to the ar() residual at a dose", {
+    .f <- function() {
+      ini({
+        s <- 1
+        r <- 0.8
+      })
+      model({
+        d/dt(a) <- -0.1 * a
+        cp <- 0 * a
+        cp ~ add(s) + ar(r)
+      })
+    }
+    .n <- 10000
+    .e <- et(amt = 10, time = c(0.5, 1.5)) |> et(0:2) |> et(id = seq_len(.n))
+    .y <- suppressWarnings(rxSolve(.f, .e, params = c(rx.simLower.cp = 0), seed = 1, returnType = "data.frame"))
+    .y <- matrix(.y$sim, ncol = 3, byrow = TRUE)
+    .r <- rxWithSeed(2, rxTnormAr(rep(0, 3), 1, lower = 0, phi = 0.8, n = .n))
+    for (.i in 1:3) {
+      expect_gt(.ks(.y[, .i], .r[, .i]), 0.001)
+    }
+    expect_equal(cor(.y), cor(.r), tolerance = 0.1)
+  })
 })
