@@ -1508,6 +1508,22 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
+// The registered dose r: dose infBixds into cmt (infusion kind whI), its f(), stop time dur after t0
+static inline void esSSRegSet(rx_solving_options_ind *ind, esSSReg *r, int infBixds, int cmt, int whI,
+                              double f, double dur, double t0) {
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  r->rec = ind->idose[infBixds];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
+  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  r->f = f;
+  r->fdur = f != 0.0 ? dur / f : 0.0;
+  // a lagged fixed duration's windows read f() at its lagged start, as armSSOffs() does
+  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
+}
+
 // Returns the index it registered the dose at, -1 when it registered none.  yF:
 // the state the dose's start read f() and dF/dp at (yp for a fixed rate, which keeps
 // none), so its stop removes the forcing the start added (#2810, #2777).
@@ -1535,20 +1551,10 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   ind->idx = oIdx;
   _esOnHistOut(ind, hist);
   if (!ok) return -1;
-  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
-  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
-  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
   r->offN = n;
   r->idx0 = extraN0;
   r->idx1 = ind->extraDoseN[0];
-  r->rec = ind->idose[infBixds];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
-  r->f = f;
-  r->fdur = f != 0.0 ? dur / f : 0.0;
-  // a lagged fixed duration's windows read f() at its lagged start, as above
-  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
+  esSSRegSet(ind, r, infBixds, cmt, whI, f, dur, t0);
   _esSSRegN++;
   return k;
 }
@@ -3302,6 +3308,22 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   return changed;
 }
 
+// The dose number of start startRaw (of infusion kind startWhI) when the record at sorted position k is its
+// stop, else -1.  A stop of that kind leaves its own ind->idx and wh fields
+static inline int stopOfStart(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int k,
+                              int startRaw, int startWhI) {
+  int raw = ind->ix[k];
+  int evid = getEvid(ind, raw);
+  if (!isCmtDose(evid)) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI != startWhI || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) return -1;
+  ind->idx = k;
+  ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+  int infBidx = getInfusionStartDose(raw, rx, op, ind);
+  return infBidx >= 0 && ind->idose[infBidx] == startRaw ? infBidx : -1;
+}
+
 // Moves the stop of the infusion that record startRaw starts with its start:
 // a fixed-rate stop's lagged time is its start's plus F*duration
 // (handleInfusionItem()), alag() reading yp; a fixed-duration stop's is its
@@ -3312,17 +3334,9 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
                                        rx_solving_options_ind *ind, int startRaw,
                                        int startWhI, int from, double *yp) {
   for (int k = from; k < ind->n_all_times; k++) {
+    if (stopOfStart(rx, op, ind, k, startRaw, startWhI) < 0) continue;
     int raw = ind->ix[k];
-    int evid = getEvid(ind, raw);
-    if (!isCmtDose(evid)) continue;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-    if (whI != startWhI || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
-    ind->idx = k;
-    ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
-    int infBidx = getInfusionStartDose(raw, rx, op, ind);
-    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
-    if (whI == EVIDF_INF_DUR) {
+    if (startWhI == EVIDF_INF_DUR) {
       ind->timeThread[raw] = ind->timeThread[startRaw] + getAllTimes(ind, raw) -
         getAllTimes(ind, startRaw);
       lagTimed(ind, raw, startRaw);
@@ -3366,16 +3380,9 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
   ind->curShift = 0.0;
   int changed = 0;
   for (int k = i + 1; k < ind->n_all_times; k++) {
+    int infBidx = stopOfStart(rx, op, ind, k, startRaw, EVIDF_INF_RATE);
+    if (infBidx < 0) continue;
     int raw = ind->ix[k];
-    int evidK = getEvid(ind, raw);
-    if (!isCmtDose(evidK)) continue;
-    int whK, cmtK, wh100K, whIK, wh0K;
-    getWh(evidK, &whK, &cmtK, &wh100K, &whIK, &wh0K);
-    if (whIK != EVIDF_INF_RATE || wh0K == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
-    ind->idx = k;
-    ind->wh = whK; ind->cmt = cmtK; ind->wh100 = wh100K; ind->whI = whIK; ind->wh0 = wh0K;
-    int infBidx = getInfusionStartDose(raw, rx, op, ind);
-    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
     int infEidx = getDoseNumberFromIndex(ind, raw);
     if (infEidx < 0) break;
     // a pushed dose's f() that reads no state may be NA (its duration is kept)

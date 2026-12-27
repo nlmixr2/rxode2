@@ -604,34 +604,24 @@ static bool lsAdjRestBlind(const lsAdjRec &ST, const lsAdjSeg &S, int c, double 
   return false;
 }
 
-// The states of each segment that a sensitivity can reach and whose rest leaves its steps unchecked (lsAdjRestBlind(),
-// at the rate at which the right-hand side answers a displacement; the rest may end within the segment).  live: the
-// states with a nonzero sensitivity so far, from the initial conditions, dose records, F_p and, through J, each other.
-template <class EV, class EN>
-static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
-                          const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
-  const std::vector<lsAdjSeg> &SG = T.A->segs;
-  const lsAdjRec ST{*T.R, (size_t)nBase, lsAdjElcoTab()};
-  rxMemAssign(adjointSweep, P.rest, SG.size(), std::vector<int>());
-  rxMemAssign(adjointSweep, P.lip, SG.size(), 0.0);
-  std::vector<char> live((size_t)nBase, 0);
-  for (int q = 0; dx0 != NULL && q < nBase * np; ++q) if (dx0[q] != 0.0) live[(size_t)(q / np)] = 1;
-  // the last time a state's sensitivities may have jumped without the state (its doses, the start, a reset)
-  std::vector<double> J((size_t)nBase * nBase), tJump((size_t)nBase, SG.empty() ? 0.0 : SG[0].t0);
-  auto jacMax = [&](size_t sg) {   // |J| at the segment's start and end
-    const lsAdjSeg &S = SG[sg];
-    const lsAdjStep &L = ST[S.stepEnd - 1];
-    enter((int)sg);
-    std::fill(J.begin(), J.end(), 0.0);
-    for (int e = 0; e < 2; ++e) {
-      const double *fx, *fp;
-      evalJ(e ? L.tn : S.t0, e ? L.y.data() : S.y0.data(), &fx, &fp);
-      for (size_t q = 0; q < J.size(); ++q) J[q] = std::max(J[q], fabs(fx[q]));
-      for (int q = 0; q < nBase * np; ++q) if (fp[q] != 0.0) live[(size_t)(q / np)] = 1;
-    }
-    for (int c = 0; c < nBase; ++c) P.lip[sg] = std::max(P.lip[sg], J[(size_t)c * nBase + c]);
-  };
-  auto dosed = [&](int raw, double t0) {   // a dose record (raw < 0: one the model pushed) before the segment from t0
+// What lsAdjRestFind() carries from segment to segment
+struct lsAdjRestScan {
+  rx_solving_options_ind *ind; const int nBase, np; lsAdjProbe &P;
+  // the states with a nonzero sensitivity so far, from the initial conditions, dose records, F_p and, through J, each
+  // other
+  std::vector<char> live;
+  // |J| of the segment; the last time a state's sensitivities may have jumped without the state (its doses, the start, a
+  // reset)
+  std::vector<double> J, tJump;
+  lsAdjRestScan(rx_solving_options_ind *i, int nBase_, int np_, const double *dx0, double t0, lsAdjProbe &p) :
+    ind(i), nBase(nBase_), np(np_), P(p), live((size_t)nBase_, 0), J((size_t)nBase_ * nBase_),
+    tJump((size_t)nBase_, t0) {
+    if (dx0 != NULL) reach(dx0);
+  }
+  void reach(const double *d) {   // d: nBase x np derivatives to the parameters
+    for (int q = 0; q < nBase * np; ++q) if (d[q] != 0.0) live[(size_t)(q / np)] = 1;
+  }
+  void dosed(int raw, double t0) {   // a dose record (raw < 0: one the model pushed) before the segment from t0
     const int ev = getEvid(ind, raw);
     if (isObs(ev) || !isDose(ev)) return;
     if (ev == 3) { std::fill(tJump.begin(), tJump.end(), t0); return; }
@@ -640,28 +630,35 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     live[(size_t)_cmt] = 1; tJump[(size_t)_cmt] = t0;
     const double a = fabs(getDose(ind, raw));
     if (R_FINITE(a)) P.doseMax = std::max(P.doseMax, a);
-  };
-  double upTo = R_NegInf;
-  for (size_t sg = 0; sg < SG.size(); ++sg) {
-    const lsAdjSeg &S = SG[sg];
-    // (data whose time restarts at a reset: every dose counts from there on)
-    const double tEnd = sg > 0 && S.t0 < SG[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
+  }
+  void doses(double from, double to, double t0) {   // the records in (from, to]
     for (int i = 0; i < ind->n_all_times; ++i) {
       const double ti = ind->timeThread[ind->ix[i]];
-      if (ti > upTo && ti <= tEnd) dosed(ind->ix[i], S.t0);
+      if (ti > from && ti <= to) dosed(ind->ix[i], t0);
     }
     for (int k = 0; k < ind->extraDoseN[0]; ++k) {
       const double ti = getAllTimes(ind, -1 - k);
-      if (ti > upTo && ti <= tEnd) dosed(-1 - k, S.t0);
+      if (ti > from && ti <= to) dosed(-1 - k, t0);
     }
-    upTo = tEnd;
-    if (S.stepBegin >= S.stepEnd) continue;
-    jacMax(sg);
+  }
+  template <class EV> void jacMax(size_t sg, const lsAdjSeg &S, const lsAdjStep &L, EV &evalJ) {
+    std::fill(J.begin(), J.end(), 0.0);   // |J| at the segment's start and end (its last step L)
+    for (int e = 0; e < 2; ++e) {
+      const double *fx, *fp;
+      evalJ(e ? L.tn : S.t0, e ? L.y.data() : S.y0.data(), &fx, &fp);
+      for (size_t q = 0; q < J.size(); ++q) J[q] = std::max(J[q], fabs(fx[q]));
+      reach(fp);
+    }
+    for (int c = 0; c < nBase; ++c) P.lip[sg] = std::max(P.lip[sg], J[(size_t)c * nBase + c]);
+  }
+  void spread() {   // live through J
     for (bool more = true; more;) {
       more = false;
       for (int i = 0; i < nBase; ++i) for (int j = 0; j < nBase && !live[i]; ++j)
         if (live[j] && J[(size_t)i * nBase + j] != 0.0) { live[i] = 1; more = true; }
     }
+  }
+  void rests(size_t sg, const lsAdjRec &ST, const lsAdjSeg &S, const double *rtol) {
     for (int c = 0; c < nBase; ++c) {
       double r = 0.0;   // the response to a displacement of c
       for (int i = 0; i < nBase; ++i) r = std::max(r, J[(size_t)i * nBase + c]);
@@ -671,6 +668,31 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     for (int c : P.rest[sg]) for (int i = 0; i < nBase; ++i)
       if (J[(size_t)i * nBase + c] != 0.0) tJump[(size_t)i] = std::max(tJump[(size_t)i], S.t0);
     P.found = P.found || !P.rest[sg].empty();
+  }
+};
+
+// The states of each segment that a sensitivity can reach and whose rest leaves its steps unchecked (lsAdjRestBlind(),
+// at the rate at which the right-hand side answers a displacement; the rest may end within the segment).
+template <class EV, class EN>
+static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
+                          const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
+  const std::vector<lsAdjSeg> &SG = T.A->segs;
+  const lsAdjRec ST{*T.R, (size_t)nBase, lsAdjElcoTab()};
+  rxMemAssign(adjointSweep, P.rest, SG.size(), std::vector<int>());
+  rxMemAssign(adjointSweep, P.lip, SG.size(), 0.0);
+  lsAdjRestScan scan(ind, nBase, np, dx0, SG.empty() ? 0.0 : SG[0].t0, P);
+  double upTo = R_NegInf;
+  for (size_t sg = 0; sg < SG.size(); ++sg) {
+    const lsAdjSeg &S = SG[sg];
+    // (data whose time restarts at a reset: every dose counts from there on)
+    const double tEnd = sg > 0 && S.t0 < SG[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
+    scan.doses(upTo, tEnd, S.t0);
+    upTo = tEnd;
+    if (S.stepBegin >= S.stepEnd) continue;
+    enter((int)sg);
+    scan.jacMax(sg, S, ST[S.stepEnd - 1], evalJ);
+    scan.spread();
+    scan.rests(sg, ST, S, rtol);
   }
 }
 
@@ -1926,6 +1948,13 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int i, int cmt,
   return ret;
 }
 
+// whether the f() of the infusion record raw into c reads the time (land: its landing time, else its data time) or the
+// dose history; lhs is evaluated
+static bool rxAdjInfFMoves(rx_solving_options *op, rx_solving_options_ind *ind, int raw, int c, bool land, double *A) {
+  calc_lhs(ind->id, land ? ind->timeThread[raw] : getAllTimes(ind, raw), A, ind->lhs);
+  const double *r = rxAdjTimeF(op, ind->lhs, c), *s = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
+  return s != NULL && (s[0] != 0.0 || ((int)r[0] & 4));
+}
 
 const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   rx_solving_options *op = rx->op;
@@ -1939,13 +1968,8 @@ const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i) {
   const rxDoseReadAt rd(ind, i);
   const double *l = lsLagBlock(op, ind, i, A.data()) + (size_t)c * np;
   const bool moved = std::any_of(l, l + np, [](double q) { return q != 0.0; });
-  bool bad = false;
-  if (moved) {
-    calc_lhs(ind->id, land ? ind->timeThread[raw] : getAllTimes(ind, raw), A.data(), ind->lhs);
-    const double *r = rxAdjTimeF(op, ind->lhs, c), *s = r == NULL ? NULL : rxAdjTimeSet(op, r, land);
-    bad = s != NULL && (s[0] != 0.0 || ((int)r[0] & 4));
-  }
-  return bad ? "the f() of an infusion reads the time or the dose history, which alag() moves" : NULL;
+  return moved && rxAdjInfFMoves(op, ind, raw, c, land, A.data()) ?
+    "the f() of an infusion reads the time or the dose history, which alag() moves" : NULL;
 }
 
 // The context of a steady-state period (rk4sNewindScope), also for the companion: the on flags its solve had
