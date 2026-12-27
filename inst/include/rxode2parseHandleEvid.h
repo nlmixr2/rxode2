@@ -1890,8 +1890,10 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
 // Bruno).  A, B: bit masks over a slot's three indices.  X(1, B) are rows of
 // the full right-hand side; X(2, B) and X(3, 0) are rows with a helper
 // direction c0 (c1 for a = c0) in time's place (a sensitivity row is affine in
-// the states carrying one direction).  Tables and the slot trailer come from
-// d3FEs (.rxEventSensEv3Tab()); _rxEsNParam3 = number of slots.
+// the states carrying one direction).  That holds no explicit time derivative, so
+// a right-hand side that reads t (flag 8) takes X(2, B) and X(3, 0) from
+// differences along the solution instead (_esEv3SideT()).  Tables and the slot
+// trailer come from d3FEs (.rxEventSensEv3Tab()); _rxEsNParam3 = number of slots.
 #define _ES_EV3_ADD 0
 #define _ES_EV3_REPL 1
 #define _ES_EV3_MULT 2
@@ -1904,6 +1906,7 @@ typedef struct {
 
 typedef struct {
   double *E0, *X2, *X3, *Xa; // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
+  double sg = -1.0;          // where _esEv3SideT() reads: -1 before the event, 1 after
 } _esEv3Side;
 
 static inline int _esEv3On(void) {
@@ -1978,8 +1981,9 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
   int ok = _esEv3Valid(tr, neq);
-  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
-  if ((tr->flag & 2) && tr->c1 < 0) {
+  int dirs = (tr->flag & 10) == 2; // moving jumps through the helper directions
+  if (dirs && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
+  if (dirs && (tr->flag & 2) && tr->c1 < 0) {
     // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
     const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
     for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
@@ -2175,6 +2179,47 @@ static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const doubl
   return 1;
 }
 
+// One point of _esEv3SideT(): the right-hand side a time s from the event, at
+// y + s*v1 + s^2/2*v2 (v2 may be NULL)
+static inline int _esEv3Path(int id, double xout, const double *y, const double *v1,
+                             const double *v2, double s, int neq, double *w, double *out,
+                             rx_solving_options_ind *ind) {
+  for (int i = 0; i < neq; i++) {
+    w[i] = y[i] + s * v1[i] + (v2 == NULL ? 0.0 : 0.5 * s * s * v2[i]);
+  }
+  return _esRhsFull(id, xout + s, w, neq, out, ind);
+}
+
+// x_tt, x_tta and x_ttt of a right-hand side that reads t: the first and second
+// derivative of the right-hand side along the solution, from five points on the
+// side's own side of the event (a switch in t at the event is not straddled, and
+// the value at the event is not used).  w (neq) and e (3*neq) scratch.
+static inline int _esEv3SideT(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                              double *y, int neq, double *w, double *e,
+                              rx_solving_options_ind *ind) {
+  // weights (times 12) of the first and second derivative at 0 from 1, ..., 5
+  static const double w1[5] = {-77.0, 214.0, -234.0, 122.0, -25.0};
+  static const double w2[5] = {71.0, -236.0, 294.0, -164.0, 35.0};
+  const double h = 1e-3;
+  int ns = tr->ns, np = tr->np;
+  double *y2 = e + neq, *y3 = e + 2 * neq;
+  for (int i = 0; i < neq; i++) y2[i] = y3[i] = 0.0;
+  for (int j = 0; j < 5; j++) {
+    if (!_esEv3Path(id, xout, y, sd->E0, NULL, sd->sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    for (int i = 0; i < neq; i++) y2[i] += w1[j] * e[i] / (12.0 * sd->sg * h);
+  }
+  for (int j = 0; j < 5; j++) {
+    if (!_esEv3Path(id, xout, y, sd->E0, y2, sd->sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    for (int i = 0; i < neq; i++) y3[i] += w2[j] * e[i] / (12.0 * h * h);
+  }
+  for (int k = 0; k < ns; k++) {
+    sd->X2[k] = y2[k];
+    sd->X3[k] = y3[k];
+    for (int a = 0; a < np; a++) sd->Xa[a * ns + k] = y2[ns + a * ns + k];
+  }
+  return 1;
+}
+
 // time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
 // IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
 // scratch.
@@ -2190,7 +2235,9 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
     memcpy(IR, ir, (size_t)neq * sizeof(double));
   }
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
-  if (ok && mv && c1 < 0) {
+  if (ok && mv && (tr->flag & 8)) {
+    ok = _esEv3SideT(tr, sd, id, xout, y, neq, w, e, ind);
+  } else if (ok && mv && c1 < 0) {
     const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
     ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
       _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
@@ -2267,6 +2314,7 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
     sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
     sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
   }
+  sd[1].sg = 1.0;
   double *w = sb + 2 * n1, *e = w + neq;
   // onPre / onPost (0 or 1; -1: as is): the event's compartment was off before /
   // is off after it, so its row of the right-hand side is zero on that side
