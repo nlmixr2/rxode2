@@ -1966,6 +1966,20 @@ static inline int _esEv3Hc(const double *h, int ns, int k) {
   return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
 }
 
+// drop the moving jumps when their helper directions are not usable (flag 8
+// needs none)
+static inline void _esEv3CheckDirs(_esEv3Tr *tr) {
+  if ((tr->flag & 10) != 2) return;
+  int ns = tr->ns, np = tr->np;
+  if (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np) {
+    tr->flag &= 1;
+  } else if (tr->c1 < 0) {
+    // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
+    for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
+  }
+}
+
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
@@ -1981,13 +1995,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
   int ok = _esEv3Valid(tr, neq);
-  int dirs = (tr->flag & 10) == 2; // moving jumps through the helper directions
-  if (dirs && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
-  if (dirs && (tr->flag & 2) && tr->c1 < 0) {
-    // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
-    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
-    for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
-  }
+  _esEv3CheckDirs(tr);
   if (!ok) {
     _esEv3Free(tr);
     return 0;
@@ -2220,13 +2228,31 @@ static inline int _esEv3SideT(const _esEv3Tr *tr, _esEv3Side *sd, int id, double
   return 1;
 }
 
+// x_tt, x_tta and x_ttt of one side, sd->E0 filled
+static inline int _esEv3SideMoved(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                                  double *y, int neq, double *w, double *e,
+                                  rx_solving_options_ind *ind) {
+  if (tr->flag & 8) return _esEv3SideT(tr, sd, id, xout, y, neq, w, e, ind);
+  int ns = tr->ns, c1 = tr->c1;
+  if (c1 < 0) {
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
+    return _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtttDiag(tr, sd, hd, id, xout, y, neq, w, e, ind);
+  }
+  const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
+  return _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+    _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
+    _esEv3SideXttt(tr, sd, hb, id, xout, y, neq, w, e, ind);
+}
+
 // time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
 // IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
 // scratch.
 static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                                  double *y, double *IR, const double *ir, int neq, int mv,
                                  double *w, double *e, rx_solving_options_ind *ind) {
-  int ns = tr->ns, c1 = tr->c1, ok;
+  int ok;
   double *save = NULL;
   if (ir != NULL) {
     save = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
@@ -2235,19 +2261,7 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
     memcpy(IR, ir, (size_t)neq * sizeof(double));
   }
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
-  if (ok && mv && (tr->flag & 8)) {
-    ok = _esEv3SideT(tr, sd, id, xout, y, neq, w, e, ind);
-  } else if (ok && mv && c1 < 0) {
-    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
-    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtttDiag(tr, sd, hd, id, xout, y, neq, w, e, ind);
-  } else if (ok && mv) {
-    const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
-    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXttt(tr, sd, hb, id, xout, y, neq, w, e, ind);
-  }
+  if (ok && mv) ok = _esEv3SideMoved(tr, sd, id, xout, y, neq, w, e, ind);
   if (save != NULL) {
     memcpy(IR, save, (size_t)neq * sizeof(double));
     free(save);

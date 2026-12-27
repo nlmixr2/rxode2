@@ -1575,18 +1575,74 @@ rxTest({
   })
 
   test_that("third-order sensitivities of a moving event are refused where the exact jump is unavailable", {
-    # a right-hand side reading the time: the moving-time rows need x_t from it
+    # matExp(): no moving third-order jump
     .m <- "
-      alag(depot) <- exp(tp)
-      d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
-      d/dt(central) =  0.7 * depot - 0.2 * central
+      alag(central) <- exp(tp)
+      d/dt(central) <- -0.2 * central
     "
     expect_error(
-      rxode2(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump"),
+      rxode2(rxSensMatExp(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"), eventSens = "jump"),
       "calcSens3.*alag\\(\\)"
     )
-    # the same model without calcSens3 builds
-    expect_no_error(rxode2(.m, calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+  })
+
+  test_that("third-order jumps of a moved stop or lag with a right-hand side that reads the time (#3137)", {
+    # x_tt / x_tta / x_ttt carry the explicit time derivatives of the right-hand
+    # side; reference: Richardson differences of the second order
+    .ode <- "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central / (1 + central / 50)"
+    .cases <- list(
+      drate = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20)),
+      # a switch in t at the stop itself: each side takes its own limit
+      switched = list(
+        m = "f(central) <- exp(tf)",
+        p = c(tf = -0.2),
+        e = list(rate = 20),
+        ode = "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < 8.3)) * central"
+      ),
+      ddur = list(
+        m = "f(central) <- exp(tf)\nalag(central) <- exp(tl)",
+        p = c(tf = -0.2, tl = -0.7),
+        e = list(dur = 2)
+      ),
+      bolus = list(m = "f(central) <- exp(tf)\nalag(central) <- exp(tl)", p = c(tf = -0.2, tl = -0.7), e = list()),
+      mrate = list(
+        m = "f(central) <- exp(tf)\nrate(central) <- exp(tr)",
+        p = c(tf = -0.2, tr = 3),
+        e = list(rate = -1)
+      ),
+      mdur = list(m = "f(central) <- exp(tf)\ndur(central) <- exp(td)", p = c(tf = -0.2, td = 0.6), e = list(rate = -2))
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .mod <- paste(if (is.null(.c$ode)) .ode else .c$ode, .c$m, sep = "\n")
+      .pars <- c(tcl = -1, .c$p)
+      .s <- names(.pars)
+      m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+      m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .e <- do.call(et, c(list(amt = 48, cmt = "central", time = 5), .c$e)) |> et(c(5.2, 6.7, 9, 12, 14.3))
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      s3 <- .sol(m3, .pars)
+      for (.r in .s) {
+        .d <- function(h) {
+          pp <- .pars
+          pm <- .pars
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          list(.sol(m2, pp), .sol(m2, pm))
+        }
+        .h <- 2e-3
+        .A <- .d(.h)
+        .B <- .d(.h / 2)
+        for (.p in .s) {
+          for (.q in .s) {
+            c2 <- sprintf("rx__sens_central_BY_%s_BY_%s__", .p, .q)
+            c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+            expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+          }
+        }
+      }
+    }
   })
 
   test_that("third-order jumps at moving alag / rate / dur events match differences of the second order (ev3)", {
