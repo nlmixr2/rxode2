@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - Event sensitivities with a modeled lag time: an infusion, `replace` or `multiply` record that switches a
   compartment back on now has the sensitivity of the right-hand side that starts with it, at the state the
   compartment has (drug flowing into it, a nonzero `inits=` value that other compartments read), at first,
