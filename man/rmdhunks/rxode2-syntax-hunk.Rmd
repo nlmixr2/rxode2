@@ -259,10 +259,13 @@ stay accurate when the bounds are far in the tail:
 | Function                                | Draw |
 |-----------------------------------------|------|
 | `rxTnorm(mean, sd, lower, upper)`       | normal, independent for each record |
-| `rxTt(df, mean, sd, lower, upper)`      | t with scale `sd`, independent for each record (`df = 1` is Cauchy) |
+| `rxTt(df, mean, sd, lower, upper)`      | t with scale `sd`, independent for each record |
+| `rxTcauchy(location, scale, lower, upper)` | Cauchy, independent for each record |
 | `rxTnormAr(mean, sd, lower, upper, phi)`| multivariate normal over the records of a subject, with autoregressive correlation |
+| `rxTtAr(df, mean, sd, lower, upper, phi)` | multivariate t over the records of a subject, with autoregressive correlation |
 | `riTnorm(mean, sd, lower, upper)`       | normal, one draw for each individual |
 | `riTt(df, mean, sd, lower, upper)`      | t with scale `sd`, one draw for each individual |
+| `riTcauchy(location, scale, lower, upper)` | Cauchy, one draw for each individual |
 
 As with `rxnorm()` and `rinorm()`, the `rx` functions draw for each record
 and the `ri` functions draw once when the individual is initialized, a
@@ -278,15 +281,18 @@ In a model function the arguments can be named and have the defaults
 `riTnorm(mean = 5, sd = 2, lower = 0)`; `df` and `phi` have no default. A
 low-level `rxode2()` model needs every argument, in order.
 
+The records of a block of `rxTtAr()` share the `df` of its first one. The
+`rx` functions can also be called from R, see `rxTnorm()`.
+
 A bound of `-Inf`, `Inf` or `NA` does not bound that side. The draw is
 `NA` when `lower` is not below `upper`.
 
-Independent draws need no joint distribution, so only `rxTnormAr()` is
-multivariate. `phi` is the correlation of a record with the one before
+Independent draws need no joint distribution, so only `rxTnormAr()` and
+`rxTtAr()` are multivariate. `phi` is the correlation of a record with the one before
 it, `|phi| < 1`; `phi = 0` starts a new independent block. All the
 records of the subject are drawn together, so an early record also
 reflects the bounds of the later ones. Each record is instead drawn given
-the one before it when:
+the ones before it when:
 
 - the model doses while solving (such as with `bolus()`), since the later
   records are then not known yet;
@@ -575,7 +581,7 @@ rxSolve(mod, data, params = c(rx.simLower.cp = 0))     # your own bound
 
 A t or Cauchy endpoint uses `rxTt()`. With `ar()`, the normal residuals of
 a subject are drawn jointly by `rxTnormAr()`. An `ar()` process with t
-innovations is not a multivariate t, so each innovation is drawn by
+innovations is not the multivariate t of `rxTtAr()`, so each innovation is drawn by
 `rxTt()` given the residual before it.
 
 ### Distributions of known likelihoods

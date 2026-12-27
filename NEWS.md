@@ -25,10 +25,10 @@
 - `rxControl(<option>)` in any model, a model function or a low-level `rxode2()` model, is the value of that numeric or
   logical `rxSolve()` option.  The simulation model generated from a model function reads `rxControl(simBounds)`, so the
   same compiled model simulates with and without bounds.
-- Models can draw from truncated distributions with the samplers of `rxRmvn()` and `rxRmvt()`:
-  `rxTnorm(mean, sd, lower, upper)`, `rxTt(df, mean, sd, lower, upper)` and
-  `rxTnormAr(mean, sd, lower, upper, phi)`, one autoregressive multivariate normal draw over the records of a subject.
-  `riTnorm()` and `riTt()` draw once for each individual.
+- Models can draw from truncated distributions with the samplers of `rxRmvn()` and `rxRmvt()`: `rxTnorm()`, `rxTt()` and
+  `rxTcauchy()` for each record, `riTnorm()`, `riTt()` and `riTcauchy()` once for each individual, and `rxTnormAr()` and
+  `rxTtAr()`, one autoregressive multivariate normal or t draw over the records of a subject.  The `rx` functions can
+  also be called from R.
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.

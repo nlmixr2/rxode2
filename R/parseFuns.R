@@ -48,7 +48,7 @@
 "rxnorm", "rxbinom", "rbinom", "rxcauchy", "rcauchy", "rchisq", 
 "rxchisq", "rexp", "rxexp", "rbeta", "rxbeta", "rgeom", "rxgeom", 
 "rxpois", "rpois", "rxt", "rt", "rxTnorm", "rxTt", "rxTnormAr", 
-"riTnorm", "riTt")
+"riTnorm", "riTt", "rxTcauchy", "riTcauchy", "rxTtAr")
 .parseEnv$.parseNum <- c(lgamma = 1, abs = 1, acos = 1, acosh = 1, asin = 1, asinh = 1, 
 atan = 1, atan2 = 2, atanh = 1, beta = 2, cos = 1, cosh = 1, 
 erf = 1, erfc = 1, exp = 1, gamma = 1, log = 1, polygamma = 2, 

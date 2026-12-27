@@ -103,6 +103,7 @@ meanProbs(x, useT=FALSE)
 \seealso{
 Other Random variables:
 \code{\link[=binomProbs]{binomProbs()}},
+\code{\link[=rxTnorm]{rxTnorm()}},
 \code{\link[=rxbeta]{rxbeta()}},
 \code{\link[=rxbinom]{rxbinom()}},
 \code{\link[=rxcauchy]{rxcauchy()}},

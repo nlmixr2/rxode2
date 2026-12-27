@@ -1,5 +1,5 @@
-// In-model truncated draws rxTnorm(), rxTt(), rxTnormAr(), riTnorm() and riTt()
-// (src/rxTmv.cpp)
+// In-model truncated draws (src/rxTmv.cpp): rxTnorm(), rxTt(), rxTcauchy(), their
+// ri versions, rxTnormAr() and rxTtAr()
 #ifndef __RXTMV_H__
 #define __RXTMV_H__
 
@@ -11,7 +11,7 @@ extern "C" {
   double _rxTmv(int site, double df, double mean, double sd,
                 double lower, double upper, double phi);
   double _riTmv(int id, double df, double mean, double sd, double lower, double upper);
-  // The output pass (src/rxode2_df.cpp): rxTnormAr() needs every record of the
+  // The output pass (src/rxode2_df.cpp): rxTnormAr() and rxTtAr() need every record of the
   // subject, so it asks for a pass that collects them first.
   void rxTmvStart(void);       // new subject
   int rxTmvNeedCollect(void);  // 1 when the last record asked for that pass

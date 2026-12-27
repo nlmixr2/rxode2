@@ -1185,7 +1185,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       rxDfWalkState w_p;
       rxDfWalkInit(&w_p, (int)sizeof(w_p), rx, ind, doDoseWalk, 0);
       double o_p[RXDF_OUT_N];
-      // rxTnormAr() draws a subject's records jointly: evaluate them all
+      // rxTnormAr() and rxTtAr() draw a subject's records jointly: evaluate them all
       // without output, draw, and start the subject again.
       // The other draws replay from the subject's tape.
       auto restart_p = [&]() {
@@ -1426,7 +1426,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   rxParErrRaise();  // an error a subject recorded in the loop (par_solve.cpp)
   int nFallback = rxTmvFallbacks();
   if (nFallback > 0) {
-    Rf_warningcall(R_NilValue, "rxTnormAr() could not draw the residuals of %d subject(s) jointly; each was drawn given the one before it", nFallback);
+    Rf_warningcall(R_NilValue, "rxTnormAr() or rxTtAr() could not draw the records of %d block(s) jointly; each was drawn given the ones before it", nFallback);
   }
   // Emit bad-dose warnings (R API not allowed inside the fill loop).
   for (int _csub = 0; _csub < nsub; _csub++) {

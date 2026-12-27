@@ -591,6 +591,9 @@ table:\tabular{lll}{
    rxTnormAr(mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate normal truncated to \link{lower, upper}, where phi is the correlation with the previous observation \tab  \cr
    riTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated to \link{lower, upper} for each individual \tab  \cr
    riTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated to \link{lower, upper} for each individual \tab  \cr
+   rxTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated to \link{lower, upper} for each observation \tab  \cr
+   riTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated to \link{lower, upper} for each individual \tab  \cr
+   rxTtAr(df, mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate t truncated to \link{lower, upper}, where phi is the correlation with the previous observation \tab  \cr
    rxcauchy \tab Generate one deviate from the cauchy distribution for each observation \tab  \cr
    rxchisq \tab Generate one deviate from the chisq distribution for each observation \tab  \cr
    rxexp \tab Generate one deviate from the exponential distribution for each observation \tab  \cr
@@ -724,10 +727,13 @@ These functions draw inside \verb{[lower, upper]} with the samplers of
 stay accurate when the bounds are far in the tail:\tabular{ll}{
    Function \tab Draw \cr
    \code{rxTnorm(mean, sd, lower, upper)} \tab normal, independent for each record \cr
-   \code{rxTt(df, mean, sd, lower, upper)} \tab t with scale \code{sd}, independent for each record (\code{df = 1} is Cauchy) \cr
+   \code{rxTt(df, mean, sd, lower, upper)} \tab t with scale \code{sd}, independent for each record \cr
+   \code{rxTcauchy(location, scale, lower, upper)} \tab Cauchy, independent for each record \cr
    \code{rxTnormAr(mean, sd, lower, upper, phi)} \tab multivariate normal over the records of a subject, with autoregressive correlation \cr
+   \code{rxTtAr(df, mean, sd, lower, upper, phi)} \tab multivariate t over the records of a subject, with autoregressive correlation \cr
    \code{riTnorm(mean, sd, lower, upper)} \tab normal, one draw for each individual \cr
    \code{riTt(df, mean, sd, lower, upper)} \tab t with scale \code{sd}, one draw for each individual \cr
+   \code{riTcauchy(location, scale, lower, upper)} \tab Cauchy, one draw for each individual \cr
 }
 
 
@@ -744,15 +750,18 @@ In a model function the arguments can be named and have the defaults
 \code{riTnorm(mean = 5, sd = 2, lower = 0)}; \code{df} and \code{phi} have no default.
 A low-level \code{rxode2()} model needs every argument, in order.
 
+The records of a block of \code{rxTtAr()} share the \code{df} of its first one.
+The \code{rx} functions can also be called from R, see \code{rxTnorm()}.
+
 A bound of \code{-Inf}, \code{Inf} or \code{NA} does not bound that side. The draw is
 \code{NA} when \code{lower} is not below \code{upper}.
 
-Independent draws need no joint distribution, so only \code{rxTnormAr()} is
-multivariate. \code{phi} is the correlation of a record with the one before
-it, \verb{|phi| < 1}; \code{phi = 0} starts a new independent block. All the
-records of the subject are drawn together, so an early record also
-reflects the bounds of the later ones. Each record is instead drawn
-given the one before it when:
+Independent draws need no joint distribution, so only \code{rxTnormAr()} and
+\code{rxTtAr()} are multivariate. \code{phi} is the correlation of a record with
+the one before it, \verb{|phi| < 1}; \code{phi = 0} starts a new independent
+block. All the records of the subject are drawn together, so an early
+record also reflects the bounds of the later ones. Each record is
+instead drawn given the ones before it when:
 \itemize{
 \item the model doses while solving (such as with \code{bolus()}), since the
 later records are then not known yet;
@@ -1069,8 +1078,8 @@ rxSolve(mod, data, params = c(rx.simLower.cp = 0))     # your own bound
 
 A t or Cauchy endpoint uses \code{rxTt()}. With \code{ar()}, the normal residuals
 of a subject are drawn jointly by \code{rxTnormAr()}. An \code{ar()} process with
-t innovations is not a multivariate t, so each innovation is drawn by
-\code{rxTt()} given the residual before it.
+t innovations is not the multivariate t of \code{rxTtAr()}, so each
+innovation is drawn by \code{rxTt()} given the residual before it.
 }
 
 \subsection{Distributions of known likelihoods}{

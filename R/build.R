@@ -141,6 +141,7 @@ d/dt(blood)     = a*intestine - b*blood
     "rxcauchy" = c(location = 0, scale = 1),
     "rxbinom" = c("size", "prob"),
     "rxTnorm" = c("mean" = 0, "sd" = 1, "lower" = -Inf, "upper" = Inf),
+    "rxTcauchy" = c("location" = 0, "scale" = 1, "lower" = -Inf, "upper" = Inf),
     "rxTt" = c("df" = NA, "mean" = 0, "sd" = 1, "lower" = -Inf, "upper" = Inf)
   )
   .lst2 <- .lst
@@ -148,7 +149,10 @@ d/dt(blood)     = a*intestine - b*blood
   .lst <- c(
     .lst,
     .lst2,
-    list("rxTnormAr" = c("mean" = 0, "sd" = 1, "lower" = -Inf, "upper" = Inf, "phi" = NA)),
+    list(
+      "rxTnormAr" = c("mean" = 0, "sd" = 1, "lower" = -Inf, "upper" = Inf, "phi" = NA),
+      "rxTtAr" = c("df" = NA, "mean" = 0, "sd" = 1, "lower" = -Inf, "upper" = Inf, "phi" = NA)
+    ),
     list("logit" = c("x" = NA, "low" = 0, "high" = 1), "expit" = c("x" = NA, "low" = 0, "high" = 1)),
     ## eta shape transforms: named arguments become the positional call
     list(

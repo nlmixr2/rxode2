@@ -36,6 +36,54 @@ You can also write [C code inside your package and register it for use
 with rxode2](rxode2-pkg-exported-funs.html) for a suite of functions
 that may be useful to analysts.
 
+## Built-in model functions
+
+Before writing a function, check whether `rxode2` has it: the table in
+[Model syntax](rxode2-syntax.html) lists every function a model can use.
+Some of them do what a user function cannot, because they ask about the
+solve or draw random numbers:
+
+| Function | Value |
+|----------|-------|
+| `present(x)` | 1 if the data, `iCov` or `params` supply `x`, 0 otherwise; `x` is then optional |
+| `rxControl(option)` | the value of that `rxSolve()` option in this solve |
+| `rxTnorm()`, `rxTt()`, `rxTcauchy()` | a truncated draw for each record |
+| `riTnorm()`, `riTt()`, `riTcauchy()` | a truncated draw for each individual |
+| `rxTnormAr()`, `rxTtAr()` | a truncated multivariate draw over the records of a subject |
+
+This model uses weight only when it is supplied, has a positive
+clearance for each individual, and adds a bounded residual only when the
+solve asks for bounds:
+
+```{r builtin}
+builtin <- function() {
+  model({
+    cl <- riTnorm(mean = 5, sd = 2, lower = 0)
+    if (present(WT)) {
+      cl <- cl * (WT / 70)^0.75
+    }
+    d/dt(central) <- -cl / 50 * central
+    cp <- central / 50
+    y <- cp
+    if (rxControl(simBounds)) {
+      y <- rxTnorm(mean = cp, sd = 0.5, lower = 0)
+    }
+  })
+}
+
+e <- et(amt = 100) |> et(c(1, 12, 24)) |> et(id = 1:2)
+
+rxSolve(builtin, e)[, c("id", "time", "cl", "cp", "y")]
+
+rxSolve(builtin, e, params = c(WT = 35), simBounds = FALSE)[, c("id", "time", "cl", "cp", "y")]
+```
+
+The named arguments of the random functions are a use of the [functions
+that insert `rxode2`
+code](#functions-to-insert-rxode2-code-into-the-current-model) described
+below. [Model syntax](rxode2-syntax.html) has the details of each
+function.
+
 ## R based user functions
 
 A R-based user function is the most convenient to include in the ODE,

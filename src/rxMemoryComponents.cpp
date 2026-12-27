@@ -402,7 +402,7 @@ NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) 
                                rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
 }
 
-//' Report the bytes of the joint draws of rxTnormAr()
+//' Report the bytes of the joint draws of rxTnormAr() and rxTtAr()
 //'
 //' Each thread keeps the records of one subject and the matrices of their
 //' joint draw (\code{src/rxTmv.cpp}).

@@ -9,10 +9,19 @@
 #include <boost/random/normal_distribution.hpp>
 #include "rxtrunc.h"
 
+// What a record drawn given the ones before it needs of its block
+struct rxTmvLast {
+  bool has = false;
+  double df = 0.0;
+  double e = 0.0; // last residual
+  double q = 0.0; // sum of the squared standardized innovations
+  int k = 0;      // and their number
+};
+
 struct rxTmvRec {
   int site;
   double df, mean, sd, lower, upper, phi;
-  double e; // previous residual of the site, for a draw made record by record
+  rxTmvLast last;
 };
 
 static inline double rxTmvUnif(sitmo::threefry &eng) {
@@ -57,12 +66,38 @@ static double rxTmvStd(double df, double l, double u, sitmo::threefry &eng) {
   return rxTmvQt(df, l, u, eng);
 }
 
-// A record given the residual before it
-static double rxTmvOne(const rxTmvRec &r, double ePrev, sitmo::threefry &eng) {
-  double m = r.mean + r.phi*ePrev;
-  double s = r.sd*sqrt(1.0 - r.phi*r.phi);
+// Joins r to the block before it, or starts one.  A block has one df
+static void rxTmvLink(rxTmvRec &r, rxTmvLast &last) {
+  if (!last.has) r.phi = 0.0;
+  if (r.phi == 0.0) {
+    last = rxTmvLast();
+    last.has = true;
+    last.df = r.df;
+  }
+  r.df = last.df;
+}
+
+// A record given the ones before it.  For the t, their squared innovations
+// change the scale and add to the df
+static double rxTmvOne(const rxTmvRec &r, const rxTmvLast &last, sitmo::threefry &eng) {
+  double m = r.mean + r.phi*last.e;
+  double s = r.sd*sqrt(1.0 - r.phi*r.phi), df = r.df;
   if (!(s > 0.0)) return m;
-  return m + s*rxTmvStd(r.df, (r.lower - m)/s, (r.upper - m)/s, eng);
+  if (df > 0.0) {
+    s *= sqrt((df + last.q)/(df + last.k));
+    df += last.k;
+  }
+  return m + s*rxTmvStd(df, (r.lower - m)/s, (r.upper - m)/s, eng);
+}
+
+static void rxTmvNext(const rxTmvRec &r, double x, rxTmvLast &last) {
+  double s = r.sd*sqrt(1.0 - r.phi*r.phi), e = x - r.mean;
+  if (s > 0.0) {
+    double z = (e - r.phi*last.e)/s;
+    last.q += z*z;
+    last.k++;
+  }
+  last.e = e;
 }
 
 // NaN bounds do not bound; false when nothing can be drawn
@@ -73,7 +108,7 @@ static bool rxTmvCheck(rxTmvRec &r) {
     r.lower < r.upper && r.df >= 0.0;
 }
 
-// Covariance of the residuals of rec[ix]
+// Covariance (scale matrix for the t) of the residuals of rec[ix]
 static arma::mat rxTmvCov(const std::vector<rxTmvRec> &rec, const std::vector<size_t> &ix) {
   int d = ix.size();
   arma::mat S(d, d, arma::fill::zeros);
@@ -114,7 +149,10 @@ static bool rxTmvJoint(const std::vector<rxTmvRec> &rec, const std::vector<size_
     u[i] = (r.upper - r.mean)/sd[i];
   }
   arma::mat A(1, d);
-  if (!rxRmvnOne(A, Sk, l, u, eng) || !A.is_finite()) return false;
+  double df = rec[ix[0]].df;
+  bool ok = df > 0.0 ? rxRmvtOne(A, arma::vec(d, arma::fill::zeros), Sk, l, u, df, eng) :
+    rxRmvnOne(A, Sk, l, u, eng);
+  if (!ok || !A.is_finite()) return false;
   for (int i = 0; i < d; ++i) {
     val[ix[keep[i]]] = rec[ix[keep[i]]].mean + sd[i]*A[i];
   }
@@ -124,10 +162,10 @@ static bool rxTmvJoint(const std::vector<rxTmvRec> &rec, const std::vector<size_
 // Draw of the block rec[ix] into val[ix], each record given the last
 static void rxTmvSeq(const std::vector<rxTmvRec> &rec, const std::vector<size_t> &ix,
                      std::vector<double> &val, sitmo::threefry &eng) {
-  double e = 0.0;
+  rxTmvLast last;
   for (size_t i : ix) {
-    val[i] = rxTmvOne(rec[i], e, eng);
-    e = val[i] - rec[i].mean;
+    val[i] = rxTmvOne(rec[i], last, eng);
+    rxTmvNext(rec[i], val[i], last);
   }
 }
 

@@ -497,7 +497,10 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxTt" = 5,
   "rxTnormAr" = 5,
   "riTnorm" = 4,
-  "riTt" = 5
+  "riTt" = 5,
+  "rxTcauchy" = 4,
+  "riTcauchy" = 4,
+  "rxTtAr" = 6
 )
 
 #' Add/Create C functions for use in rxode2
@@ -7075,7 +7078,10 @@ rxSupportedFuns <- function() {
   "rxTt" = 5,
   "rxTnormAr" = 5,
   "riTnorm" = 4,
-  "riTt" = 5
+  "riTt" = 5,
+  "rxTcauchy" = 4,
+  "riTcauchy" = 4,
+  "rxTtAr" = 6
 )
 
 

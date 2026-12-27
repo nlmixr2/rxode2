@@ -138,6 +138,7 @@ https://doi.org/10.1016/j.jspi.2019.07.001.
 \seealso{
 Other Random variables:
 \code{\link[=meanProbs]{meanProbs()}},
+\code{\link[=rxTnorm]{rxTnorm()}},
 \code{\link[=rxbeta]{rxbeta()}},
 \code{\link[=rxbinom]{rxbinom()}},
 \code{\link[=rxcauchy]{rxcauchy()}},

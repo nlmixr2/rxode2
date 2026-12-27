@@ -57,10 +57,13 @@ rxTest({
         e <- rxTnormAr(0, 1, phi = 0.5, lower = 1, upper = 2)
         f <- rxTnorm(lower = 1)
         g <- riTt(3, upper = -1)
+        h <- rxTcauchy(location = 0, scale = 1, lower = 1, upper = 2)
+        i <- riTcauchy(lower = 1, upper = 2)
+        j <- rxTtAr(df = 4, phi = 0.5, lower = 1, upper = 2)
       })
     }
     .s <- .solve(.f, 20, 0:2, seed = 1)
-    for (.v in c("a", "b", "c", "d", "e")) {
+    for (.v in c("a", "b", "c", "d", "e", "h", "i", "j")) {
       expect_true(all(.s[[.v]] >= 1 & .s[[.v]] <= 2))
     }
     expect_true(all(.s$f >= 1 & .s$g <= -1))
@@ -132,5 +135,60 @@ rxTest({
     .m <- rxode2("y = rxTnormAr(0, 1, 0, Inf, 0.6)")
     expect_warning(.s <- rxSolve(.m, et(0:600), returnType = "data.frame"), "jointly")
     expect_true(all(.s$y >= 0))
+  })
+
+  test_that("rxTcauchy() and riTcauchy() are truncated Cauchy draws", {
+    .m <- rxode2("a = rxTcauchy(1, 2, 2, 9); b = riTcauchy(0, 1, -Inf, -1)")
+    .s <- .solve(.m, 5000, seed = 1)
+    .cdf <- function(l, u, ...) function(q) (pcauchy(q, ...) - pcauchy(l, ...)) / (pcauchy(u, ...) - pcauchy(l, ...))
+    expect_gt(.ks(.s$a, .cdf(2, 9, 1, 2)), 0.001)
+    expect_gt(.ks(.s$b, .cdf(-Inf, -1)), 0.001)
+  })
+
+  test_that("rxTtAr() is the multivariate t of rxRmvt(), jointly and record by record", {
+    .n <- 10000
+    .ar <- 0.6^abs(outer(1:3, 1:3, "-"))
+    .y <- matrix(.solve(rxode2("y = rxTtAr(4, t, 2, 0, Inf, 0.6)"), .n, 0:2, seed = 3)$y, ncol = 3, byrow = TRUE)
+    .r <- rxWithSeed(4, rxRmvt(.n, 0:2, 4 * .ar, df = 4, lower = 0, upper = Inf))
+    expect_true(all(.y > 0))
+    # a dose given while solving needs the draws one at a time; without bounds these are the same distribution
+    .p <- rxode2("d/dt(a) = -0.1*a; y = rxTtAr(4, 0, 1, -Inf, Inf, 0.6); if (time == 1) {bolus(y, a, 0, 0, 0)}")
+    .z <- matrix(.solve(.p, .n, 0:2, seed = 5)$y, ncol = 3, byrow = TRUE)
+    .rz <- rxWithSeed(6, rxRmvt(.n, rep(0, 3), .ar, df = 4))
+    for (.i in 1:3) {
+      expect_gt(.ks(.y[, .i], .r[, .i]), 0.001)
+      expect_gt(.ks(.z[, .i], .rz[, .i]), 0.001)
+    }
+    expect_gt(.ks(rowSums(.y^2), rowSums(.r^2)), 0.001)
+    expect_gt(.ks(rowSums(.z^2), rowSums(.rz^2)), 0.001)
+    expect_equal(cor(.y, method = "spearman"), cor(.r, method = "spearman"), tolerance = 0.1)
+  })
+
+  test_that("the R functions draw from the same distributions as the model", {
+    rxWithSeed(1, {
+      expect_gt(
+        .ks(rxTnorm(1, 2, 2, 4, n = 5000), function(q) {
+          (pnorm(q, 1, 2) - pnorm(2, 1, 2)) / (pnorm(4, 1, 2) - pnorm(2, 1, 2))
+        }),
+        0.001
+      )
+      expect_gt(.ks(rxTt(4, upper = -1, n = 5000), function(q) pt(q, 4) / pt(-1, 4)), 0.001)
+      expect_gt(
+        .ks(rxTt(0.5, lower = 1, upper = 3, n = 5000), function(q) {
+          (pt(q, 0.5) - pt(1, 0.5)) / (pt(3, 0.5) - pt(1, 0.5))
+        }),
+        0.001
+      )
+      expect_gt(.ks(rxTcauchy(lower = 0, n = 5000), function(q) 2 * pcauchy(q) - 1), 0.001)
+      expect_gt(.ks(rxTnorm(1, 2, NA, NA, n = 5000), function(q) pnorm(q, 1, 2)), 0.001)
+      .a <- rxTnormAr(0:3, c(1, 2, 1, 1), lower = 0, phi = c(0, 0.5, 0, 0.5), n = 4000)
+      .t <- rxTtAr(4, 0:1, lower = 0, phi = 0.5, n = 10)
+    })
+    expect_equal(dim(.a), c(4000L, 4L))
+    expect_true(all(.a >= 0) && all(.t >= 0))
+    expect_gt(cor(.a[, 1], .a[, 2]), 0.1)
+    expect_lt(abs(cor(.a[, 2], .a[, 3])), 0.06)
+    expect_error(rxTnorm(lower = 2, upper = 1), "below")
+    expect_error(rxTnormAr(0:2, phi = c(0.1, 0.2)), "length")
   })
 })

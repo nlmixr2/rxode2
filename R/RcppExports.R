@@ -1297,7 +1297,7 @@ rxMemoryDrawTapeComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryDrawTapeComponents_`, nsub, nsim, nallTotal)
 }
 
-#' Report the bytes of the joint draws of rxTnormAr()
+#' Report the bytes of the joint draws of rxTnormAr() and rxTtAr()
 #'
 #' Each thread keeps the records of one subject and the matrices of their
 #' joint draw (\code{src/rxTmv.cpp}).

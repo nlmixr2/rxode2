@@ -197,7 +197,7 @@ static inline int handleFunctionRxnorm(transFunctions *tf) {
 }
 
 // Truncated draws (src/rxTmv.cpp).  ri<dist> draws are numbered with the other
-// individual draws, rxTnormAr() by call site.
+// individual draws, rxTnormAr() and rxTtAr() by call site.
 typedef enum {truncRecord, truncInd, truncAr} truncDrawKind;
 
 typedef struct {
@@ -211,9 +211,12 @@ static inline const truncDraw *findTruncDraw(const char *v) {
   static const truncDraw f[] = {
     {"rxTnorm", 4, truncRecord, "rxTnorm(mean, sd, lower, upper)"},
     {"rxTt", 5, truncRecord, "rxTt(df, mean, sd, lower, upper)"},
+    {"rxTcauchy", 4, truncRecord, "rxTcauchy(location, scale, lower, upper)"},
     {"riTnorm", 4, truncInd, "riTnorm(mean, sd, lower, upper)"},
     {"riTt", 5, truncInd, "riTt(df, mean, sd, lower, upper)"},
+    {"riTcauchy", 4, truncInd, "riTcauchy(location, scale, lower, upper)"},
     {"rxTnormAr", 5, truncAr, "rxTnormAr(mean, sd, lower, upper, phi)"},
+    {"rxTtAr", 6, truncAr, "rxTtAr(df, mean, sd, lower, upper, phi)"},
     {NULL, 0, truncRecord, NULL}
   };
   for (int k = 0; f[k].fn != NULL; ++k) {

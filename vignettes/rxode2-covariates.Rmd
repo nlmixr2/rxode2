@@ -8,6 +8,29 @@ output:
 ```{r child='../man-roxygen/rmdhunks/covariates.Rmd'}
 ```
 
+# Optional covariates
+
+A solve without a covariate of the model stops, unless the model asks
+whether it is there with `present()`:
+
+```{r}
+mod <- function() {
+  model({
+    cl <- 5
+    if (present(WT)) {
+      cl <- cl * (WT / 70)^0.75
+    }
+    d/dt(central) <- -cl / 50 * central
+  })
+}
+
+e <- et(amt = 100) |> et(12)
+
+rxSolve(mod, e)$cl
+
+rxSolve(mod, e, params = c(WT = 35))$cl
+```
+
 # Next steps
 
 - [Weight-based dosing](rxode2-wt.html)

@@ -39,6 +39,7 @@ rxord(0.3, 0.3)
 Other Random variables:
 \code{\link[=binomProbs]{binomProbs()}},
 \code{\link[=meanProbs]{meanProbs()}},
+\code{\link[=rxTnorm]{rxTnorm()}},
 \code{\link[=rxbeta]{rxbeta()}},
 \code{\link[=rxbinom]{rxbinom()}},
 \code{\link[=rxcauchy]{rxcauchy()}},
