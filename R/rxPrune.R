@@ -313,6 +313,9 @@
     }
     return(as.character(x))
   } else if (is.call(x)) {
+    if (length(envir$.ifCond) == 0L) {
+      x <- .rxPruneHold(x, envir)
+    }
     if (identical(x[[1]], quote(`if`))) {
       .if <- envir$.if
       .cond <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
@@ -497,6 +500,76 @@
   .ret
 }
 
+## An `if` whose condition is read again after its variable was assigned takes
+## the wrong branch, since each pruned line evaluates the condition again. The
+## lines of an `if` give what they write (a symbol, `d/dt()`, `mtime()`'s
+## variable, "" for an adaptive dosing call)
+.rxPruneWrites <- function(x) {
+  if (!is.call(x)) {
+    return(character(0))
+  }
+  .op <- deparse1(x[[1]])
+  if (.op %in% c("=", "<-", "~")) {
+    .lhs <- x[[2]]
+    if (is.call(.lhs) && identical(.lhs[[1]], quote(mtime))) {
+      .lhs <- .lhs[[2]]
+    }
+    return(deparse1(.lhs))
+  }
+  if (.op %in% .adaptiveDosingFns) {
+    return("")
+  }
+  unlist(lapply(as.list(x)[-1], .rxPruneWrites))
+}
+
+## The variables (and `d/dt()` terms) a condition reads
+.rxPruneReads <- function(x) {
+  if (is.call(x) && identical(x[[1]], quote(`/`)) && identical(x[[2]], quote(d))) {
+    return(deparse1(x))
+  }
+  if (is.call(x)) {
+    return(unlist(lapply(as.list(x)[-1], .rxPruneReads)))
+  }
+  if (is.name(x)) as.character(x) else character(0)
+}
+
+## When a line of an `if` follows an assignment to a variable of its condition,
+## keep the value of the condition in a hidden variable before the first branch
+.rxPruneHoldCond <- function(x, envir) {
+  if (!is.call(x) || !(identical(x[[1]], quote(`if`)) || identical(x[[1]], quote(`{`)))) {
+    return(x)
+  }
+  .first <- if (identical(x[[1]], quote(`if`))) 3L else 2L
+  for (.i in seq_along(x)[seq_along(x) >= .first]) {
+    x[[.i]] <- .rxPruneHoldCond(x[[.i]], envir)
+  }
+  if (.first == 2L) {
+    return(x)
+  }
+  .w <- unlist(lapply(as.list(x)[-(1:2)], .rxPruneWrites))
+  if (!any(.w[-length(.w)] %in% .rxPruneReads(x[[2]]))) {
+    return(x)
+  }
+  repeat {
+    envir$.nHold <- max(envir$.nHold, 0L) + 1L
+    .h <- paste0("rx_if", envir$.nHold, "_")
+    if (!any(envir$.used == .h)) break
+  }
+  .assign <- call("~", as.name(.h), x[[2]])
+  x[[2]] <- as.name(.h)
+  call("{", .assign, x)
+}
+
+## `.rxPruneHoldCond()` of statements outside any `if`; `.rxPrune()` runs it too,
+## since nlmixr2est gives it the model block directly
+.rxPruneHold <- function(x, envir) {
+  if (!identical(x[[1]], quote(`if`)) && !identical(x[[1]], quote(`{`))) {
+    return(x)
+  }
+  envir$.used <- unique(c(envir$.used, all.vars(x)))
+  .rxPruneHoldCond(x, envir)
+}
+
 #' Parse a model for pruning
 #'
 #' @param x rxode2 model that can be accessed by rxNorm
@@ -505,8 +578,9 @@
 #' @author Matthew L. Fidler
 .rxPruneParse <- function(x) {
   .mv <- rxModelVars(x)
+  .expr <- eval(parse(text = paste0("quote({", rxNorm(x), "})")))
   list(
-    expr = eval(parse(text = paste0("quote({", rxNorm(x), "})"))),
+    expr = .rxPruneHold(.expr, new.env(parent = emptyenv())),
     strAssign = .mv$strAssign
   )
 }
