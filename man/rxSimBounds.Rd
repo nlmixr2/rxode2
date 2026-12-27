@@ -20,7 +20,7 @@ the data do not bound any normal, t or Cauchy endpoint
 With \code{CENS = 1}, a finite \code{LIMIT} is the lowest value an observation of the
 endpoint can have (M4); with \code{CENS = -1} it is the highest.  With \code{CENS = 0}
 (or no \code{CENS}) observations beyond \code{LIMIT} are not in the data (M2), so
-\code{LIMIT} is a lower bound when it is below \code{DV}, or there is no \code{DV}, and an
+\code{LIMIT} is a lower bound when it is not above \code{DV}, or there is no \code{DV}, and an
 upper bound otherwise.  An endpoint has no bound on a side where a censored
 row has no \code{LIMIT} (M3), or where only some of its observations have an M2
 \code{LIMIT}.  \code{\link[=rxSolve]{rxSolve()}} of a ui model or a fit applies these bounds unless

@@ -12,13 +12,18 @@
 #'   deviation for the normal).
 #' @param df Degrees of freedom.
 #' @param lower,upper Bounds; `-Inf`, `Inf` or `NA` does not bound that side.
-#' @param phi Correlation of each element with the one before it, between -1
-#'   and 1. The first is not used, and 0 starts a new independent block.
+#' @param phi Autoregressive coefficient of each element on the one before it,
+#'   between -1 and 1; their correlation when `sd` is constant. The first is not
+#'   used, and 0 starts a new independent block.
 #' @param n Number of draws.
 #' @param ncores Number of cores.
 #' @return A numeric vector of length `n`; for `rxTnormAr()` and `rxTtAr()` a
 #'   matrix with `n` rows and one column for each element of `mean`.
 #' @details
+#' The residual of element `i` before truncation is
+#' `e[i] = phi[i] * e[i - 1] + sd[i] * sqrt(1 - phi[i]^2) * z[i]`, as for `ar()`
+#' residuals.
+#'
 #' In a model, `n` and `ncores` are not arguments. In a model function the
 #' others can be named and have the same defaults as here.
 #' @examples

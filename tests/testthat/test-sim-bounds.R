@@ -92,8 +92,10 @@ rxTest({
   })
 
   test_that("a prediction is not truncated", {
-    .s <- .solve(.mod("add(s)", ""), omega = NA, sigma = NA)
-    expect_equal(.s$sim, .s$ipredSim)
+    .m <- .mod("add(s)", "")
+    .s <- .solve(.m, omega = NA, sigma = NA)
+    expect_false(is.null(.s$pred))
+    expect_equal(.s$pred, .solve(.m, omega = NA, sigma = NA, simBounds = FALSE)$pred)
   })
 
   test_that("only the censored endpoint is bounded", {
@@ -159,13 +161,5 @@ rxTest({
     .m <- rxode2("d/dt(a) = -0.1*a; sim = a + err")
     .s <- rxSolve(.m, .d[.d$ID == 1, ], params = c(err = -100), returnType = "data.frame")
     expect_true(all(.s$sim < 5))
-  })
-
-  test_that("a sigma that the bounded residual ignores is a warning", {
-    .m <- .mod("add(s)", "")
-    .sig <- function(v) matrix(v, 1, 1, dimnames = list("rxerr.cp", "rxerr.cp"))
-    expect_warning(.solve(.m, sigma = .sig(4)), "sigma")
-    expect_no_warning(.solve(.m, sigma = .sig(1)))
-    expect_no_warning(.solve(.m, sigma = .sig(4), simBounds = FALSE))
   })
 })

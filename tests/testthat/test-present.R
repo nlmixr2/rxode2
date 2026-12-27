@@ -107,4 +107,11 @@ rxTest({
     expect_equal(rxSolve(.f, .d, returnType = "data.frame")$cl, rep(exp(1), 6))
     expect_equal(rxSolve(.f, cbind(.d, WT = 140), returnType = "data.frame")$cl, rep(2 * exp(1), 6))
   })
+
+  test_that("present(cmt) names the CMT input in any case", {
+    .m <- rxode2("a = present(cmt)")
+    expect_identical(rxModelVars(.m)$params, "CMT")
+    # the translated data always have a CMT
+    expect_equal(suppressWarnings(rxSolve(.m, et(0), returnType = "data.frame"))$a, 1)
+  })
 })

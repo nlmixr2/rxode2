@@ -9,10 +9,9 @@
 #include <RcppArmadillo.h>
 #include <threefry.h>
 #include "rxomp.h"
-#include "rxTmvSample.h"
+#include "rxTmvState.h"
 #include "rxTmv.h"
 #include "../inst/include/rxTls.h"
-#include "../inst/include/rxMemAlloc.h"
 
 extern "C" rx_solving_options op_global;
 extern std::vector<sitmo::threefry> _eng;
@@ -22,25 +21,6 @@ extern "C" double rxTapeDrawFn(rx_solving_options_ind *ind, double (*f)(void *),
 
 // Longest block drawn jointly: the cost grows with its cube
 #define RXTMV_MAX_JOINT 500
-
-#define RXTMV_NONE 0
-#define RXTMV_COLLECT 1
-#define RXTMV_DRAW 2
-
-// The block so far of each call site, for draws made one at a time
-struct rxTmvPrev {
-  int id = -1, idx = -1;
-  std::vector<rxTmvLast> last;
-};
-
-struct rxTmvState {
-  int mode = RXTMV_NONE;
-  bool need = false;
-  std::vector<rxTmvRec> rec;
-  std::vector<double> val;
-  std::vector<size_t> next; // next record to read, per call site
-  rxTmvPrev prev;
-};
 
 RX_TLS_OBJ(static, rxTmvState, _tmv);
 
@@ -109,6 +89,8 @@ extern "C" void rxTmvDraw(void) {
   for (const rxTmvRec &r : s.rec) nSite = std::max(nSite, r.site + 1);
   rxMemAssign(jointDraw, s.val, s.rec.size(), NA_REAL);
   rxMemAssign(jointDraw, s.next, nSite, 0);
+  rxMemAssign(jointDraw, s.seq, nSite, 0);
+  s.prev.id = -1;
   for (int site = 0; site < nSite; ++site) rxTmvDrawSite(s, site, rxTmvEng());
   s.mode = RXTMV_DRAW;
 }
@@ -121,35 +103,49 @@ extern "C" double rxTmvBytes(double maxRec, int cores) {
                 16.0*d*d*sizeof(double));
 }
 
-static double rxTmvReplay(rxTmvState &s, int site) {
-  if (site >= (int)s.next.size()) return NA_REAL;
-  size_t &i = s.next[site];
-  while (i < s.rec.size() && s.rec[i].site != site) i++;
-  return i < s.rec.size() ? s.val[i++] : NA_REAL;
-}
-
 static double rxTmvDrawRec(void *data) {
   rxTmvRec *r = (rxTmvRec*)data;
   return rxTmvOne(*r, r->last, rxTmvEng());
 }
 
-// The block before this record at the call site
-static rxTmvLast &rxTmvPrevLast(rxTmvPrev &p, rx_solving_options_ind *ind, int site) {
-  if (p.id != ind->id || ind->idx < p.idx) p.last.clear();
-  p.id = ind->id;
-  p.idx = ind->idx;
-  if (site >= (int)p.last.size()) rxMemResize(jointDraw, p.last, site + 1, rxTmvLast());
-  return p.last[site];
-}
-
 // A draw made while solving, when the later records are not known yet: given
 // the records before it
 static double rxTmvDrawPrev(rxTmvState &s, rx_solving_options_ind *ind, rxTmvRec &r) {
-  if (!rxTmvCheck(r)) return NA_REAL;
   rxTmvLast &last = rxTmvPrevLast(s.prev, ind, r.site);
+  if (!rxTmvCheck(r)) {
+    last = rxTmvLast();
+    return NA_REAL;
+  }
   rxTmvLink(r, last);
   r.last = last;
   double x = rxTapeDrawFn(ind, rxTmvDrawRec, &r);
+  rxTmvNext(r, x, last);
+  return x;
+}
+
+// The joint draw of this record.  When its arguments are not the ones collected
+// (they depend on another joint draw), the site is drawn record by record
+static double rxTmvReplay(rxTmvState &s, rx_solving_options_ind *ind, rxTmvRec &r) {
+  if (r.site >= (int)s.next.size()) {
+    rxMemResize(jointDraw, s.next, r.site + 1, s.rec.size());
+    rxMemResize(jointDraw, s.seq, r.site + 1, 0);
+  }
+  size_t &i = s.next[r.site];
+  while (i < s.rec.size() && (s.rec[i].site != r.site || s.rec[i].idx < r.idx)) i++;
+  rxTmvLast &last = rxTmvPrevLast(s.prev, ind, r.site);
+  if (!rxTmvCheck(r)) {
+    last = rxTmvLast();
+    return NA_REAL;
+  }
+  rxTmvLink(r, last);
+  double x;
+  if (!s.seq[r.site] && i < s.rec.size() && s.rec[i].idx == r.idx && rxTmvSame(s.rec[i], r)) {
+    x = s.val[i++];
+  } else {
+    if (!s.seq[r.site]) _tmvFallback++;
+    s.seq[r.site] = 1;
+    x = rxTmvOne(r, last, rxTmvEng());
+  }
   rxTmvNext(r, x, last);
   return x;
 }
@@ -160,13 +156,13 @@ extern "C" double _rxTmv(int site, double df, double mean, double sd,
   rx_solving_options_ind *ind = rxCurThreadInd();
   if (!ind->inLhs && ind->drawKey == 0) return 0.0; // as other draws in d/dt()
   rxTmvState &s = _tmv;
-  rxTmvRec r = {site, df, mean, sd, lower, upper, phi, rxTmvLast()};
+  rxTmvRec r = {site, df, mean, sd, lower, upper, phi, rxTmvLast(), ind->idx};
   if (site < 0) return rxTmvCheck(r) ? rxTapeDrawFn(ind, rxTmvDrawRec, &r) : NA_REAL;
   if (ind->inLhs && s.mode == RXTMV_COLLECT) {
     rxMemTag(jointDraw, s.rec.push_back(r));
     return mean;
   }
-  if (ind->inLhs && s.mode == RXTMV_DRAW) return rxTmvReplay(s, site);
+  if (ind->inLhs && s.mode == RXTMV_DRAW) return rxTmvReplay(s, ind, r);
   if (ind->inLhs && !rxTapeHas(ind)) {
     s.need = true;
     return mean;
@@ -179,7 +175,7 @@ extern "C" double _riTmv(int id, double df, double mean, double sd,
                          double lower, double upper) {
   rx_solving_options_ind *ind = rxCurThreadInd();
   if (ind->isIni == 1) {
-    rxTmvRec r = {-1, df, mean, sd, lower, upper, 0.0, rxTmvLast()};
+    rxTmvRec r = {-1, df, mean, sd, lower, upper, 0.0, rxTmvLast(), ind->idx};
     ind->simIni[id] = rxTmvCheck(r) ? rxTmvDrawRec(&r) : NA_REAL;
   }
   return ind->simIni[id];

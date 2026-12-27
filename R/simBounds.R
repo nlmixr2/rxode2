@@ -3,7 +3,7 @@
 #' With `CENS = 1`, a finite `LIMIT` is the lowest value an observation of the
 #' endpoint can have (M4); with `CENS = -1` it is the highest.  With `CENS = 0`
 #' (or no `CENS`) observations beyond `LIMIT` are not in the data (M2), so
-#' `LIMIT` is a lower bound when it is below `DV`, or there is no `DV`, and an
+#' `LIMIT` is a lower bound when it is not above `DV`, or there is no `DV`, and an
 #' upper bound otherwise.  An endpoint has no bound on a side where a censored
 #' row has no `LIMIT` (M3), or where only some of its observations have an M2
 #' `LIMIT`.  [rxSolve()] of a ui model or a fit applies these bounds unless
@@ -126,13 +126,13 @@ rxSimBounds <- function(ui, data) {
     .norm <- character(0)
   }
   .drop <- c(outer(c("rx.simLower.", "rx.simUpper."), .norm, paste0))
-  .have <- c(.rxParamsNms(lst$params), names(.data))
+  .have <- c(.rxParamsNms(lst$params), names(.data), names(lst$iCov))
   .keep <- names(.bounds) %in% rxModelVars(lst$object)$optional & !(names(.bounds) %in% c(.drop, .have))
   .bounds <- .bounds[.keep]
   if (length(.bounds) == 0L) {
     return(lst)
   }
-  .rxSimBoundSigmaWarn(lst$sigma, sub("^rx[.]sim(Lower|Upper)[.]", "", names(.bounds)))
+  .rxSimBoundSigmaWarn(lst, sub("^rx[.]sim(Lower|Upper)[.]", "", names(.bounds)))
   if (is.data.frame(lst$params)) {
     lst$params[names(.bounds)] <- as.list(.bounds)
   } else if (is.matrix(lst$params)) {
@@ -143,26 +143,54 @@ rxSimBounds <- function(ui, data) {
   } else {
     lst$params <- c(lst$params, .bounds)
   }
+  attr(lst, "simBounds") <- names(.bounds)
   lst
 }
 
-#' Warn when a truncated draw does not use the solve's sigma
+#' Keep the names of the bounds that came from the data with the solve
 #'
-#' @param sigma sigma of the solve
+#' @param ret solved object
+#' @param nms names of the bounds
+#' @return nothing, called for its side effect
+#' @noRd
+.rxSimBoundsMark <- function(ret, nms) {
+  .env <- attr(class(ret), ".rxode2.env")
+  if (length(nms) > 0L && is.environment(.env)) {
+    assign(".simBounds", nms, envir = .env)
+  }
+  invisible()
+}
+
+#' Drop the bounds of the previous data from the parameters of a re-solve
+#'
+#' @param params parameters stored in the solve
+#' @param object solved object
+#' @return `params` without them
+#' @noRd
+.rxSimBoundsDrop <- function(params, object) {
+  .nms <- attr(class(object), ".rxode2.env")$.simBounds
+  params[!(names(params) %in% .nms)]
+}
+
+#' Warn when a truncated draw does not use the residual options of the solve
+#'
+#' @param lst arguments of the solve
 #' @param var bounded endpoints
 #' @return nothing, called for the warning
 #' @noRd
-.rxSimBoundSigmaWarn <- function(sigma, var) {
-  .err <- intersect(paste0("rxerr.", var), colnames(sigma))
-  if (!is.matrix(sigma) || length(.err) == 0L) {
+.rxSimBoundSigmaWarn <- function(lst, var) {
+  .sigma <- lst$sigma
+  .err <- intersect(paste0("rxerr.", var), colnames(.sigma))
+  if (!is.matrix(.sigma) || length(.err) == 0L) {
     return(invisible())
   }
-  .cur <- sigma[.err, , drop = FALSE]
-  .unit <- outer(.err, colnames(sigma), `==`) * 1
-  if (!isTRUE(all.equal(unname(.cur), .unit))) {
+  .unit <- outer(.err, colnames(.sigma), `==`) * 1
+  .same <- isTRUE(all.equal(unname(.sigma[.err, , drop = FALSE]), .unit))
+  .free <- is.null(lst$sigmaDf) && !any(is.finite(c(unlist(lst$sigmaLower), unlist(lst$sigmaUpper))))
+  if (!.same || !.free) {
     warning(
-      "residuals bounded by 'LIMIT' ignore a 'sigma' other than independent unit variances; ",
-      "use 'simBounds = FALSE' to simulate with it",
+      "residuals bounded by 'LIMIT' ignore 'sigmaDf', 'sigmaLower', 'sigmaUpper' and a 'sigma' other than ",
+      "independent unit variances; use 'simBounds = FALSE' to simulate with them",
       call. = FALSE
     )
   }

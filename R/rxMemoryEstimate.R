@@ -928,6 +928,7 @@ rxMemoryEstimate <- function(
     "adjointSsState",
     "adjointKeep",
     "adjointSweep",
+    "jointDraw",
     # per solve
     "gomega",
     "gsigma"

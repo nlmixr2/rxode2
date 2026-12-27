@@ -285,17 +285,22 @@ The records of a block of `rxTtAr()` share the `df` of its first one. The
 `rx` functions can also be called from R, see `rxTnorm()`.
 
 A bound of `-Inf`, `Inf` or `NA` does not bound that side. The draw is
-`NA` when `lower` is not below `upper`.
+`NA` when `lower` is not below `upper`. With `sd = 0` it is the mean, even
+outside the bounds.
 
 Independent draws need no joint distribution, so only `rxTnormAr()` and
-`rxTtAr()` are multivariate. `phi` is the correlation of a record with the one before
-it, `|phi| < 1`; `phi = 0` starts a new independent block. All the
+`rxTtAr()` are multivariate. The residual before truncation is
+`e[i] = phi*e[i-1] + sd*sqrt(1 - phi^2)*z[i]`, as for `ar()`, so with a
+constant `sd`, `phi` is the correlation of a record with the one before it
+(`|phi| < 1`); `phi = 0` starts a new independent block. All the
 records of the subject are drawn together, so an early record also
 reflects the bounds of the later ones. Each record is instead drawn given
 the ones before it when:
 
 - the model doses while solving (such as with `bolus()`), since the later
   records are then not known yet;
+- its arguments, or whether it is drawn, depend on another joint draw (with
+  a warning);
 - a block has more than 500 records, or cannot be drawn jointly (with a
   warning).
 

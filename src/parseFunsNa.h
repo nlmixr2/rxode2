@@ -125,6 +125,7 @@ static inline int handleFunctionPresent(transFunctions *tf) {
     sPrint(&_gbuf, "%s", _("'present' takes 1 argument, the name of a covariate or parameter"));
     return slotInputError(tf);
   }
+  if (!rxstrcmpi("CMT", v)) v = "CMT"; // stored under this name
   if (!registerSlotInput(v, inputPresent)) {
     sPrint(&_gbuf, _("'present()' cannot be applied to '%s'"), v);
     return slotInputError(tf);

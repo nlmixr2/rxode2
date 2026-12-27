@@ -22,7 +22,14 @@ struct rxTmvRec {
   int site;
   double df, mean, sd, lower, upper, phi;
   rxTmvLast last;
+  int idx; // record of the subject
 };
+
+// The same draw, so a joint draw made for one is valid for the other
+static inline bool rxTmvSame(const rxTmvRec &a, const rxTmvRec &b) {
+  return a.df == b.df && a.mean == b.mean && a.sd == b.sd && a.lower == b.lower &&
+    a.upper == b.upper && a.phi == b.phi;
+}
 
 static inline double rxTmvUnif(sitmo::threefry &eng) {
   std::uniform_real_distribution<double> unif(0.0, 1.0);

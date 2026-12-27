@@ -56,8 +56,9 @@ deviation for the normal).}
 
 \item{df}{Degrees of freedom.}
 
-\item{phi}{Correlation of each element with the one before it, between -1
-and 1. The first is not used, and 0 starts a new independent block.}
+\item{phi}{Autoregressive coefficient of each element on the one before it,
+between -1 and 1; their correlation when \code{sd} is constant. The first is not
+used, and 0 starts a new independent block.}
 }
 \value{
 A numeric vector of length \code{n}; for \code{rxTnormAr()} and \code{rxTtAr()} a
@@ -72,6 +73,10 @@ autoregressive correlation: over the elements of \code{mean} in R, over the
 records of a subject in a model.
 }
 \details{
+The residual of element \code{i} before truncation is
+\code{e[i] = phi[i] * e[i - 1] + sd[i] * sqrt(1 - phi[i]^2) * z[i]}, as for \code{ar()}
+residuals.
+
 In a model, \code{n} and \code{ncores} are not arguments. In a model function the
 others can be named and have the same defaults as here.
 }

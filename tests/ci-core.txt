@@ -35,8 +35,10 @@ cov
 cov-spline
 present
 model-rxControl
+model-joint-draws
 model-truncated-draws
 sim-bounds
+sim-bounds-options
 keep
 data-frame
 serialize

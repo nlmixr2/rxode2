@@ -1160,6 +1160,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // anything recorded before this loop was not raised by its own caller (a
   // parallel ind_solve() driver): only this loop's errors are raised below
   rxParErrClear();
+  rxTmvFallbacks();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif

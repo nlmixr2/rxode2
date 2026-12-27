@@ -3756,6 +3756,7 @@ rxSolve.rxUi <- function(
     on.exit(.rxClearActiveParLoaderC(), add = TRUE)
   }
   .ret <- do.call("rxSolve.default", .lst)
+  .rxSimBoundsMark(.ret, attr(.lst, "simBounds"))
   if (.pred) {
     .e <- attr(class(.ret), ".rxode2.env")
     .w <- which(names(.ret) == "sim")
@@ -3837,7 +3838,9 @@ rxSolve.nlmixr2FitData <- function(
     .minfo("using original fit data for simulation")
   }
   .lst <- .rxSimBoundsSolve(.lst, object$ui)
-  do.call("rxSolve", .lst)
+  .ret <- do.call("rxSolve", .lst)
+  .rxSimBoundsMark(.ret, attr(.lst, "simBounds"))
+  .ret
 }
 
 #' @rdname rxSolve
@@ -5664,7 +5667,8 @@ rxSolve.rxSolve <- function(
     .model <- rxModelVars(object)
   }
   if (is.null(params)) {
-    params <- object$.params.single
+    # the new events have their own bounds
+    params <- .rxSimBoundsDrop(object$.params.single, object)
   }
   params <- .rxApplyInjectedPars(params, object)
   if (is.null(inits)) {

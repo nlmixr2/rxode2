@@ -754,17 +754,22 @@ The records of a block of \code{rxTtAr()} share the \code{df} of its first one.
 The \code{rx} functions can also be called from R, see \code{rxTnorm()}.
 
 A bound of \code{-Inf}, \code{Inf} or \code{NA} does not bound that side. The draw is
-\code{NA} when \code{lower} is not below \code{upper}.
+\code{NA} when \code{lower} is not below \code{upper}. With \code{sd = 0} it is the mean,
+even outside the bounds.
 
 Independent draws need no joint distribution, so only \code{rxTnormAr()} and
-\code{rxTtAr()} are multivariate. \code{phi} is the correlation of a record with
-the one before it, \verb{|phi| < 1}; \code{phi = 0} starts a new independent
-block. All the records of the subject are drawn together, so an early
-record also reflects the bounds of the later ones. Each record is
-instead drawn given the ones before it when:
+\code{rxTtAr()} are multivariate. The residual before truncation is
+\code{e[i] = phi*e[i-1] + sd*sqrt(1 - phi^2)*z[i]}, as for \code{ar()}, so with a
+constant \code{sd}, \code{phi} is the correlation of a record with the one before
+it (\verb{|phi| < 1}); \code{phi = 0} starts a new independent block. All the
+records of the subject are drawn together, so an early record also
+reflects the bounds of the later ones. Each record is instead drawn
+given the ones before it when:
 \itemize{
 \item the model doses while solving (such as with \code{bolus()}), since the
 later records are then not known yet;
+\item its arguments, or whether it is drawn, depend on another joint draw
+(with a warning);
 \item a block has more than 500 records, or cannot be drawn jointly (with a
 warning).
 }
