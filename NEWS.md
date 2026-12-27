@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `rxFromSE(unknownDerivatives = "central")` returned the negative of the derivative.
 - Second and higher derivatives of the `llik*()` functions are exact.  The derivative of `llikExpDrate()`,
   `llikPoisDlambda()` and the other first derivatives was a finite difference with a fixed step of 6e-6, which is
