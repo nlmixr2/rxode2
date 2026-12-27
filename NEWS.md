@@ -151,7 +151,8 @@
   not of an infusion longer than `ii`), so nlmixr2est can tell this build from an older one with the same version number.
 
 - The backward sweep of the exact outer Hessian (`liblsoda`) sums each second-derivative entry once, for
-  one of its two variables, instead of twice.  Values agree to round-off.
+  one of its two variables, instead of twice.  Several seed sets (a Laplace fit) are summed the same way, one after the
+  other, instead of through a table of all pairs of directions per equation.  Values agree to round-off.
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
