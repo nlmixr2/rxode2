@@ -32,6 +32,9 @@ rxTest({
     expect_null(.tx("1 - 0.3*(t > 4.525)"))
     expect_equal(.val("ifelse(t < 3, 1, exp(-0.1*t))", 2), c(0, 0, 0))
     expect_equal(.val("ifelse(t < 3, 1, exp(-0.1*t))", 4), exp(-0.4) * c(-0.1, 0.01, -0.001))
+    # the other branch has no value there; nested, inside another function
+    expect_equal(.val("ifelse(t < 3, 1, sqrt(t - 3))", 2), c(0, 0, 0))
+    expect_equal(.val("exp(ifelse(t < 3, 1, ifelse(t < 5, t, log(t - 5))))", 4), rep(exp(4), 3))
     expect_equal(.val("1 - max(t, 3)*0.01", 4), c(-0.01, 0, 0))
     # one switch inside another expression's && and alone
     expect_null(.tx("1 - 0.3*(t > 3 && t < 9) - 0.1*(t > 3)"))

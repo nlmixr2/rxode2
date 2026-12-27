@@ -328,4 +328,19 @@ rxTest({
       expect_equal(lag3(m2, bolus, how), want, info = how)
     }
   })
+
+  test_that("a nocb covariate at the stop of a hand-encoded modeled infusion is the next record's, not the dose's", {
+    .m <- rxode2("dur(cen) <- 2\nd/dt(cen) <- -0.002 * wt * cen\nw <- wt\nl <- lag0(w)")
+    for (.own in c(20, NA)) {
+      .d <- data.frame(
+        time = c(0, 1, 1, 2, 4, 5),
+        evid = c(0, 80101, 60101, 0, 0, 0),
+        amt = c(0, 100, 100, 0, 0, 0),
+        wt = c(10, 20, .own, 30, 40, 50)
+      )
+      .s <- as.data.frame(rxSolve(.m, NULL, .d, covsInterpolation = "nocb"))
+      # (the stop is at 3, between the records at 2 and 4)
+      expect_equal(.s$l[.s$time == 4], 40, info = .own)
+    }
+  })
 })

@@ -769,7 +769,7 @@ static inline void paramSubThetaEtaToBufw(char *buf) {
 }
 
 static inline void assertLhsAndDualLhsDiffNotLegal(int islhs, int i, char *buf) {
-  if (tb.lag[i] != 0){
+  if (tb.lag[i] != 0 && tb.lag[i] != RX_LAG_SLOPE){   // (rxCovSlope() reads the data, not the variable)
     if (islhs == isLHSparam){
       sPrint(&_bufw, _("redefined '%s': 'lag', 'lead', 'first', 'last', 'diff' not legal"), buf);
       trans_syntax_error_report_fn0(_bufw.s);

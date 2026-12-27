@@ -4241,9 +4241,13 @@ static inline int handle_evid(int evid, int neq,
       return 1;
     }
     _ssSaveState(ind, op, cmt, yp);
-    // x(0) of a steady-state bolus comes before the dose and its jumps
-    std::vector<double> _ssSalt = _ssInisDose(ind, op, id, evid, xout, yp, neq);
     double *_esOnDefer = NULL; // see _esTurnOn()
+    // x(0) of a steady-state bolus comes before the dose and its jumps, but after
+    // its compartment is switched on: that is a jump of the state an ss = 2 adds back
+    if (!ind->doSS && _ssInisBeforeDose(op, evid) && getIiNumber(ind, ind->ixds) > 0) {
+      _esTurnOn(id, xout, yp, InfusionRate, cmt, neq, &_esOnDefer, ind, op);
+    }
+    std::vector<double> _ssSalt = _ssInisDose(ind, op, id, evid, xout, yp, neq);
     int _esWhI = ind->whI; // EVIDF_NORMAL for a modeled duration of zero
   _esSwitch:
     switch(_esWhI) {

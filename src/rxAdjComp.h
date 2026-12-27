@@ -31,6 +31,8 @@ struct rxAdjComp {
     if (jv.size() < (size_t)(i + 1) * nJ) rxMemResize(adjointSweep, jv, (size_t)(i + 1) * nJ);
     std::copy(val, val + nJ, jv.begin() + (size_t)i * nJ);
   }
+  // the size from which on the solver resolves a state relatively; 1 when it only tests absolutely (rtol = 0)
+  double relFloor() const { return rtol > 0.0 && R_FINITE(atol / rtol) ? atol / rtol : 1.0; }
   // The displacement of a state is what the subject brings into it: its value, its largest dose (an f() of 0 leaves it
   // empty while the sensitivity to f() is the dose), and the size from which on the solver resolves it relatively
   void restart(const rx_solving_options_ind *ind, int n_, const double *y0, double atol_, double rtol_) {
@@ -40,7 +42,7 @@ struct rxAdjComp {
       rxMemResize(adjointSweep, s, n);
       // (unequal weights: an equal displacement of coupled states can itself be at rest)
       for (int i = 0; i < n; ++i) w[i] = 1.0 + 0.3 * fmod(0.618 * (i + 1), 1.0);
-      std::fill(s.begin(), s.end(), atol / rtol);
+      std::fill(s.begin(), s.end(), relFloor());
       for (int i = 0; i < ind->n_all_times; ++i) {
         const int ix = ind->ix[i], evid = getEvid(ind, ix);
         if (!isDose(evid)) continue;
@@ -83,8 +85,9 @@ struct rxAdjComp {
   }
   // the step eps of the difference (J(y + eps v) - J(y)) / eps, v = d0 + w o y
   double eps(const double *y, const double *d0) const {
+    const double yMin = relFloor();
     double m = 0.0;
-    for (int i = 0; i < n; ++i) m = std::max(m, fabs(d0[i] + w[i] * y[i]) / (fabs(y[i]) + atol / rtol));
+    for (int i = 0; i < n; ++i) m = std::max(m, fabs(d0[i] + w[i] * y[i]) / (fabs(y[i]) + yMin));
     return m > 0.0 && R_FINITE(m) ? sqrt(DBL_EPSILON) / m : 0.0;
   }
   // what an error of d_i is measured by (dop853's own norm: the tolerances themselves); dMax: the largest |d_i| of

@@ -235,8 +235,11 @@ void OdeBase::ode_jac_ (double *solin, double **Jout) {
 
 // The time at which a step from t0 evaluates its start: just inside the step.  At
 // an mtime() switch t0 the model still takes the branch before it, and the df/dt
-// quotient across the switch is the jump over sqrt(eps).
-static inline double ode_step_start (double t0, double dt) { return std::nextafter(t0, t0 + dt); }
+// quotient across the switch is the jump over sqrt(eps).  Time 0 stays 0: its
+// neighbors are subnormal, where a rate guarded at 0 overflows or is 0/0.
+static inline double ode_step_start (double t0, double dt) {
+    return t0 == 0.0 ? t0 : std::nextafter(t0, t0 + dt);
+}
 
 void OdeBase::ode_dfdt_ (double t0, double *solin, const double *f0, double *dfdt, double *work) {
     volatile double t1 = t0 + std::sqrt(DBL_EPSILON)*ode_max2(std::fabs(t0), 1.0);

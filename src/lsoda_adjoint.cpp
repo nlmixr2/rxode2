@@ -2950,7 +2950,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     return s;
   };
   if (op->adjDlagOff >= 0 && np > 0) {
-    jl.lag.build(ind, op, nBase, np, np - tanL.nP, [&](double t, int i) -> const double * {
+    jl.lag.build(ind, op, nBase, np, tanL.ns, tanL.nP, [&](double t, int i) -> const double * {
       const double *fx, *fp;
       evalJ(t, LSg[segBy(ind->timeThread[ind->ix[i]])].y0.data(), &fx, &fp);
       return lhs + op->adjDlagOff;

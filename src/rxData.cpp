@@ -10781,7 +10781,7 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
 }
 
 // the number of time rows after the dlag block (the marker rx__adjTime_<n>__ of .rxAdjointExpand()); 0: none
-static int rxAdjTimeRows(CharacterVector &lhs) {
+int rxAdjTimeRows(CharacterVector &lhs) {
   int n = 0;
   for (int i = lhs.size(); i-- > 0;)
     if (strncmp(CHAR(lhs[i]), "rx__adjTime_", 12) == 0) return sscanf(CHAR(lhs[i]) + 12, "%d", &n) == 1 ? n : 0;

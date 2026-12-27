@@ -267,8 +267,11 @@ struct rxAdjLog : rxApplied {
     return c >= 0 && c < op_global.neq ? ind->InfusionRate[c] : 0.0;
   }
   int keep(const rx_solving_options_ind *ind) {
-    const bool none = op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 &&   // (the pair rows have no blocks)
-      (rx_global.needSort & (needSortF | needSortRate | needSortDur)) == 0;
+    // (without a dF block an f() can still read the time of a dose that a lag moves: rxAdjRecList::clockF(); the pair
+    // rows have no blocks)
+    const rx_solve *rx = ind->rx != NULL ? ind->rx : &rx_global;
+    const bool none = op_global.adjDfOff < 0 && op_global.adjDrateOff < 0 &&
+      (rx->needSort & (needSortF | needSortRate | needSortDur)) == 0;
     return none ? -1 : hist.keep(ind);
   }
   static void hit(rxApplied *log, rx_solving_options_ind *ind, double t, const rxSsApplied *ss) {
@@ -917,7 +920,7 @@ struct rxAdjRecList {
         return clockAt(eng, i, tLand, tRead, c, h, value, block);
       };
       const Clock up = moved(d), down = moved(-d);
-      if (up.v == down.v) continue;
+      if (up.v == down.v && up.f == down.f) continue;   // (the value can rest where a derivative does not: eta = 0)
       if (j < 0 || etaMoves(c2, lag.at(j))) {
         why = "a dose whose f(), rate() or dur() reads the time of another dose, which an eta or an unknown lag moves";
         return;

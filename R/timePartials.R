@@ -29,12 +29,16 @@
 # step functions, constant between two jumps as well
 .rxTimeStep <- c("floor", "ceil", "ceiling", "round", "trunc", "sign")
 
+# whether a branch of ifelse() is the one taken
+.rxTimeSide <- c("rx_tpI", "rx_tpN")
+
 # the functions of the dose history (tad() and tafd() load as t - tlast() and t - tfirst())
 .rxTimeHist <- c("tlast", "tfirst", "tad0", "tafd0", "tlast0", "tfirst0")
 
 #' Functions of the time that symengine cannot differentiate, written with ones it can
 #'
-#' `ifelse(c, a, b)` is `c a + (1 - c) b`, `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
+#' `ifelse(c, a, b)` is `rx_tpI(c) a + rx_tpN(c) b` (1 and 0, 0 and 1: [.rxTimeBranch()]),
+#' `a %% b` is `a - b trunc(a / b)` and `abs(a)` is `a` or `-a`.
 #' @noRd
 .rxTimeRewrite <- function(e) {
   .a <- symengine::Symbol("rx_tpA_")
@@ -53,12 +57,63 @@
     .x <- lapply(seq_along(.x), function(.i) .x[[.i]])
     .to <- switch(
       sub("\\(.*$", "", names(.c)[1L]),
-      ifelse = .x[[1L]] * .x[[2L]] + (1 - .x[[1L]]) * .x[[3L]],
+      ifelse = .fill("rx_tpI(rx_tpA_)", .x[1L]) * .x[[2L]] + .fill("rx_tpN(rx_tpA_)", .x[1L]) * .x[[3L]],
       rxMod = .x[[1L]] - .x[[2L]] * .fill("trunc(rx_tpA_/rx_tpB_)", .x),
       (2 * .fill("rxGt(rx_tpA_, 0)", .x) - 1) * .x[[1L]]
     )
     e <- symengine::subs(e, .c[[1L]], .to)
   }
+}
+
+#' The branch markers of [.rxTimeRewrite()] as `ifelse(c, 1, 0)` and `ifelse(c, 0, 1)`
+#'
+#' [rxFromSE()] takes what they multiply into the branch, so one that is not taken is not evaluated.
+#' @noRd
+.rxTimeBranch <- function(e) {
+  repeat {
+    .c <- .rxSeCalls(e, .rxTimeSide)
+    if (length(.c) == 0L) {
+      return(e)
+    }
+    .t <- if (startsWith(names(.c)[1L], "rx_tpI")) "ifelse(rx_tpA_, 1, 0)" else "ifelse(rx_tpA_, 0, 1)"
+    .t <- symengine::subs(symengine::S(.t), symengine::Symbol("rx_tpA_"), symengine::get_args(.c[[1L]])[[1L]])
+    e <- symengine::subs(e, .c[[1L]], .t)
+  }
+}
+
+#' A derivative with each branch marker as a factor of one branch only
+#'
+#' Its square, or the product with the marker of the other branch, would keep a branch that is not taken.
+#' @param e symengine expression with the placeholders of `hold`.
+#' @param hold the [.rxTimeHold()] of the markers.
+#' @return `e`, for each condition `rx_tpI(c)` times `e` with it true plus `rx_tpN(c)` times `e` with it false.
+#' @noRd
+.rxTimeSplit <- function(e, hold) {
+  .nm <- names(hold$call)
+  .side <- which(sub("\\(.*$", "", .nm) %in% .rxTimeSide)
+  .cond <- substring(.nm, nchar("rx_tpI") + 1L)
+  .free <- .rxEventSensFreeSyms(e)
+  .side <- .side[vapply(.side, function(.i) as.character(hold$ph[[.i]]) %in% .free, NA)]
+  if (length(.side) == 0L) {
+    return(e)
+  }
+  .same <- which(.cond == .cond[.side[1L]] & seq_along(.nm) %in% .side)
+  .at <- function(.on) {
+    .r <- e
+    for (.i in .same) {
+      .r <- symengine::subs(.r, hold$ph[[.i]], symengine::S(as.integer(startsWith(.nm[.i], .on))))
+    }
+    .rxTimeSplit(.r, hold)
+  }
+  .c <- symengine::get_args(hold$call[[.same[1L]]])[[1L]]
+  .f <- function(.t) symengine::subs(symengine::S(.t), symengine::Symbol("rx_tpA_"), .c)
+  .yes <- .at("rx_tpI")
+  .no <- .at("rx_tpN")
+  # (a marker in a denominator: the side without a value stays guarded by its ifelse())
+  if (any(grepl("\\b(zoo|nan|inf|oo)\\b", c(as.character(.yes), as.character(.no)), ignore.case = TRUE))) {
+    return(e)
+  }
+  .f("rx_tpI(rx_tpA_)") * .yes + .f("rx_tpN(rx_tpA_)") * .no
 }
 
 #' Placeholders for the calls of some functions
@@ -98,7 +153,9 @@
   for (.i in seq_along(calls)) {
     .a <- symengine::get_args(calls[[.i]])
     .fn <- sub("\\(.*$", "", names(calls)[.i])
-    if (!(.fn %in% c("rxAnd", "rxOr", "rxNot"))) {
+    # (the condition of an ifelse() is usually a comparison, with sides of its own)
+    .in <- .fn %in% .rxTimeSide && length(.rxSeCalls(.a[[1L]], c(.rxTimeCmp, .rxTimeStep))) > 0L
+    if (!.in && !(.fn %in% c("rxAnd", "rxOr", "rxNot"))) {
       .x <- if (.fn %in% .rxTimeCmp) .a[[1L]] - .a[[2L]] else .a[[1L]]
       .dist <- if (.fn %in% c("floor", "ceil", "ceiling", "trunc")) {
         .off(.x, "floor(rx_tpA_ + 1/2)")
@@ -135,9 +192,9 @@
 #'   `rx_tpV<i>_<n>_` in the result.
 #' @return list: `d`, the derivatives (symengine expressions; `NULL` when the expression
 #'   does not change in time, `NA` when a derivative cannot be written: a function without
-#' a known one), `history`, whether the expression reads the dose history, `kink`, the distances to the jumps
-#' that move
-#'   in time (0: at one), `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
+#' a known one), `history`, whether the expression reads the dose history, `kink`, the jumps that move in time:
+#'   `dist`, the distance (0: at one), and `rate`, how fast one on covariates alone moves (0: no jump),
+#'   `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
 #'   through a function without a known derivative.
 #' @noRd
 .rxTimePartials <- function(sym, order = 1L, history = c("moves", "fixed", "only"), covs = character(0)) {
@@ -154,7 +211,7 @@
   if (!.hist && length(.time) == 0L && length(.iv) == 0L) {
     return(.no)
   }
-  .c <- .rxTimeHold(.rxTimeRewrite(sym), c(.rxTimeCmp, .rxTimeStep), "rx_tpC")
+  .c <- .rxTimeHold(.rxTimeRewrite(sym), c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")
   .h <- .rxTimeHold(.c$e, .rxTimeHist, "rx_tpH")
   .e <- .h$e
   .fn <- sub("\\(.*$", "", names(.h$call))
@@ -190,12 +247,17 @@
   }
   .kink <- list()
   for (.x in .rxTimeSides(.c$call)) {
-    .a <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep), "rx_tpC")$e
+    .in <- .rxTimeHold(.x$arg, c(.rxTimeCmp, .rxTimeStep, .rxTimeSide), "rx_tpC")
+    .a <- .in$e
     for (.i in seq_along(.h$call)) {
       .a <- symengine::subs(.a, .h$call[[.i]], .h$ph[[.i]])
     }
     if (!.rxSEisZero(.dt(.a, 0L))) {
-      .kink[[length(.kink) + 1L]] <- .x$dist
+      # one on covariates alone jumps only while they move
+      .on <- c(.time, vapply(.h$ph, as.character, ""))
+      .s <- if (!any(.on %in% .rxEventSensFreeSyms(.a))) .dt(.a, 0L)
+      .s <- if (!is.null(.s) && !.noD(.s)) .rxTimeBranch(.rxTimeRelease(.s, .in))
+      .kink[[length(.kink) + 1L]] <- list(dist = .rxTimeBranch(.x$dist), rate = .s)
     }
   }
   .d <- vector("list", order)
@@ -206,7 +268,10 @@
       return(list(d = NA, history = .hist))
     }
     .e <- .s
-    .d[[.o]] <- .rxTimeRelease(.rxTimeRelease(.s, .h), .c)
+    if (order > 1L) {
+      .s <- .rxTimeSplit(.s, .c)
+    }
+    .d[[.o]] <- .rxTimeBranch(.rxTimeRelease(.rxTimeRelease(.s, .h), .c))
   }
   if (.rxSEisZero(.d[[1L]])) {
     .d <- NULL
@@ -231,7 +296,7 @@
   for (.i in seq_along(.c)) {
     .s <- .s + 1.618^(.i - 1L) * .c[[.i]]
   }
-  .s
+  .rxTimeBranch(.s)
 }
 
 #' The slopes of interpolated covariates in the text of time derivatives (`.rxTimePartials()`)
@@ -359,8 +424,13 @@
     .rxTimeSlopes(.r, covs, .off)
   }
   .dist <- function(.p, .off) {
+    # (taken apart first: rxFromSE() leaves `$` masked)
+    .d <- lapply(.p$kink, `[[`, "dist")
+    .rate <- lapply(.p$kink, `[[`, "rate")
+    .d <- vapply(.d, function(.e) paste0("abs(", rxode2::rxFromSE(.e), ")"), "")
+    .rate <- vapply(.rate, function(.e) if (is.null(.e)) "" else .txt(.e, .off), "")
     .k <- c(
-      vapply(.p$kink, function(.e) paste0("abs(", rxode2::rxFromSE(.e), ")"), ""),
+      ifelse(.rate == "", .d, sprintf("max(%s,((%s)==0))", .d, .rate)),
       sprintf("rxCovSlope(%s,%d)", covs[.p$covs], .off),
       # (no derivative along this one: only where it does not move)
       sprintf("(rxCovSlope(%s,%d)==0)", covs[.p$covNo], .off + 1L)

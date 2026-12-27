@@ -199,7 +199,7 @@ struct rk4s_doseBlocks {
       calc_lhs(cSub, tt, A, ind->lhs);
       return ind->lhs + op->adjDlagOff;
     };
-    lagRows.build(ind, op, op->adjNbase, (int)(len / op->adjNbase), INT_MAX, at);
+    lagRows.build(ind, op, op->adjNbase, (int)(len / op->adjNbase), 0, 0, at);
     if (std::all_of(doses.begin(), doses.end(), [](const rk4s_dose &d) { return d.idx >= 0; })) return;
     ind->_newind = 2;
     const double *l = at(t, -1);
@@ -8289,12 +8289,14 @@ struct rxAdjRhsAt {
 // two units in the last place before it, t0 + h may pass the interval's end by one), so a right-hand side that
 // switches at a step boundary
 // ((t > 1)) is read from the step's side.  Not where the plain solver takes the same steps (ros4's recorded ones, the
-// fixed-step explicit methods: they keep its times) or for delay() histories (rk4sDydtSided)
+// fixed-step explicit methods: they keep its times) or for delay() histories (rk4sDydtSided).  Time 0 stays 0: its
+// neighbors are subnormal, where a rate guarded at 0 ((t > 0) t^-0.5, sin(t)/t) overflows or is 0/0
 static inline double rksStageT(const rksTableau &T, const rx_solving_options_ind *ind, double t0, double c, double h) {
   const double t = t0 + c*h, t1 = t0 + h;
   const bool own = T.adaptive || T.rosenbrock || T.implicitRK;   // the adjoint's own steps
   if (ind->delayHistOn || T.plain || !own) return t;
-  if (c == 0.0) return std::nextafter(t0, t1);
+  if (c == 0.0) return t0 == 0.0 ? t0 : std::nextafter(t0, t1);
+  if (t1 == 0.0) return t;
   const bool end = std::fabs(t - t1) <= 4.0 * DBL_EPSILON * std::fabs(t1);
   return end ? std::nextafter(std::nextafter(t1, t0), t0) : t;
 }
@@ -8392,8 +8394,8 @@ struct rksStepSys {
     if (comp != NULL && T.dopErr) {
       e2 = dopErr(0, nAll, y, yhigh, ylow, dt, kbuf, [&](double a) { return atol + rtol * a; });
       // (at the solve's own tolerances: rxAdjCompTol goes with the stricter estimate below)
-      return fmax(e2, dopErr(nAll, comp->n, y, yhigh, ylow, dt, kbuf,
-                             [&](double a) { return comp->atol + comp->rtol * a; }));
+      return worst(e2, dopErr(nAll, comp->n, y, yhigh, ylow, dt, kbuf,
+                              [&](double a) { return comp->atol + comp->rtol * a; }));
     }
     for (int m = 0; m < nAll; ++m) {
       const double e = (yhigh[m] - ylow[m]) / (atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]))); e2 += e * e;
@@ -8405,8 +8407,10 @@ struct rksStepSys {
       const double e = (yhigh[q] - ylow[q]) / comp->scale(fmax(fabs(y[q]), fabs(yhigh[q])));
       d2 += e * e;
     }
-    return sqrt(fmax(e2, d2 / comp->n));
+    return sqrt(worst(e2, d2 / comp->n));
   }
+  // (not fmax(): it drops a NaN, and the step would pass)
+  static double worst(double e2, double d2) { return d2 > e2 || ISNAN(d2) ? d2 : e2; }
   // dop853's own error norm (dopcor), of the entries from .. from + n: the 5th-order estimate alone is O(h^6), the
   // two together are O(h^8), the order the step size is chosen with
   template <class Scale>
@@ -8423,7 +8427,7 @@ struct rksStepSys {
       e5 += r5 * r5; e3 += r3 * r3;
     }
     const double deno = (e5 + 0.01 * e3) * n;
-    return deno > 0.0 ? e5 / sqrt(deno) : 0.0;
+    return deno == 0.0 ? 0.0 : e5 / sqrt(deno);   // (a NaN stays one: the step is rejected)
   }
 };
 
@@ -8578,6 +8582,7 @@ static inline void rksStageValues(const rxAdjComp *comp, int s, std::vector<doub
   if (comp == NULL || comp->nJ == 0) return;
   jv.insert(jv.end(), comp->jv.begin(), comp->jv.begin() + (size_t)s * comp->nJ);
 }
+// (the next interval follows this one: d and the step go on; a step kept before an event is overwritten)
 static inline void rksKeepStep(double h) { if (rk4sKeep != NULL) rk4sKeep->solved(h); }
 // The first step of an interval: a recorded solve goes on with the step the previous interval ended on, as the plain
 // solvers do (from span / 100 on every interval would climb back)
@@ -8669,7 +8674,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         errI = rksHermiteErr(ind, op, dydt, neq, nAll, t, dt, yp, kbuf, yhigh, atol, rtol);
     }
     catch (const std::exception &e) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
-    double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : FACMAX;
+    double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : ISNAN(err) ? FACMIN : FACMAX;
     if (errI > 0.0) fac = fmin(fac, SAFE * pow(errI, -0.25));   // the history's error is O(h^4)
     if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
     if (err <= 1.0 && errI <= 1.0) {
@@ -8831,14 +8836,17 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
     dt);
 }
 
-// rk4sLhsJac() as the plain solvers read a Jacobian (calc_jac)
+// rk4sLhsJac() as the plain solvers read a Jacobian (calc_jac), at the layout of the interval's op (a thread's own copy
+// under rk4sOnLay(), not op_global's)
+static thread_local int rk4sPlainFxOff = -1;
 static void rk4sPlainJac(int *neq, double t, double *A, double *JAC, unsigned int n) {
-  const double *J = rk4sLhsJac(neq[1], t, A, op_global.adjFxOff, (int)n, &rx_global.subjects[neq[1]]);
+  const double *J = rk4sLhsJac(neq[1], t, A, rk4sPlainFxOff, (int)n, &rx_global.subjects[neq[1]]);
   std::copy(J, J + (size_t)n * n, JAC);
 }
 // the Jacobian of a plain solve for the reversal: the model's own, else the adjoint's (else NULL: finite differences)
 static inline t_calc_jac rk4sPlainJacFor(t_dydt dydt, const rx_solving_options *op, int nAll) {
   const t_calc_jac jac = rxJacFor(dydt);
+  rk4sPlainFxOff = op->adjFxOff;
   return jac != NULL || op->adjFxOff < 0 || op->adjNbase != nAll ? jac : rk4sPlainJac;
 }
 
@@ -8936,8 +8944,9 @@ static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, co
   }
   if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
     if (op->adjFxOff < 0) return NULL;
-    rec->comp.jac = [ind, nRec](double t, double *u) {
-      return rk4sLhsJac(ind->id, t, u, op_global.adjFxOff, nRec, ind); };
+    const int fxOff = op->adjFxOff;
+    rec->comp.jac = [ind, nRec, fxOff](double t, double *u) {
+      return rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind); };
   }
   if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) rec->comp.restart(ind, nRec, y, atol, rtol);
   return &rec->comp;
@@ -9588,7 +9597,7 @@ struct rk4s_dde {
     }
     if (lagRows.row.empty()) {
       std::vector<double> A(eff, 0.0);
-      lagRows.build(ind, &op_global, nBase, np, INT_MAX, [&](double t, int) -> const double * {
+      lagRows.build(ind, &op_global, nBase, np, 0, 0, [&](double t, int) -> const double * {
         calc_lhs(cSub, t, A.data(), ind->lhs); return ind->lhs + dlagOff; });
     }
     const double *dl = lagRows.at(d.idx) + (size_t)d.cmt * np;
@@ -12735,6 +12744,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
+  rk4sKeep = NULL;   // (the steady-state periods below start each part afresh, not on the last interval's step)
 
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);

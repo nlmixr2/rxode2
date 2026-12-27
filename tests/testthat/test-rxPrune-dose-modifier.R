@@ -96,4 +96,22 @@ rxTest({
       }
     }
   })
+
+  test_that("a pruned mtime() keeps its `~`, and a.b and a_b are two model times", {
+    .h <- "if (WT > 30) {\n mtime(m1) ~ 2\n} else {\n mtime(m1) ~ 5\n}\nd/dt(x) = -k*x*(1 + (t > m1))"
+    expect_equal(rxModelVars(rxPrune(.h))$lhs, rxModelVars(.h)$lhs)
+    .m <- paste(
+      "mtime(a.b) = 2\nmtime(a_b) = 5\nif (WT > 30) {\n mtime(a.b) = 3\n mtime(a_b) = 7\n}",
+      "d/dt(x) = -k*x*(1 + (t > a.b) + (t > a_b))",
+      sep = "\n"
+    )
+    for (.wt in c(20, 40)) {
+      .e <- data.frame(time = c(0, 1, 4, 8), amt = c(1, 0, 0, 0), evid = c(1, 0, 0, 0), cmt = "x", WT = .wt)
+      .x <- lapply(c(.m, rxPrune(.m)), function(.z) {
+        .r <- as.data.frame(rxSolve(rxode2(.z), c(k = 0.1), .e, method = "dop853"))
+        .r$x[.r$time %in% c(1, 4, 8)]
+      })
+      expect_equal(.x[[2]], .x[[1]], tolerance = 1e-6, info = .wt)
+    }
+  })
 })
