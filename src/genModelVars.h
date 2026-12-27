@@ -787,6 +787,29 @@ static inline void populateParamsLhsSlhs(SEXP params, SEXP lhs, SEXP slhs, int *
   }
 }
 
+// The inputs present() asks for, which a solve does not require.  A name the
+// model assigns (or gives a default) is not an optional input.
+static inline SEXP calcOptionalPars(void) {
+  rxProtectGuard;
+  int n = 0;
+  for (int i = 0; i < NV; i++) {
+    if (!tb.present[i]) continue;
+    int islhs = tb.lh[i];
+    if ((islhs != notLHS && islhs != isSuppressedParam && islhs != isLHSparam) || tb.ini[i] == 1) {
+      sPrint(&_bufw, _("'present(%s)' needs an input, but the model assigns '%s'; use another name for the assigned value"),
+             tb.ss.line[i], tb.ss.line[i]);
+      trans_syntax_error_report_fn0(_bufw.s);
+    }
+    n++;
+  }
+  SEXP ret = rxP(Rf_allocVector(STRSXP, n));
+  for (int i = 0, k = 0; i < NV; i++) {
+    if (tb.present[i]) SET_STRING_ELT(ret, k++, Rf_mkChar(tb.ss.line[i]));
+  }
+  rxUPAll();
+  return ret;
+}
+
 SEXP generateModelVars(void);
 
 #endif  // __genModelVars_H__

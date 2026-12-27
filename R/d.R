@@ -734,6 +734,9 @@
 .rxD$is.infinite <- list(function(a) {
   "0"
 })
+.rxD$present <- list(function(a) {
+  "0"
+})
 
 .rxD$gammap <- list(
   ## d(P(a, z))/da has no elementary closed form; `gammapDera()` supplies

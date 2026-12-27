@@ -23,6 +23,7 @@
 #include <thread>
 #include <string>
 #include <vector>
+#include <set>
 #include <unordered_set>
 #include <mutex>
 #include <map>
@@ -49,6 +50,7 @@
 #include "rxProtect.h"
 #include "rxLsodaLay.h"
 #include "../inst/include/rxMemoryCalc.h"
+#include "../inst/include/rxPresent.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
 #define rxModelVars(a) rxModelVars_(a)
@@ -895,8 +897,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(36);
-  CharacterVector retN(36);
+  List ret(37);
+  CharacterVector retN(37);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -1021,6 +1023,9 @@ List rxModelVars_blank() {
 
   ret[35] = IntegerVector::create(0); // transitDose
   retN[35] = "transitDose";
+
+  ret[36] = CharacterVector::create(); // optional
+  retN[36] = "optional";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -5702,6 +5707,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
+// gParPos of an optional input nothing supplies
+#define RX_PAR_ABSENT NA_INTEGER
+
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -5734,6 +5742,12 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     mvCov1N = tmpCov1.attr("names");
   }
   int i, j;
+  // by name: the model variables of an older rxode2 do not have it
+  std::set<std::string> optional;
+  if (rxSolveDat->mv.containsElementNamed("optional")) {
+    CharacterVector opt = as<CharacterVector>(rxSolveDat->mv["optional"]);
+    for (j = 0; j < opt.size(); j++) optional.insert(as<std::string>(opt[j]));
+  }
 
   for (i = rx->npars; i--;) {
     curPar = false;
@@ -5807,6 +5821,12 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
           break;
         }
       }
+    }
+    // an input present() asks for may be missing
+    if (!curPar && optional.find(p0) != optional.end()) {
+      curPar = true;
+      _globals.gParPos[i] = RX_PAR_ABSENT;
+      rxSolveDat->eGparPos[i] = 0; // not one of $params
     }
     if (!curPar){
       if (errStr == ""){
@@ -7279,6 +7299,8 @@ static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat){
       if (ISNA(_globals.gpars[i])){
         if (_globals.gParPos[k] == 0){
           _globals.gpars[i] = 0;
+        } else if (_globals.gParPos[k] == RX_PAR_ABSENT) {
+          _globals.gpars[i] = rxAbsentValue();
         } else if (_globals.gParPos[k] > 0){
           // posPar[i] = j + 1;
           _globals.gpars[i] = rxSolveDat->parMat(j, _globals.gParPos[k]-1);

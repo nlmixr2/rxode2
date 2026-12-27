@@ -2,6 +2,7 @@
 #define __rxode2_model_shared_H__
 #include <rxode2.h>
 #include <float.h>
+#include "rxPresent.h"
 
 /* Thread-safe Rprintf wrapper for generated model code.
  * On non-master OpenMP threads calling Rprintf directly crashes R on Windows

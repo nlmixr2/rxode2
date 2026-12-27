@@ -157,7 +157,8 @@ rxTest({
       "splitInfusion",
       "splitInfusionBolus",
       "splitBolusInfusion",
-      "transitDose"
+      "transitDose",
+      "optional"
     ),
     # the base states come first, the rx__sens_* output slots after them
     prefix = c("state", "state.ignore"),

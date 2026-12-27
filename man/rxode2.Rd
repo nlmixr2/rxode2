@@ -633,6 +633,7 @@ table:\tabular{lll}{
    delay(state, T) \tab Value of an ODE state delayed by T time units (delay differential equations); requires a dense solver \tab  \cr
    is.na() \tab Determine if a value is NA \tab  \cr
    is.nan() \tab Determine if a value is NaN \tab  \cr
+   present(x) \tab 1 if the data, iCov or params supply the covariate or parameter x, 0 otherwise; x is then an optional input (NA when not supplied) \tab  \cr
    is.infinite() \tab Check to see if the value is infinite \tab  \cr
    rinorm(x) \tab Generate one deviate of from a normal distribution for each individual \tab  \cr
    rinormV(x) \tab Generate one deviate from low discrepancy normal for each individual \tab  \cr

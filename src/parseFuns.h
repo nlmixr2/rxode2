@@ -652,7 +652,8 @@ static inline int handleFunctionsNa(transFunctions *tf) {
   return handleFunctionIsNan(tf) ||
     handleFunctionIsNa(tf) ||
     handleFunctionIsFinite(tf) ||
-    handleFunctionIsInfinite(tf);
+    handleFunctionIsInfinite(tf) ||
+    handleFunctionPresent(tf);
 }
 
 static inline int handleFunctionsExceptLinCmt(transFunctions *tf) {

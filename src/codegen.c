@@ -530,6 +530,20 @@ static int esParIndex(const char *name, size_t n) {
   return -1;
 }
 
+// The parameter index of each variable present() asks for
+static void printPresentPars(void) {
+  int j = 0;
+  for (int i = 0; i < NV; i++) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    if (tb.present[i]) {
+      sAppendN(&sbOut, "#define _rxPresPar_", 19);
+      doDot(&sbOut, tb.ss.line[i]);
+      sAppend(&sbOut, " %d\n", j);
+    }
+    j++;
+  }
+}
+
 static int esIsIdChar(char c) {
   return isalnum((unsigned char)c) || c == '_';
 }
@@ -1321,6 +1335,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       // And covariate/parameter lags
       prnt_vars(print_paramLags, 1, "", "", 15);
       printTimeLags();
+      printPresentPars();
       // Add sync PP define
       prnt_vars(print_simeps, 1, "#define _SYNC_simeps_ for (int _svari=_solveData->neps; _svari--;){", "}\n", 15);
       prnt_vars(print_simeta, 1, "#define _SYNC_simeta_ for (int _ovari=_solveData->neta; _ovari--;){", "}\n", 16);

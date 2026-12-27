@@ -248,6 +248,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "is.na" = 1,
   "is.finite" = 1,
   "is.infinite" = 1,
+  "present" = 1,
   "llikPois" = 2,
   "llikPoisDlambda" = 2,
   "llikBinom" = 3,

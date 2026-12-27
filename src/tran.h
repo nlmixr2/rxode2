@@ -52,6 +52,7 @@ lhs symbols?
 =29
 =70 LHS + param
 */
+  int *present; // 1 when present(x) asks for the symbol (an optional input)
   int *interp;  // Interpolation flag:
   // 0, = default via any declaration including param()
   // 1 = linear via linear() or lin()
