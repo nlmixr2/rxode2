@@ -2208,7 +2208,7 @@ static inline int _esEv3SideT(const _esEv3Tr *tr, _esEv3Side *sd, int id, double
   // weights (times 12) of the first and second derivative at 0 from 1, ..., 5
   static const double w1[5] = {-77.0, 214.0, -234.0, 122.0, -25.0};
   static const double w2[5] = {71.0, -236.0, 294.0, -164.0, 35.0};
-  const double h = 1e-3;
+  const double h = 1.0 / 1024.0; // a power of two: xout + j*h is exact
   int ns = tr->ns, np = tr->np;
   double *y2 = e + neq, *y3 = e + 2 * neq;
   for (int i = 0; i < neq; i++) y2[i] = y3[i] = 0.0;
