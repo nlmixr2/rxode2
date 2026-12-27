@@ -158,7 +158,8 @@
 #' @return list: `d`, the derivatives (symengine expressions; `NULL` when the expression
 #'   does not change in time, `NA` when a derivative cannot be written: a function without
 #' a known one), `history`, whether the expression reads the dose history, `kink`, the jumps that move in time:
-#'   `dist`, the distance (0: at one), and `rate`, how fast one on covariates alone moves (0: no jump), `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
+#'   `dist`, the distance (0: at one), and `rate`, how fast one on covariates alone moves (0: no jump),
+#'   `covs`, the numbers of the covariates it reads, and `covNo`, those of them that it reads
 #'   through a function without a known derivative.
 #' @noRd
 .rxTimePartials <- function(sym, order = 1L, history = c("moves", "fixed", "only"), covs = character(0)) {
