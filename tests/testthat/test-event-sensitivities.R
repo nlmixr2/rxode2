@@ -2065,6 +2065,66 @@ rxTest({
     }
   })
 
+  test_that("matExp() third-order moving-event sensitivities match differences of the second order (#3138)", {
+    .t <- c(2, 4.5, 6, 9)
+    .cases <- list(
+      # a compartment that is not dosed, and a nonlinear indLin() forcing
+      forcing = list(
+        m = "d/dt(central) <- -exp(tcl) * 10 * central / (20 + central) - 0.4 * central + 0.2 * periph
+             d/dt(periph) <- 0.4 * central - 0.2 * periph",
+        s = c("tcl", "tp"),
+        p = c(tcl = -1, tp = 0.2),
+        st = c("central", "periph")
+      ),
+      # one sensitivity parameter: the (p, p) row only
+      one = list(m = "d/dt(central) <- -0.4 * central", s = "tp", p = c(tp = 0.2), st = "central"),
+      # matExp()-form input
+      form = list(
+        m = "matExp()
+             cmt(central)
+             k_central_output <- exp(tcl)",
+        s = c("tcl", "tp"),
+        p = c(tcl = -1, tp = 0.2),
+        st = "central"
+      )
+    )
+    .e <- et(amt = 48, cmt = "central", time = 1, rate = 20) |> et(.t)
+    .h <- 1e-4
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .m <- paste0(.c$m, "\nf(central) <- exp(tp)")
+      .mx <- rxode2(rxSensMatExp(.m, calcSens = .c$s, calcSens2 = .c$s, calcSens3 = .c$s), eventSens = "jump")
+      .sol <- function(p) as.data.frame(rxSolve(.mx, .e, p, atol = 1e-12, rtol = 1e-12))
+      .s3 <- .sol(.c$p)
+      for (.r in .c$s) {
+        .up <- .dn <- .c$p
+        .up[.r] <- .up[.r] + .h
+        .dn[.r] <- .dn[.r] - .h
+        .u <- .sol(.up)
+        .d <- .sol(.dn)
+        for (.st in .c$st) {
+          .c2 <- sprintf("rx__sens_%s_BY_tp_BY_tp__", .st)
+          .c3 <- sprintf("rx__sens_%s_BY_tp_BY_tp_BY_%s__", .st, .r)
+          .fd <- (.u[[.c2]] - .d[[.c2]]) / (2 * .h)
+          expect_true(max(abs(.fd)) > 0.1, label = paste(.nm, .c3))
+          expect_lt(max(abs(.s3[[.c3]] - .fd)) / max(abs(.fd)), 1e-5, label = paste(.nm, .c3))
+        }
+      }
+    }
+  })
+
+  test_that("matExp() third-order moving-event sensitivities refuse an interpolated covariate", {
+    .m <- "
+      f(central) <- exp(tp)
+      d/dt(central) <- -0.2 * (wt / 70) * central
+    "
+    .mx <- rxode2(rxSensMatExp(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"), eventSens = "jump")
+    .e <- as.data.frame(et(amt = 48, cmt = "central", time = 1, rate = 20) |> et(c(2, 4.5, 6, 9)))
+    .e$wt <- 60 + 2 * .e$time
+    expect_error(rxSolve(.mx, .e, c(tp = 0.2), covsInterpolation = "linear"), "calcSens3.*'wt'")
+    expect_no_error(rxSolve(.mx, .e, c(tp = 0.2), covsInterpolation = "locf"))
+  })
+
   test_that("matExp() third-order sensitivities of a moving event are refused when the model reads the time", {
     .m <- "
       alag(central) <- exp(tp)
