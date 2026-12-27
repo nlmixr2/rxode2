@@ -714,6 +714,10 @@
 
 ## Bug fixes
 
+- A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
+  The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
+  derivatives are not supported in rxode2".
+
 - `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
   with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
