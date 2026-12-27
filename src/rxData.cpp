@@ -5185,6 +5185,13 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     } else {
       std::fill_n(datIi.begin(), datIi.size(), 0.0);
     }
+    // a paired stop's ii holds etTrans()'s count back to its start, not an
+    // interval; the solve has the pair itself
+    auto recordIi = [&](int i) {
+      bool counted = _globals.ginfPair != NULL && _globals.ginfPair[i] < 0 &&
+        _globals.ginfPair[i] != RX_INF_UNPAIRED && datIi[i] > 0.0;
+      return counted ? 0.0 : datIi[i];
+    };
     ncov = 0;
     std::vector<int> covPos(dfN);
     curcovi=0;
@@ -5499,10 +5506,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           seg1 = 0.0;
           tlast = NA_REAL;
         }
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
@@ -5629,10 +5636,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           tlast = NA_REAL;
         }
         // Create index
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
 
         if (isDose(_globals.gevid[i])){
@@ -10846,6 +10853,19 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
   return 2;
 }
 
+// the bits that the lhs adds to lay[0]: + 32 with time rows after the dlag block (at dlagOff); the marker of tangent
+// states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(), + 16 in one with an eta
+// in one of those (the etas are the last parameters then)
+static int rxAdjLhsMarks(CharacterVector &lhs, int dlagOff) {
+  const int ret = dlagOff >= 0 && rxAdjTimeRows(lhs) > 0 ? 32 : 0;
+  for (int i = lhs.size(); i-- > 0;) {
+    if (strncmp(CHAR(lhs[i]), "rx__adjTan", 10) != 0) continue;
+    const char *kind = CHAR(lhs[i]) + 10;
+    return ret | (strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 : 4);
+  }
+  return ret;
+}
+
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
 // lay[0..15] = adjoint (1, or 2 with companion-carried blocks; + 4, 8, 16 with tangents and + 32 with time rows, see
 // below), nBase, np,
@@ -10874,15 +10894,7 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
   const int rc = rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
-  if (rc == 0 && lay[11] >= 0 && rxAdjTimeRows(_adjLhs) > 0) lay[0] |= 32;   // (time rows after the dlag block)
-  // the marker of tangent states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(),
-  // + 16 in one with an eta in one of those (the etas are the last parameters then)
-  for (int i = _adjLhs.size(); rc == 0 && i-- > 0;)
-    if (strncmp(CHAR(_adjLhs[i]), "rx__adjTan", 10) == 0) {
-      const char *kind = CHAR(_adjLhs[i]) + 10;
-      lay[0] |= strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 : 4;
-      break;
-    }
+  if (rc == 0) lay[0] |= rxAdjLhsMarks(_adjLhs, lay[11]);
   return rc;
 }
 

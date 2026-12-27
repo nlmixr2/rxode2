@@ -183,6 +183,33 @@ struct rxAdjLagRows {
     }
     return -1;
   }
+  // alag() of a record into c, and the row of c in the dlag block (with eta tangents only; the etas are last), with the
+  // time of an earlier dose moved up and down
+  struct Moved {
+    double v[2]; std::vector<double> e[2];
+    bool same() const { return v[0] == v[1] && e[0] == e[1]; }
+    // whether the derivatives before the etas' (from eta0 on) move
+    bool row(int eta0) const {
+      return !e[0].empty() && !std::equal(e[0].begin(), e[0].begin() + eta0, e[1].begin());
+    }
+  };
+  // clock() for the dose in place j into c2: its row times the differences m over 2 d
+  void clockAdd(int i, int c, int j, int c2, int np, int ns, int nT, int eta0, double d, const Moved &m) {
+    const double *l = at(j) + (size_t)c2 * np, g = (m.v[0] - m.v[1]) / (2.0 * d);
+    // (a mixed derivative of that dose's lag counts too: it can be nonzero where the lag's own to an eta is 0)
+    // (all it adds is a product with the clock's own derivatives, to anything but an eta)
+    const int nM = c2 < ns && (g != 0.0 || m.row(eta0)) ? nT : 0;
+    for (int a = 0; a < nM; ++a) {
+      const double *b = at(j) + (size_t)(ns + a * ns + c2) * np;
+      etaClock = etaClock || std::any_of(b, b + np, [](double x) { return x != 0.0; });
+    }
+    for (int p = 0; p < np; ++p) {
+      row[i][(size_t)c * np + p] += g * l[p];
+      for (int a = 0; a < nT; ++a)
+        row[i][(size_t)(ns + a * ns + c) * np + p] += (m.e[0][eta0 + a] - m.e[1][eta0 + a]) / (2.0 * d) * l[p];
+      etaClock = etaClock || (p >= eta0 && l[p] != 0.0);
+    }
+  }
   // alag() of record i (into c) reads the time of an earlier dose (tad(), tlast(), tafd(), ...), which moves with that
   // dose's own lag: adds d alag / d time (a central difference) times its row, and to the rows of the nP eta tangents
   // of c (state ns + a ns + c) the same of d alag / d eta, which ev() gives
@@ -191,37 +218,22 @@ struct rxAdjLagRows {
     if (r.hist < 0 || ind->fns == NULL || ind->fns->lag == NULL) return;
     const double d = 1e-6 * std::max(1.0, fabs(r.t));
     const int nT = c < ns ? nP : 0, eta0 = np - nP;
-    std::vector<double> e[2];   // the row of c in the dlag block with the time moved up and down (the etas are last)
+    Moved m;
     for (int c2 = 0; c2 < nBase; ++c2) for (int what = 1; what <= 2; ++what) {
       const double tl = what == 1 ? ind->tlastS[c2] : ind->tfirstS[c2];
       if (ISNA(tl) || !R_FINITE(tl)) continue;
-      const double t0 = what == 1 ? ind->tlast : ind->tfirst;
-      double v[2];
       for (int s = 0; s < 2; ++s) {
+        const double t0 = what == 1 ? ind->tlast : ind->tfirst;
         rxAdjClockMove(ind, c2, s ? -d : d, what);
-        v[s] = ind->fns->lag(ind->id, c, r.t, y);
+        m.v[s] = ind->fns->lag(ind->id, c, r.t, y);
         if (nT > 0) {
           const double *b = ev(r.t, i) + (size_t)c * np;
-          rxMemAssign(adjointSweep, e[s], b, b + np);
+          rxMemAssign(adjointSweep, m.e[s], b, b + np);
         }
         if (what == 1) { ind->tlastS[c2] = tl; ind->tlast = t0; } else { ind->tfirstS[c2] = tl; ind->tfirst = t0; }
       }
-      const int j = v[0] == v[1] && e[0] == e[1] ? -1 : setter(ind, c2, tl);
-      if (j < 0) continue;
-      const double *l = at(j) + (size_t)c2 * np, g = (v[0] - v[1]) / (2.0 * d);
-      // (a mixed derivative of that dose's lag counts too: it can be nonzero where the lag's own to an eta is 0)
-      // (all it adds is a product with the clock's own derivatives, to anything but an eta)
-      const bool clk = g != 0.0 || (nT > 0 && !std::equal(e[0].begin(), e[0].begin() + eta0, e[1].begin()));
-      for (int a = 0; a < nT && c2 < ns && clk; ++a) {
-        const double *m = at(j) + (size_t)(ns + a * ns + c2) * np;
-        etaClock = etaClock || std::any_of(m, m + np, [](double x) { return x != 0.0; });
-      }
-      for (int p = 0; p < np; ++p) {
-        row[i][(size_t)c * np + p] += g * l[p];
-        for (int a = 0; a < nT; ++a)
-          row[i][(size_t)(ns + a * ns + c) * np + p] += (e[0][eta0 + a] - e[1][eta0 + a]) / (2.0 * d) * l[p];
-        etaClock = etaClock || (p >= eta0 && l[p] != 0.0);
-      }
+      const int j = m.same() ? -1 : setter(ind, c2, tl);
+      if (j >= 0) clockAdd(i, c, j, c2, np, ns, nT, eta0, d, m);
     }
   }
   // ev(t, i): the dlag block at time t, at the state record i lands on.  ns, nP: the model's states and the etas with
