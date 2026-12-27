@@ -6995,7 +6995,8 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
 }
 
 // A steady-state dose that moves as a whole with its lag (ssAtDoseTime=FALSE, classic records): its cycles run on the
-// time since the dose, so the state they leave does not depend on the lag.  They run without lag jumps and apply()
+// time since the dose, so the state they leave does not depend on the lag (unless f() or a covariate changes in time,
+// which is not covered).  They run without lag jumps and apply()
 // shifts that state by -f*d(alag)/dp, f read at the record's time; a later start of the record adds its own jump
 // (rxode2#3136).  Higher-order, matExp() and delay() solves and constant-rate steady states keep their lag terms.
 struct esSSMovedLag {

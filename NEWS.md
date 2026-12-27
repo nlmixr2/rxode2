@@ -1122,8 +1122,8 @@
 
 - With `ssAtDoseTime = FALSE` (and for classic steady-state records), the lag sensitivity of a steady-state dose was wrong
   without a message when the equations read the time: infusions shorter or longer than `ii`, and boluses into nonlinear or
-  time-forced equations (#3136).  First order only; a constant-rate steady state (`dur == ii`, infinite infusion) is
-  unchanged.
+  time-forced equations (#3136).  First order only.  A constant-rate steady state (`dur == ii`, infinite infusion) is
+  unchanged, and an `f()` or a time-interpolated covariate that changes with time is not covered.
 
 ### Plotting
 
