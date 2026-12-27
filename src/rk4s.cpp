@@ -787,8 +787,9 @@ static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vec
     std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const rk4sFx0 &fx0) {
   if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
   const double *dR = db.rate();
-  if (fx0.on() && d.src >= 0 && d.src < nBase) {
-    double sc = 0.0;   // (fxT: a stop at the end of the solve has its own J column)
+  // a terminal moving stop (rk4sTerminalStopJ) reads J at its own state, else the step's stage-0 column
+  if ((fx0.on() || !d.fxT.empty()) && d.src >= 0 && d.src < nBase) {
+    double sc = 0.0;
     if (d.fxT.empty()) sc = fx0.colDot(lamR.data(), nBase, d.cmt);
     else for (int i = 0; i < nBase; ++i) sc += lamR[i] * d.fxT[i];
     for (int p = 0; p < np; ++p) {
