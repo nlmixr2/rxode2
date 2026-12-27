@@ -1461,9 +1461,11 @@ static rxCovAt rxCovWhereAdded(const rxCovCall &c, int k, int is_locf, bool samp
 
 // Whether calc_lhs reads an added record's covariate from the data records: one a
 // lag has moved unless addlKeepsCov carries its covariates there, or a stop
-// without a value of its own
-static inline bool rxCovAddedReadsData(const rxCovCall &c, double own) {
+// without a value of its own (looking forward, a modeled stop's is that of its
+// dose, as in rxNoOwnValueRec())
+static inline bool rxCovAddedReadsData(const rxCovCall &c, int is_locf, double own) {
   if (!c.rx->addlKeepsCov && rxMovedRec(c.ind, c.op, c.idx)) return true;
+  if (is_locf == 2 && rxModelStopRec(c.ind, c.idx)) return true;
   return rxIsNA(own) && rxStopRec(c.ind, c.idx);
 }
 
@@ -1512,7 +1514,7 @@ static rxCovAt rxCovWhereOwn(const rxCovCall &c, int k, int is_locf, rxCovAt at)
   int pos = c.idx;
   bool noValue = rxSampleNoValue(ind, c.rx, y, is_locf, &pos, at.addl, &at.naNo);
   double own = rxCovRec(y, ind->ix[pos], ind->n_all_times_orig);
-  if (added && rxCovAddedReadsData(c, own)) return rxCovWhereAdded(c, k, is_locf, false, at);
+  if (added && rxCovAddedReadsData(c, is_locf, own)) return rxCovWhereAdded(c, k, is_locf, false, at);
   return rxCovWhereOwnRec(c, pos, noValue, own, at);
 }
 
