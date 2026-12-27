@@ -2294,7 +2294,10 @@
 #'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
 #'   only a direction the solve carries: a tangent a pruned layout drops is zero),
 #'   `sweepJumpRule` (the pair rows follow the dosing records by the rule of the first order: every kind of record,
-#'   also lagged and at steady state)
+#'   also lagged and at steady state),
+#'   `sweepLagSs` (the `liblsodaadj` pair rows of the second-order sweep take the
+#'   lag into the steady-state period: exact for an `ss = 1` / `ss = 3` bolus or fixed
+#'   infusion when no dosing modifier reads a direction; not an infusion longer than `ii`)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2326,7 +2329,8 @@
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
     sweepLagPairs = TRUE,
-    sweepJumpRule = TRUE
+    sweepJumpRule = TRUE,
+    sweepLagSs = TRUE
   )
 }
 

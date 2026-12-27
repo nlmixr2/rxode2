@@ -1155,13 +1155,15 @@ struct lsAdjPr {
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList;   // the directions with a tangent in variable v; the variables of d
-  std::vector<double> W, M, WT, PT, acc;   // W[d][v]; WT, PT by variable (v * ndp + d), ndp = nDir rounded up to even
+  std::vector<double> M, WT, PT, acc;   // WT (the tangents), PT by variable (v * ndp + d), ndp = nDir rounded up to even
   // the table of the equation entries by cell (u, r): the cell and the companion slot of each entry, the next row's
-  // first entry; setW's (W slot, y index) pairs and the gather of W into WT; the terms of PT's rows (by cell) and the
-  // variables the cells touch, with each direction's list of them
-  std::vector<int> eCell, eH, eNx, sDst, sSrc, gDst, gSrc, tRow, tOff, tC, tS, vLU, vOU, rOff, rEnd;
+  // first entry; setW's (WT slot, y index) pairs; the rows of PT with their cells (tOff: the cells are numbered row by
+  // row) and each cell's source; the rows of the model states that the last weights reach (lv)
+  std::vector<int> dgC;   // the diagonal cells (half of each: Q = X + X')
+  std::vector<int> eCell, eH, eNx, sDst, sSrc, tRow, tOff, tS, lv, pX, rOff, rEnd;
   std::vector<char> spS, rSp;   // sources with few directions (terms add per direction); the runs of a row's terms
-  int nC = 0, ndp = 0;
+  std::vector<char> hasX;       // the directions with a tangent of a state
+  int nC = 0, ndp = 0, nLv = 0;
   void (lsAdjPr::*fRows)() = NULL;   // rowsP and pairs for the width ndp
   void (lsAdjPr::*fPairs)(double *, double) = NULL;
   // the entry ranges e1..e4 (the dose rows past e4 are lsAdjSp's)
@@ -1221,10 +1223,9 @@ struct lsAdjPr {
     if (!prOk) return false;
     nDir = A.pairNDir; npr = rk4sPairN(nDir);
     dirLists(A);
-    rxMemAssign(adjointSweep, W, (size_t)nDir * nVar, 1.0);
     ndp = (nDir + 1) & ~1;
-    rxMemAssign(adjointSweep, acc, (size_t)ndp, 0.0);
-    rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0); rxMemAssign(adjointSweep, PT, (size_t)nVar * ndp, 0.0);
+    rxMemAssign(adjointSweep, acc, (size_t)ndp * ndp, 0.0);
+    rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0); rxMemAssign(adjointSweep, PT, (size_t)(nVar + 1) * ndp, 0.0);
     buildTables(A);
     return on = true;
   }
@@ -1248,20 +1249,47 @@ struct lsAdjPr {
     dirTables();
     pickWidth();
   }
-  // the terms of each variable's row of PT in the order of the cells: PT[u] += m WT[r], PT[r] += m WT[u]
+  // Every cell m(u, r) (m W_a[u] W_b[r] + m W_a[r] W_b[u]) is summed once, in the row of one of its two variables: PT[u] +=
+  // m WT[r].  The rows are a small set of variables that holds an end of every cell (greedily: the variable with the
+  // most cells left).  The equations of the tangents are linear in them, so these are the model states and the
+  // parameters, not the copies: the pairs' sum runs over them alone.  Q = X + X', X = sum_rows W[row] PT[row]'.
+  std::vector<char> coverRows(const std::vector<int> &cU, const std::vector<int> &cR) const {
+    std::vector<int> deg((size_t)nVar, 0);
+    std::vector<char> row((size_t)nVar, 0), done((size_t)nC, 0);
+    for (int c = 0; c < nC; ++c) { ++deg[cU[c]]; if (cU[c] != cR[c]) ++deg[cR[c]]; }
+    for (int left = nC; left > 0;) {
+      const int v = (int)(std::max_element(deg.begin(), deg.end()) - deg.begin());
+      row[v] = 1;
+      for (int c = 0; c < nC; ++c) {
+        if (done[c] || (cU[c] != v && cR[c] != v)) continue;
+        done[c] = 1; --left; --deg[cU[c]]; if (cU[c] != cR[c]) --deg[cR[c]];
+      }
+    }
+    return row;
+  }
   void termTables(const std::vector<int> &cU, const std::vector<int> &cR) {
+    const std::vector<char> row = coverRows(cU, cR);
+    auto nTan = [&](int v) { return dOff[v + 1] - dOff[v]; };
     std::vector<std::vector<int> > tm((size_t)nVar), ts((size_t)nVar);
     for (int c = 0; c < nC; ++c) {
-      tm[cU[c]].push_back(c); ts[cU[c]].push_back(cR[c]);
-      if (cU[c] != cR[c]) { tm[cR[c]].push_back(c); ts[cR[c]].push_back(cU[c]); }
+      int u = cU[c], r = cR[c];
+      if (!row[u] || (row[r] && nTan(u) < nTan(r))) std::swap(u, r);   // (two rows: the source with fewer tangents)
+      tm[u].push_back(c); ts[u].push_back(r);
     }
-    tRow.clear(); rxMemAssign(adjointSweep, tOff, 1, 0); tC.clear(); tS.clear();
+    std::vector<int> at((size_t)nC, 0);   // a cell's number: its place in the rows
+    tRow.clear(); rxMemAssign(adjointSweep, tOff, 1, 0); tS.clear(); dgC.clear();
     for (int v = 0; v < nVar; ++v) {
       if (tm[v].empty()) continue;
       tRow.push_back(v);
-      tC.insert(tC.end(), tm[v].begin(), tm[v].end()); tS.insert(tS.end(), ts[v].begin(), ts[v].end());
-      tOff.push_back((int)tC.size());
+      for (size_t x = 0; x < tm[v].size(); ++x) {
+        const int c = tm[v][x];
+        at[c] = (int)tS.size(); tS.push_back(ts[v][x]);
+        if (cU[c] == cR[c]) dgC.push_back(at[c]);
+      }
+      tOff.push_back((int)tS.size());
     }
+    for (int &c : eCell) c = at[c];
+    rxMemAssign(adjointSweep, lv, tRow.size(), 0);
     termRuns();
   }
   // a source with a tangent in at most a quarter of the directions (the parameter variables: one) adds m WT[s][d] for
@@ -1279,23 +1307,15 @@ struct lsAdjPr {
       rEnd.push_back(tOff[i + 1]); rOff.push_back((int)rEnd.size());
     }
   }
-  // setW's and the gather's index pairs; the directions' tangent variables that a cell touches
+  // setW's index pairs, each direction's parameter (its own tangent is 1 at all times; pX: its row of PT, a row of
+  // zeros without one)
   void dirTables() {
-    std::vector<char> in((size_t)nVar, 0);
-    for (int v : tRow) in[v] = 1;
-    sDst.clear(); sSrc.clear(); gDst.clear(); gSrc.clear(); vLU.clear();
-    rxMemAssign(adjointSweep, vOU, (size_t)nDir + 1, 0);
-    for (int d = 0; d < nDir; ++d) {
-      for (int x = vOff[d]; x < vOff[d + 1]; ++x) {
-        const int v = vList[x];
-        if (v >= nB) { WT[(size_t)v * ndp + d] = 1.0; }
-        else {
-          sDst.push_back(d * nVar + v); sSrc.push_back(tan[(size_t)d * nB + v]);
-          gDst.push_back(v * ndp + d); gSrc.push_back(d * nVar + v);
-        }
-        if (in[v]) vLU.push_back(v);
-      }
-      vOU[d + 1] = (int)vLU.size();
+    sDst.clear(); sSrc.clear();
+    rxMemAssign(adjointSweep, pX, nDir, nVar); rxMemAssign(adjointSweep, hasX, nDir, 0);
+    for (int d = 0; d < nDir; ++d) for (int x = vOff[d]; x < vOff[d + 1]; ++x) {
+      const int v = vList[x];
+      if (v >= nB) { WT[(size_t)v * ndp + d] = 1.0; pX[d] = v; }
+      else { sDst.push_back(v * ndp + d); sSrc.push_back(tan[(size_t)d * nB + v]); hasX[d] = 1; }
     }
   }
   // the loops over the directions run at the compile-time width where there is one, two doubles to a register
@@ -1305,20 +1325,30 @@ struct lsAdjPr {
   // the terms [q, qe) of one row run, added to the registers a
   template <int N> void denseRun(V2 *a, int &q, int qe) {
     for (; q < qe; ++q) {
-      const double m = M[tC[q]]; const double *w1 = &WT[(size_t)tS[q] * N];
-      if (N >= 8 && m == 0.0) continue;   // (a narrow row costs less than the branch)
+      const double m = M[q]; const double *w1 = &WT[(size_t)tS[q] * N];
+      if (m == 0.0) continue;   // (a set's weights reach a part of the cells)
       for (int j = 0; j < N / 2; ++j) a[j] += m * ld2(w1 + 2 * j);
     }
   }
   template <int N> void sparseRun(V2 *a, int &q, int qe) {
     double buf[N];
     for (int j = 0; j < N / 2; ++j) st2(buf + 2 * j, a[j]);
-    for (; q < qe; ++q) if (M[tC[q]] != 0.0) addSparse(buf, M[tC[q]], tS[q], N);
+    for (; q < qe; ++q) if (M[q] != 0.0) addSparse(buf, M[q], tS[q], N);
     for (int j = 0; j < N / 2; ++j) a[j] = ld2(buf + 2 * j);
   }
+  // whether PT's row i has to be formed: the weights reach a cell of it (a parameter's row: always, pairs reads it)
+  bool rowOn(size_t i) {
+    if (tRow[i] >= nB) return true;
+    int q = tOff[i]; const int qe = tOff[i + 1];
+    while (q < qe && M[q] == 0.0) ++q;
+    if (q == qe) return false;
+    lv[nLv++] = tRow[i];
+    return true;
+  }
   template <int N> void rowsPN() {
-    for (size_t x = 0; x < gDst.size(); ++x) WT[gDst[x]] = W[gSrc[x]];
+    nLv = 0;
     for (size_t i = 0; i < tRow.size(); ++i) {
+      if (!rowOn(i)) continue;
       V2 a[N / 2];
       for (int j = 0; j < N / 2; ++j) a[j] = V2{0.0, 0.0};
       int q = tOff[i];
@@ -1334,27 +1364,33 @@ struct lsAdjPr {
     const double *w1 = &WT[(size_t)s * nd];
     for (int x = dOff[s]; x < dOff[s + 1]; ++x) buf[dList[x]] += m * w1[dList[x]];
   }
+  // row += sc (X + X') on the pairs a <= b, X (nd wide) from the pairs' sum over the rows of PT
+  void addPairs(double *row, double sc, const double *X, int nd) const {
+    for (int a = 0, k = 0; a < nDir; ++a)
+      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * (X[a * nd + b2] + X[b2 * nd + a]);
+  }
   template <int N> void pairsN(double *row, double sc) {
-    double ac[N];
-    for (int a = 0, k = 0; a < nDir; ++a) {
+    double X[N * N];
+    for (int a = 0; a < nDir; ++a) {
       V2 s[N / 2];
-      for (int j = 0; j < N / 2; ++j) s[j] = V2{0.0, 0.0};
-      for (int x = vOU[a]; x < vOU[a + 1]; ++x) {
-        const double wa = WT[(size_t)vLU[x] * N + a]; const double *pv = &PT[(size_t)vLU[x] * N];
+      for (int j = 0; j < N / 2; ++j) s[j] = ld2(&PT[(size_t)pX[a] * N + 2 * j]);
+      for (int x = hasX[a] ? 0 : nLv; x < nLv; ++x) {
+        const double wa = WT[(size_t)lv[x] * N + a]; const double *pv = &PT[(size_t)lv[x] * N];
         for (int j = 0; j < N / 2; ++j) s[j] += wa * ld2(pv + 2 * j);
       }
-      for (int j = 0; j < N / 2; ++j) st2(ac + 2 * j, s[j]);
-      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * ac[b2];
+      for (int j = 0; j < N / 2; ++j) st2(X + a * N + 2 * j, s[j]);
     }
+    addPairs(row, sc, X, N);
   }
   // any width: the same sums, one direction at a time
   void rowsPG() {
     const int nd = ndp; double *a = acc.data();
-    for (size_t x = 0; x < gDst.size(); ++x) WT[gDst[x]] = W[gSrc[x]];
+    nLv = 0;
     for (size_t i = 0; i < tRow.size(); ++i) {
+      if (!rowOn(i)) continue;
       for (int d = 0; d < nd; ++d) a[d] = 0.0;
       for (int q = tOff[i]; q < tOff[i + 1]; ++q) {
-        const double m = M[tC[q]];
+        const double m = M[q];
         if (m == 0.0) continue;
         if (spS[tS[q]]) { addSparse(a, m, tS[q], nd); continue; }
         const double *w1 = &WT[(size_t)tS[q] * nd];
@@ -1364,16 +1400,16 @@ struct lsAdjPr {
     }
   }
   void pairsG(double *row, double sc) {
-    const int nd = ndp; double *ac = acc.data();
-    for (int a = 0, k = 0; a < nDir; ++a) {
-      const int b0 = a & ~1;
-      for (int b2 = b0; b2 < nd; ++b2) ac[b2] = 0.0;
-      for (int x = vOU[a]; x < vOU[a + 1]; ++x) {
-        const double wa = WT[(size_t)vLU[x] * nd + a]; const double *pv = &PT[(size_t)vLU[x] * nd];
-        for (int b2 = b0; b2 < nd; b2 += 2) st2(ac + b2, ld2(ac + b2) + wa * ld2(pv + b2));
+    const int nd = ndp;
+    for (int a = 0; a < nDir; ++a) {
+      double *xa = &acc[(size_t)a * nd];
+      std::copy_n(&PT[(size_t)pX[a] * nd], nd, xa);
+      for (int x = hasX[a] ? 0 : nLv; x < nLv; ++x) {
+        const double wa = WT[(size_t)lv[x] * nd + a]; const double *pv = &PT[(size_t)lv[x] * nd];
+        for (int b2 = 0; b2 < nd; b2 += 2) st2(xa + b2, ld2(xa + b2) + wa * ld2(pv + b2));
       }
-      for (int b2 = a; b2 < nDir; ++b2, ++k) row[k] += sc * ac[b2];
     }
+    addPairs(row, sc, acc.data(), nd);
   }
   void pickWidth() {
     typedef void (lsAdjPr::*RF)();
@@ -1387,33 +1423,10 @@ struct lsAdjPr {
     const int k = ndp <= 16 ? ndp / 2 : 0;
     fRows = rf[k]; fPairs = pf[k];
   }
-  // the tangents at the state y: W[d][v] (the parameter components stay 1 where they are set)
+  // the tangents at the state y, for the quads that follow (of every set)
   void setW(const double *y) {
-    for (size_t x = 0; x < sDst.size(); ++x) W[sDst[x]] = y[sSrc[x]];
+    for (size_t x = 0; x < sDst.size(); ++x) WT[sDst[x]] = y[sSrc[x]];
   }
-  // the same for several weight sets: the entries [ea, eb) contracted with the directions once, G[r * npr + pair] for the
-  // r-th row that has entries, gRow[r] (less row0); a set's row then gains sum_r w(gRow[r]) G[r]
-  std::vector<double> G; std::vector<int> gRow;
-  void contract(int ea, int eb, int row0, const double *H) {
-    gRow.clear();
-    int at = -1; double *g = NULL;
-    if (G.size() < (size_t)npr * nB) rxMemAssign(adjointSweep, G, (size_t)npr * nB, 0.0);
-    for (int e = ea; e < eb; ++e) {
-      const int *q = h2 + 4 * e, u = q[1], r = q[2];
-      const double T = H[q[3]];
-      if (T == 0.0) continue;
-      if (q[0] != at) { at = q[0]; g = &G[gRow.size() * npr]; gRow.push_back(at - row0); for (int k = 0; k < npr; ++k) g[k] = 0.0; }
-      for (int xa = dOff[u]; xa < dOff[u + 1]; ++xa) {
-        const int da = dList[xa]; const double ta = T * W[(size_t)da * nVar + u];
-        for (int xb = (u == r ? xa : dOff[r]); xb < dOff[r + 1]; ++xb) {
-          const int db = dList[xb]; const double v = ta * W[(size_t)db * nVar + r];
-          g[da <= db ? rk4sPairK(da, db, nDir) : rk4sPairK(db, da, nDir)] += (u != r && da == db) ? 2.0 * v : v;
-        }
-      }
-    }
-  }
-  // row[pair (a, b)] += sc * W_a' M W_b, M = sum_i w(i - row0) D2(row i) over the entries [ea, eb) (H: the companion's
-  // states at the point of setW): the rows are contracted with w first, then the directions
   // M[cell] = sum over the entries [ea, eb) of w(row) * H(entry)
   template <class Wf> void cells(Wf &&w, int ea, int eb, int row0, const double *H) {
     std::fill(M.begin(), M.end(), 0.0);
@@ -1423,6 +1436,7 @@ struct lsAdjPr {
       if (wi == 0.0) continue;
       for (; e < en; ++e) M[eCell[e]] += wi * H[eH[e]];
     }
+    for (int c : dgC) M[c] *= 0.5;
   }
   // row[pair (a, b)] += sc * W_a' M W_b, M = sum_i w(i - row0) D2(row i) over the entries [ea, eb) (H: the companion's
   // states at the point of setW): the rows are contracted with w first, then the directions
@@ -3654,12 +3668,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       auto pairQ = [&](const XPlan &P, const double *V, double sc, int ea, int eb, int row0, const double *H,
                        const std::vector<double *> *rows = NULL) {
         const std::vector<double *> &rowK = rows != NULL ? *rows : prK;
-        if (nSet == 1) { pr.quad(rowK[0], sc, [&](int c) { return valZ(P, V, 0, c); }, ea, eb, row0, H); return; }
-        pr.contract(ea, eb, row0, H);
-        for (int k = 0; k < nSet; ++k) {
-          double *row = rowK[k]; const double *g = pr.G.data();
-          for (int c : pr.gRow) { const double x = sc * valZ(P, V, k, c); for (int q = 0; q < pr.npr; ++q) row[q] += x * g[q]; g += pr.npr; }
-        }
+        for (int k = 0; k < nSet; ++k) pr.quad(rowK[k], sc, [&](int c) { return valZ(P, V, k, c); }, ea, eb, row0, H);
       };
       // the initial values of set r (rk4sIniDx0()): mu += V' dx0/dp (and their second derivatives along the pairs)
       struct XD { int r, c, p; double v; };
