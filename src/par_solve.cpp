@@ -1511,6 +1511,26 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
 // Returns the index it registered the dose at, -1 when it registered none.  yF:
 // the state the dose's start read f() and dF/dp at (yp for a fixed rate, which keeps
 // none), so its stop removes the forcing the start added (#2810, #2777).
+// Fills the registry entry r of the infusion start infBixds (cmt, whI, n offsets) read at f() = f.
+static inline void esSSRegFill(rx_solving_options_ind *ind, esSSReg *r, int infBixds, int cmt,
+                               int whI, int n, int extraN0, int hasF, double dur, double t0,
+                               double f) {
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && hasF && f != 0.0) ? cmt : -1;
+  r->offN = n;
+  r->idx0 = extraN0;
+  r->idx1 = ind->extraDoseN[0];
+  r->rec = ind->idose[infBixds];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
+  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  r->f = f;
+  r->fdur = f != 0.0 ? dur / f : 0.0;
+  // a lagged fixed duration's windows read f() at its lagged start, as above
+  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
+}
+
 static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                             int extraN0, double dur, double t0, double xout,
                             double *yp, double *yF) {
@@ -1522,7 +1542,6 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   int np = _rxEsNParam;
   if (!esSSRegReserve(np)) return -1;
   int k = _esSSRegN;
-  esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
   // at the start's record (the cycles may end at the stop's) and with the dose history
@@ -1535,20 +1554,7 @@ static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   ind->idx = oIdx;
   _esOnHistOut(ind, hist);
   if (!ok) return -1;
-  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
-  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
-  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
-  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
-  r->offN = n;
-  r->idx0 = extraN0;
-  r->idx1 = ind->extraDoseN[0];
-  r->rec = ind->idose[infBixds];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
-  r->f = f;
-  r->fdur = f != 0.0 ? dur / f : 0.0;
-  // a lagged fixed duration's windows read f() at its lagged start, as above
-  r->ft0 = r->ddurCmt >= 0 ? t0 + ind->ssFOff : t0;
+  esSSRegFill(ind, &_esSSReg[k], infBixds, cmt, whI, n, extraN0, dF != NULL, dur, t0, f);
   _esSSRegN++;
   return k;
 }
