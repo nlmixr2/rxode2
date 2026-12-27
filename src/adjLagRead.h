@@ -207,7 +207,9 @@ struct rxAdjLagRows {
       if (j < 0) continue;
       const double *l = at(j) + (size_t)c2 * np, g = (v[0] - v[1]) / (2.0 * d);
       // (a mixed derivative of that dose's lag counts too: it can be nonzero where the lag's own to an eta is 0)
-      for (int a = 0; a < nT && c2 < ns; ++a) {
+      // (all it adds is a product with the clock's own derivatives, to anything but an eta)
+      const bool clk = g != 0.0 || (nT > 0 && !std::equal(e[0].begin(), e[0].begin() + eta0, e[1].begin()));
+      for (int a = 0; a < nT && c2 < ns && clk; ++a) {
         const double *m = at(j) + (size_t)(ns + a * ns + c2) * np;
         etaClock = etaClock || std::any_of(m, m + np, [](double x) { return x != 0.0; });
       }

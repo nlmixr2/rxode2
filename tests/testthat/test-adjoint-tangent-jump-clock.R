@@ -128,6 +128,16 @@ rxTest({
     .no("exp(tl + eta)", "1 + kt * tafd0()", c(kt = 0, tl = 0, eta = 0))
   })
 
+  test_that("alag() with an eta times the time of a dose whose lag has a mixed derivative", {
+    skip_on_cran()
+    .m <- "d/dt(a) <- 0\nd/dt(b) <- -b\nalag(a) <- tl * exp(eta)\nalag(b) <- 1 + 0.5 * eta * tafd0()"
+    # b = exp(-(2 - eta (3 - tl exp(eta)) / 2))
+    for (.k in .me) {
+      .g <- .grad(.m, .two, c(tl = 0, eta = 0), .k)
+      expect_equal(.g, exp(-2) * rbind(c(0, 1.5), c(-0.5, 2.25)), tolerance = 1e-6, info = .k)
+    }
+  })
+
   test_that("f() with an ifelse() inside a comparison or a step function", {
     skip_on_cran()
     .e <- as.data.frame(et(amt = 100, cmt = "x") |> et(c(5, 24)))
@@ -163,6 +173,20 @@ rxTest({
     for (.me1 in .me) {
       .g <- .grad(.m, .e, c(k = .k, tl = 0, eta = 0), .me1)
       .w <- .x * rbind(c(-4, .k, .k), c(1 - 4 * .k, .k + .k^2, .k + .k^2))
+      expect_equal(.g, .w, tolerance = 1e-6, info = .me1)
+    }
+    # divided by an ifelse(): f() = 1 - 0.1 / L at the landing time 1 + L
+    .m <- "d/dt(x) <- -k * x\nalag(x) <- exp(tl + eta)\ns <- ifelse(t > 1, t - 1, 0)
+      f(x) <- ifelse(s > 0.5, 1 - 0.1 / s, 1)"
+    .y <- function(q) {
+      .l <- exp(q[["tl"]] + q[["eta"]])
+      (1 - 0.1 / .l) * exp(-q[["k"]] * (5 - .l))
+    }
+    .p <- c(k = .k, tl = 0, eta = 0)
+    .y2 <- function(q) unname(.adjFdOf(.y, q, "eta"))
+    for (.me1 in .me) {
+      .g <- .grad(.m, .e, .p, .me1)
+      .w <- unname(rbind(.adjFdOf(.y, .p), .adjFdOf(.y2, .p)))
       expect_equal(.g, .w, tolerance = 1e-6, info = .me1)
     }
   })

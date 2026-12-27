@@ -107,7 +107,13 @@
   }
   .c <- symengine::get_args(hold$call[[.same[1L]]])[[1L]]
   .f <- function(.t) symengine::subs(symengine::S(.t), symengine::Symbol("rx_tpA_"), .c)
-  .f("rx_tpI(rx_tpA_)") * .at("rx_tpI") + .f("rx_tpN(rx_tpA_)") * .at("rx_tpN")
+  .yes <- .at("rx_tpI")
+  .no <- .at("rx_tpN")
+  # (a marker in a denominator: the side without a value stays guarded by its ifelse())
+  if (any(grepl("\\b(zoo|nan|inf|oo)\\b", c(as.character(.yes), as.character(.no)), ignore.case = TRUE))) {
+    return(e)
+  }
+  .f("rx_tpI(rx_tpA_)") * .yes + .f("rx_tpN(rx_tpA_)") * .no
 }
 
 #' Placeholders for the calls of some functions
