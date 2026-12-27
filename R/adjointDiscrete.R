@@ -391,7 +391,8 @@
   # with the outputs, so an equation reads the value of the previous record, as in the model itself
   .lines <- gsub("[[:space:]]", "", .norm)
   .last <- function(.pre) max(0L, which(startsWith(.lines, .pre)))
-  .ddt <- vapply(sprintf("d/dt(%s)=", st), .last, 0L)
+  # (d/dt(x)~ hides the state)
+  .ddt <- vapply(st, function(.s) max(.last(sprintf("d/dt(%s)=", .s)), .last(sprintf("d/dt(%s)~", .s))), 0L)
   .mtAt <- vapply(
     sprintf("mtime(%s)", vapply(model$..mtimeOrd, function(.v) rxFromSE(.v), "")),
     function(.v) sum(.ddt < .last(.v)),

@@ -251,7 +251,8 @@
 .rxPruneModRe <- "^(alag|lag|f|F|rate|dur|mtime)[(]"
 
 .rxPruneModHelper <- function(lhs) {
-  paste0("rx_", gsub("[^A-Za-z0-9]+", "_", sub("[)]$", "", lhs)))
+  # (a.b and a_b are two names)
+  paste0("rx_", gsub("[^A-Za-z0-9]+", "_", gsub(".", "_dot_", sub("[)]$", "", lhs), fixed = TRUE)))
 }
 
 ## Modifiers assigned anywhere inside an if/else of the quoted model
@@ -280,12 +281,13 @@
   .h
 }
 
-## One assignment line; a helper is hidden (`~`) and copied to its modifier
+## One assignment line; a helper is hidden (`~`) and copied to its modifier; an
+## mtime() is also an output, hidden with `~`
 .rxPruneModLine <- function(mod, target, op, v) {
   if (identical(mod, target)) {
     return(paste0(target, op, v))
   }
-  paste0(target, "~", v, "\n", mod, "=", target)
+  paste0(target, "~", v, "\n", mod, if (startsWith(mod, "mtime(")) op else "=", target)
 }
 
 .rxPruneKeep <- function(lhs, envir) {
