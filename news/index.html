@@ -418,7 +418,8 @@
 </ul></div>
 <div class="section level4">
 <h4 id="event-tables-development-version">Event tables<a class="anchor" aria-label="anchor" href="#event-tables-development-version"></a></h4>
-<ul><li>
+<ul><li>Overlapping infusions of one rate keep their own stops when translated data is translated again. <code><a href="../reference/etTrans.html">etTrans()</a></code> says which stop belongs to which start in the <code>rxInfPair</code> attribute, which a plain data frame of its output (as a nlmixr2est fit solves) loses, so the stops were paired first-in-first-out: with <code>f()</code>, or a lagged steady state, the infusions then ran for the wrong time. The <code>II</code> of such a stop, otherwise 0, now says how many starts of its rate back its own start is. Counts that no longer fit, because infusions were removed or moved in the translated data, warn and pair as before. The <code><a href="../reference/etTrans.html">etTrans()</a></code> golden snapshots of the 48 <code>nmtest</code> cases with recorded pairs changed in that <code>II</code> only (nlmixr2/nlmixr2est#2482).</li>
+<li>
 <code><a href="../reference/etTrans.html">etTrans()</a></code> reads a <code>NaN</code> DV and a <code>NaN</code> AMT on an EVID 0 record as it reads them everywhere else, which is also how nlmixr2est 7.2.1’s <code>.nmObsRows()</code> reads them: a <code>NaN</code> DV is a value, so a record with one and a nonzero AMT stays an observation instead of becoming a dose; a <code>NaN</code> AMT is missing, so a record with a missing DV and a <code>NaN</code> AMT is EVID 2 rather than an observation with no
 <ol start="505" style="list-style-type: upper-roman"><li></li>
 </ol></li>

@@ -160,7 +160,7 @@
   <main id="main" class="col-md-9"><div class="page-header">
       <img src="../logo.png" class="logo" alt=""><h1>Classic evid codes</h1>
             
-            <h4 data-toc-skip class="date">2026-12-27</h4>
+            <h4 data-toc-skip class="date">2026-12-28</h4>
       
       <small class="dont-index">Source: <a href="https://github.com/nlmixr2/rxode2/blob/main/vignettes/rxode2-events-classic.Rmd" class="external-link"><code>vignettes/rxode2-events-classic.Rmd</code></a></small>
       <div class="d-none name"><code>rxode2-events-classic.Rmd</code></div>
@@ -429,6 +429,69 @@ bioavailability changes rate of infusion)</p>
 </tr>
 </tbody>
 </table>
+<p>Overlapping infusions with the same rate to the same compartment</p>
+<p>When infusions to one compartment have the same <code>evid</code> and
+the same rate, the records alone do not say which <code>-amt</code>
+record stops which infusion. The <code>ii</code> of the
+<code>-amt</code> record, otherwise <code>0</code>, can say it: it is
+the number of starts to count back to reach the start of that infusion,
+where <code>1</code> is the latest start before the stop. Only starts of
+the same subject, <code>evid</code> and rate are counted.</p>
+<p><em>A rate 10 infusion to compartment 1 from time 0 to 10, and a
+second one from time 2 to 5</em></p>
+<table class="table">
+<thead><tr class="header">
+<th>time</th>
+<th>evid</th>
+<th>amt</th>
+<th>ii</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td>0</td>
+<td>10101</td>
+<td>10</td>
+<td>0</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>10101</td>
+<td>10</td>
+<td>0</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>10101</td>
+<td>-10</td>
+<td>1</td>
+</tr>
+<tr class="even">
+<td>10</td>
+<td>10101</td>
+<td>-10</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<p>The stop at time 5 counts back 1 start, to the infusion that started
+at time 2. The stop at time 10 counts back 2 starts, to the infusion
+that started at time 0.</p>
+<p>With an <code>ii</code> of <code>0</code> on the stops, the first
+infusion to start is the first to stop, so the same records are an
+infusion from time 0 to 5 and one from time 2 to 10. The two readings
+give the same total rate at every time, but they differ once
+<code>f()</code> changes the duration of each infusion.</p>
+<p>The count has to be on every stop of that subject, <code>evid</code>
+and rate; if one of them has none, the counts are not used. Counts that
+point to a start that is not there, or two stops that point to the same
+start, give a warning, and the stops are then paired in time order. An
+<code>ii</code> that only repeats the dosing interval on every record is
+not a count.</p>
+<p><code><a href="../reference/etTrans.html">etTrans()</a></code> writes these counts where the infusions would
+otherwise be paired incorrectly, so translated data can be saved as a
+data frame and translated again. If you remove or move infusions in
+translated data, update the counts, or set the <code>ii</code> of the
+stops to <code>0</code>.</p>
 <p>Modeled rate with amount of 50</p>
 <table class="table">
 <thead><tr class="header">
