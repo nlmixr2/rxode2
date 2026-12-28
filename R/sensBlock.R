@@ -18,6 +18,10 @@
   if (length(.mv$sens) == 0L || !isTRUE(.mv$flags[["linCmtFlg"]] == 0L)) {
     return(FALSE)
   }
+  if (identical(.mv$trans[["jac"]], "coupled")) {
+    # .rxJacStateModel() wrote its lines for a block model; they are not read again
+    return(TRUE)
+  }
   .key <- paste0(.mv$md5["parsed_md5"], "_sensBlock")
   .ret <- .rxSolveCacheGet(.key)
   if (is.null(.ret)) {

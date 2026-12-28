@@ -59,6 +59,16 @@ rxTest({
     expect_equal(unname(as.matrix(.s[, rxModelVars(.m)$state])), unname(.exact3(.s$time)), tolerance = 1e-7)
   })
 
+  test_that("the solve takes the block model also where its lines branch on a zero sensitivity", {
+    # the branches must not send the model back to the whole Jacobian
+    .m <- rxode2("d/dt(c) = -vm*c/(km + c); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
+    .j <- .rxJacStateModel(.m)
+    expect_match(.j$code, "ifelse(", fixed = TRUE)
+    expect_true(.rxJacPlainOnly(.j$obj))
+    .s <- rxSolve(.m, c(vm = 1, km = 2), et(c(0, 1, 4)), method = "ros4")
+    expect_equal(rxModelVars(.s)$trans[["jac"]], "coupled")
+  })
+
   test_that("a model's own lines stay, also where they are not the derivative", {
     # the user's f_y and temporaries, plus the generated couplings
     .m <- rxode2(paste0(
