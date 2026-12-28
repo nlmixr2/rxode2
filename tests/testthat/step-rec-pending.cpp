@@ -93,6 +93,12 @@ static void scenarioHandOut(IntegerVector &out) {
     done.get_future().get(); b.join();
     pCtl(3, 0, lay); out[13] = pAsk(8, 0);
   }
+  // nor by the subject's own latest one, still pending when it was spent
+  out[15] = NA_INTEGER;
+  if (pSpend != NULL) {
+    pCtl(0, 2, NULL); solve(0, 1); pSpend(0, false);
+    pCtl(3, 0, lay); out[15] = pAsk(8, 0);
+  }
   // an allowed record is handed out only to the method and point it was made at
   pCtl(0, 2, NULL); solve(0, 1); pCtl(3, 0, lay);
   const double key1[2] = {1.0, 2.5};
@@ -104,7 +110,7 @@ IntegerVector stepRecPendingDrive(std::string so) {
   if (lib == NULL) stop("rxode2 library not loaded");
   bindEntries(lib);
   pCtl(0, 2, NULL); pCtl(1, 0, lay); pCtl(2, 1, NULL);
-  IntegerVector out(15);
+  IntegerVector out(16);
   scenarioKeepAndFlush(out);
   scenarioHandOut(out);
   pCtl(2, 0, NULL); pCtl(1, 0, NULL); pCtl(4, -1, NULL);
