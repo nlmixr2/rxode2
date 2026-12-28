@@ -58,7 +58,8 @@ struct rk4sAdjSt {
   std::vector<int> jacRow, jacCol;
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
-  // over (base states, h2Nh parameters; r = the number of both: a first derivative over u); h2Dep: a dosing modifier reads one of those parameters
+  // over (base states, h2Nh parameters; r = the number of both: a first derivative over u)
+  // h2Dep: a dosing modifier reads one of those parameters
   // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
   // dx0; 4: the time
   // rows, flat, .rxAdjointTimeRows())
@@ -338,8 +339,8 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
 // states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
 // the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
-// hess = 4 (after both): the last block is the sum of the second tangents along the first nDir directions with the weights
-// of rxode2AdjXComb(), and the seed sets are those of adjContract.h (the other arguments are not read).
+// hess = 4 (after both): the last block is the sum of the second tangents along the first nDir directions with the
+// weights of rxode2AdjXComb(), and the seed sets are those of adjContract.h (the other arguments are not read).
 // hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
 static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
   A.xBlk.clear(); A.xNBlk = 0;
@@ -1233,6 +1234,11 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
 // half the inverse of
 static std::vector<double> _rxAdjKFixCon; static int _rxAdjKFixQ = 0;
 extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
+static void rxAdjKFixContract(int cSub) {
+  const size_t q = _rxAdjKFixQ;
+  if (q > 0 && _rxAdjKFixCon.size() >= q * q * (cSub + 1))
+    rxode2AdjXComb((int)q, (int)q + 1, (int)q, &_rxAdjKFixCon[q * q * cSub]);
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1251,11 +1257,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
   rxAdjKFixCopyCovers(pass, K, off, nObs, nBase, tot, cover);
   *pairSet = _rxAdjKFixPairSet[pass];
-  const size_t q = _rxAdjKFixQ;
-  if (q > 0) {
-    if (_rxAdjKFixCon.size() != q * q * nsub) return -1;
-    rxode2AdjXComb((int)q, (int)q + 1, (int)q, &_rxAdjKFixCon[q * q * cSub]);
-  }
+  rxAdjKFixContract(cSub);
   if (outSeed && *pairSet == -2) return rxAdjKFixCopyAllSeeds(pass, K, off, nObs, tot, outSeed) < 0 ? -1 : K;
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;

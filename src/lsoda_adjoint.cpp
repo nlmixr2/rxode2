@@ -1271,7 +1271,10 @@ struct lsAdjPr {
     rxMemAssign(adjointSweep, eNx, (size_t)nE, 0);
     for (int e = 0; e < nE; ++e) {
       int u = h2[4 * e + 1], r = h2[4 * e + 2];
-      if (u < 0 || u >= nVar || r < 0 || r >= nVar) { eCell[e] = -1; eH[e] = h2[4 * e + 3]; continue; }   // (an entry no quadrature reads)
+      if (u < 0 || u >= nVar || r < 0 || r >= nVar) {   // (an entry no quadrature reads)
+        eCell[e] = -1; eH[e] = h2[4 * e + 3];
+        continue;
+      }
       int &c = id[(size_t)u * nVar + r];
       if (c < 0) { c = (int)cU.size(); cU.push_back(u); cR.push_back(r); }
       eCell[e] = c; eH[e] = h2[4 * e + 3];
@@ -2943,7 +2946,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     return;
   }
   lsAdjCon con;   // the contracted second-order set (rxode2AdjPairSet, hess = 4)
-  if (rk4sAdj().pairCon > 0 && !con.init(sp, pr, xk, rk4sAdj().pairCon)) {
+  if (!con.init(sp, pr, xk)) {
     rk4sRefuse(op, ind, nBase, np, sensOff, "the declared blocks are not those of a contracted second-order set");
     return;
   }
@@ -3568,14 +3571,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       const int xcN = (xcOk && Tx.xcN <= nSet && Tx.xcSrc < nSet && Tx.xcBlk < nBk) ? Tx.xcN : 0;
       const int xcB = xcN > 0 ? Tx.xcBlk : 0, xcSrc = Tx.xcSrc;
       const double *xcC = Tx.xcCoef.data();
-      if (con.on) {
-        if (nSet != con.nSet()) {
-          if (lsPc.row != NULL) std::fill_n(lsPc.row, (size_t)nSet * pr.npr, NA_REAL);
-          spBad = true;
-          return;
-        }
-        con.weights(Tx.xcN == con.q && Tx.xcBlk == con.q ? Tx.xcCoef : std::vector<double>());
-      }
+      con.begin(nSet, Tx.xcN, Tx.xcCoef, spBad);
       if (xcB > 0) rxMemResize(adjointSweep, muK, nSet + xcB, std::vector<double>(np, 0.0));   // the block vectors' quadratures as model-state vectors
       // aOf: the vector of (set, block) before ordering (-1 none); lev: its level; def: the positions a vector has
       auto mkPlan = [&](XPlan &P, std::vector<int> aOf, const std::vector<int> &lev, const std::vector<std::vector<char> > &def, std::vector<int> &perm) {
@@ -3721,11 +3717,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       auto pairQ = [&](const XPlan &P, const double *V, double sc, int ea, int eb, int row0, const double *H,
                        const std::vector<double *> *rows = NULL) {
         const std::vector<double *> &rowK = rows != NULL ? *rows : prK;
-        auto val = [&](int k, int c) { return valZ(P, V, k, c); };
-        if (con.on && ea == 0) { con.rows(val, sc, H - nJ, H, rowK); return; }
-        for (int k = 0; k < (con.on ? con.q + 2 : nSet); ++k)
-          pr.quad(rowK[k], sc, [&](int c) { return valZ(P, V, k, c); }, ea, eb, row0, H);
-        if (con.on) con.ini(val, sc, H, rowK[con.q + 1]);
+        con.quads(pr, [&](int k, int c) { return valZ(P, V, k, c); }, nSet, rowK, sc, ea, eb, row0, H, nJ);
       };
       // the initial values of set r (rk4sIniDx0()): mu += V' dx0/dp (and their second derivatives along the pairs)
       struct XD { int r, c, p; double v; };

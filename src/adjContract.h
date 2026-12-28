@@ -2,16 +2,17 @@
 //   sum_kl W_kl d2 J / dh_k dh_l   (k, l the first q directions, W symmetric)
 // next to those of the sets dJ/dh_k, from the products that those form anyway.  Included by lsoda_adjoint.cpp.
 //
-// The base states are z = (x, S_1 .. S_q, S_q+1 .. S_q+p, s): the model states, their tangents along every direction,
-// and s = sum_kl W_kl x_kl; the blocks of rxode2AdjPairSet(hess = 3) in that order.  The seed sets: l < q seeds
+// The base states are z = (x, S_1 .. S_q, S_q+1 .. S_q+p, s): the model states, their tangents along every
+// direction, and s = sum_kl W_kl x_kl; the blocks of rxode2AdjPairSet(hess = 3) in that order.  The seed sets: l < q seeds
 // dJ/dh_l, set q seeds J, set q + 1 the contraction, set q + 2 + j seeds dJ/dh_(q+j) (no pair rows: its costate is read).
 // With mu, mu_l, rho the costates of x in the sets q, l and q + 1, Z the tangents of (x, h) and X_l those of S_l:
 //   M  = mu'f''                    A_l = mu_l'f'' + mu'D2(S_l')       (over (x, h))
 //   set l:      X + X',  X = Z'(A_l Z / 2 + M X_l)
 //   set q + 1:  X + X',  X = Z'A Z / 2 + sum_l Y_l'(2 A_l Z + M X_l) + C'G,   Y_l = sum_k W_lk X_k
 //     A = rho'f'' + sum_l rho_l'D2(S_l') + mu'D2(s'), the derivatives of s' over (x, h) alone
-// The tangents s_b of s are not states: they enter linearly, through the costate's forcing, so the part of the pair (a, b)
-// that reads s_b is C_a'G_b, C_a the costate of x in the set of direction a and G_b the forcing of s_b (by duality).
+// The tangents s_b of s are not states: they enter linearly, through the costate's forcing, so the part of the pair
+// (a, b) that reads s_b is C_a'F_b, C_a the costate of x in the set of direction a and F_b the forcing of s_b (by
+// duality).
 #ifndef RX_ADJ_CONTRACT_H
 #define RX_ADJ_CONTRACT_H
 
@@ -28,7 +29,6 @@ struct lsAdjCon {
   std::vector<Ent> jg, hg, ig;       // first derivatives of s' (over base states; over the parameters), of s(0)
   std::vector<double> W;             // q x q
   std::vector<double> m0, al, a4, XS, YS, G, N, U, F, X4, X, cs;
-  int nSet() const { return q + 2 + p; }
   int xAt(int i) const { return st[i]; }
   int tanAt(int l, int i) const { return st[(size_t)(1 + l) * n + i]; }
   int sumAt(int i) const { return st[(size_t)(1 + q + p) * n + i]; }
@@ -36,9 +36,12 @@ struct lsAdjCon {
   int posOf(int v) const { return v < pr->nB ? pos[v] : n + v - pr->nB; }
   int varOf(int u) const { return u < n ? st[u] : pr->nB + u - n; }
 
-  bool init(const lsAdjSp &sp, const lsAdjPr &P, const lsAdjX &xk, int nCon) {
+  // false: a contracted set is asked for and the blocks are not its
+  bool init(const lsAdjSp &sp, const lsAdjPr &P, const lsAdjX &xk) {
+    const int nCon = rk4sAdj().pairCon;
     on = false;
-    if (nCon <= 0 || !P.on || xk.nBk < nCon + 2 || P.nDir != xk.nBk - 2) return false;
+    if (nCon <= 0) return true;
+    if ( !P.on || xk.nBk < nCon + 2 || P.nDir != xk.nBk - 2) return false;
     pr = &P; n = xk.n; q = nCon; p = xk.nBk - 2 - q; nh = P.nVar - P.nB; st = xk.st;
     rxMemAssign(adjointSweep, pos, P.nB, -1);
     for (int i = 0; i < n; ++i) pos[st[i]] = i;
@@ -55,30 +58,37 @@ struct lsAdjCon {
   }
   // the entries by kind.  Those of S_l over another tangent repeat f'' (they are formed from M)
   void entries(const lsAdjSp &sp, const lsAdjX &xk) {
-    const int i0 = rk4sAdj().h2Nb + pr->nOut;
     std::vector<int> id((size_t)(n + nh) * (n + nh), -1);
     cell.clear(); ex.clear(); es.clear(); eg.clear(); jg.clear(); hg.clear(); ig.clear();
-    for (int b = 0; b <= 1 + q + p; ++b) for (int i = 0; i < n; ++i) {
-      const int s = st[(size_t)b * n + i];
-      if (s < 0 || (b > q && b <= q + p)) continue;
-      const bool sum = b == 1 + q + p;
-      for (int e = 0; e < pr->e1; ++e) {
-        const int *h = pr->h2 + 4 * e;
-        if (h[0] != s) continue;
-        if (h[2] == pr->nVar) { if (sum) hg.push_back({i, h[1], h[3]}); continue; }
-        const int u = posOf(h[1]), r = posOf(h[2]);
-        if (u < 0 || r < 0) continue;
-        int &c = id[(size_t)u * (n + nh) + r];
-        if (c < 0) { c = (int)cell.size(); cell.push_back({u, r}); }
-        (b == 0 ? ex : sum ? eg : es).push_back({b == 0 || sum ? i : (b - 1) * n + i, c, h[3]});
-      }
-      if (!sum) continue;
-      for (int e = pr->e2; e < pr->e3; ++e) {
-        const int *h = pr->h2 + 4 * e;
-        if (h[0] - i0 == s && h[2] == pr->nVar) ig.push_back({i, h[1], h[3]});
-      }
+    for (int i = 0; i < n; ++i) seconds(ex, st[i], i, id);
+    for (int l = 0; l < q; ++l) for (int i = 0; i < n; ++i) seconds(es, tanAt(l, i), l * n + i, id);
+    for (int i = 0; i < n; ++i) {
+      const int s = sumAt(i);
+      if (s < 0) continue;
+      seconds(eg, s, i, id);
+      firsts(hg, 0, pr->e1, s, i);
+      firsts(ig, pr->e2, pr->e3, rk4sAdj().h2Nb + pr->nOut + s, i);
       for (int e = sp.rowPtr[s]; e < sp.rowPtr[s + 1]; ++e)
-        if (sp.rw[e].a < pr->nB && xk.blkOf[sp.rw[e].a] != b) jg.push_back({i, sp.rw[e].a, sp.rw[e].k});
+        if (sp.rw[e].a < pr->nB && xk.blkOf[sp.rw[e].a] != 1 + q + p) jg.push_back({i, sp.rw[e].a, sp.rw[e].k});
+    }
+  }
+  // the second derivatives over (x, h) of the equation of the base state s (-1: none), as the entries of row i
+  void seconds(std::vector<Ent> &E, int s, int i, std::vector<int> &id) {
+    for (int e = 0; e < pr->e1; ++e) {
+      const int *h = pr->h2 + 4 * e;
+      if (h[0] != s || h[2] == pr->nVar) continue;
+      const int u = posOf(h[1]), r = posOf(h[2]);
+      if (u < 0 || r < 0) continue;
+      int &c = id[(size_t)u * (n + nh) + r];
+      if (c < 0) { c = (int)cell.size(); cell.push_back({u, r}); }
+      E.push_back({i, c, h[3]});
+    }
+  }
+  // the first derivatives over the parameters in the table's row `row`, among [e0, e1)
+  void firsts(std::vector<Ent> &E, int e0, int e1, int row, int i) const {
+    for (int e = e0; e < e1; ++e) {
+      const int *h = pr->h2 + 4 * e;
+      if (h[0] == row && h[2] == pr->nVar) E.push_back({i, h[1], h[3]});
     }
   }
   // W = A^-1 / 2 (A: as rxode2AdjXComb() was given it; false: it has no inverse, and W is 0)
@@ -87,8 +97,24 @@ struct lsAdjCon {
     if ((int)A.size() != q * q) return false;
     std::vector<double> M(A), Mi((size_t)q * q, 0.0);
     if (!lsAdjInv(M.data(), Mi.data(), q)) return false;
-    for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l) W[(size_t)k * q + l] = 0.25 * (Mi[(size_t)k * q + l] + Mi[(size_t)l * q + k]);
+    for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l)
+      W[(size_t)k * q + l] = 0.25 * (Mi[(size_t)k * q + l] + Mi[(size_t)l * q + k]);
     return true;
+  }
+  // a pass of nSet sets begins, with the matrix A of rxode2AdjXComb(); bad: they are not this one's sets
+  void begin(int nSet, int nA, const std::vector<double> &A, bool &bad) {
+    if (!on) return;
+    if (nSet != q + 2 + p) { on = false; bad = true; return; }
+    weights(nA == q ? A : std::vector<double>());
+  }
+  // sc times the pair rows of the sets 0 .. nSet - 1 from the table's rows [ea, eb) (the equations, ea = 0, or the
+  // initial values), val(k, c): the vector of set k on the base state c
+  template <class Vf> void quads(lsAdjPr &P, Vf &&val, int nSet, const std::vector<double *> &to, double sc, int ea,
+                                 int eb, int row0, const double *H, int nJ) {
+    if (on && ea == 0) { rows(val, sc, H - nJ, H, to); return; }
+    for (int k = 0; k < (on ? q + 2 : nSet); ++k)
+      P.quad(to[k], sc, [&](int c) { return val(k, c); }, ea, eb, row0, H);
+    if (on) ini(val, sc, H, to[q + 1]);
   }
   static void add(double *x, double m, const double *y, int nd) {
     for (int d = 0; d < nd; d += 2) lsAdjPr::st2(x + d, lsAdjPr::ld2(x + d) + m * lsAdjPr::ld2(y + d));
@@ -178,9 +204,10 @@ struct lsAdjCon {
   void parForce(const std::vector<Ent> &E, const double *H) {
     for (const Ent &e : E) pr->addSparse(&F[(size_t)e.i * pr->ndp], H[e.k], e.c, pr->ndp);
   }
-  // sc times the pair rows of the equations at one point: the tangents as pr->setW() left them, the companion's Jacobian J
-  // and second derivatives H there
-  template <int ND, class Vf> void rowsN(Vf &&val, double sc, const double *J, const double *H, const std::vector<double *> &rows) {
+  // sc times the pair rows of the equations at one point: the tangents as pr->setW() left them, the companion's
+  // Jacobian J and second derivatives H there
+  template <int ND, class Vf>
+  void rowsN(Vf &&val, double sc, const double *J, const double *H, const std::vector<double *> &rows) {
     const int nd = ND > 0 ? ND : pr->ndp;
     second<ND>();
     std::fill(m0.begin(), m0.end(), 0.0); std::fill(a4.begin(), a4.end(), 0.0); std::fill(X4.begin(), X4.end(), 0.0);
@@ -219,7 +246,8 @@ struct lsAdjCon {
     outer<ND>(O, U.data(), 0.5, h);
     outerPar<ND>(O, h);
   }
-  template <class Vf> void rows(Vf &&val, double sc, const double *J, const double *H, const std::vector<double *> &to) {
+  template <class Vf>
+  void rows(Vf &&val, double sc, const double *J, const double *H, const std::vector<double *> &to) {
     switch (pr->ndp) {
     case 2: rowsN<2>(val, sc, J, H, to); return;
     case 4: rowsN<4>(val, sc, J, H, to); return;
