@@ -1044,7 +1044,10 @@ rxTest({
     .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 6, 12)) |> et(id = 1:2000))
     .b <- .rxAdjointModel(.txt, c("ka", "k"), stiff = .rxAdjointMethodStiff("rk4s"))
     .ctl <- rxControl(cores = 8L)
+    ## an adjoint solve leaves its record on the thread, so one is held here whatever ran before
+    rxSolve(.b$model, c(ka = 1, k = 0.1), .ev, method = "liblsodaadj", cores = 1L)
     .est <- rxMemoryEstimate(.ev, model = .b$model, control = .ctl)
+    expect_gt(as.numeric(.est$adjointKeep), 0)
     .perProc <- c(
       "adjointWork",
       "adjointSsState",
@@ -1057,7 +1060,9 @@ rxTest({
     )
     expect_true(all(setdiff(.perProc, c("gomega", "gsigma")) %in% names(.est)))
     .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
-    .perSub <- (as.numeric(.est$total) - .fixed) / 2000
+    ## the records an earlier solve of the session left are held already: they
+    ## are no part of a subject's cost
+    .perSub <- (as.numeric(.est$total) - .fixed - as.numeric(.est$adjointKeep)) / 2000
     ## room for the per-process buffers plus 10.5 subjects: 10 per chunk
     local_mocked_bindings(.getFreeRamBytes = function() (.fixed + 10.5 * .perSub) / 0.80)
     expect_equal(.rxOomChunkSize(.b$model, .ev, .ctl), 10L)

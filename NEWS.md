@@ -734,6 +734,10 @@
 
 ## Bug fixes
 
+- The size of the chunks of an automatically chunked solve no longer counts the kept adjoint step records
+  (`adjointKeep` of `rxMemoryEstimate()`) against the free RAM: they are held already.  A session that had
+  solved with an adjoint method could cut a later solve with such a model into chunks of one subject.
+
 - Changing a column of an event table with many subjects (for example `ev$occ <- ...`), `ev[i, ]` and
   expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
   allocated about 10 GB of temporary memory, and in a long R session could end in

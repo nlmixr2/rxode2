@@ -959,12 +959,14 @@ rxMemoryEstimate <- function(
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
-    "adjointKeep",
     "adjointSweep",
     # per solve
     "gomega",
     "gsigma"
   )
+  # bytes this process holds already (the kept adjoint records) are out of the
+  # free RAM: no part of a subject's cost, and not to be taken off it again
+  .heldNames <- "adjointKeep"
   # a chunk is cut by subject id and solves every study of its ids, so the
   # cost of one chunk subject is every study's copy of it
   .nStud <- if (is.null(control$nStud) || is.na(control$nStud)) 1L else max(1L, as.integer(control$nStud))
@@ -973,7 +975,8 @@ rxMemoryEstimate <- function(
   # subjects that fit beside the fixed buffers of an estimate
   .fit <- function(.e) {
     .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
-    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1, .e$effectiveSubs / .nStud)
+    .held <- sum(vapply(.e[intersect(names(.e), .heldNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed - .held) / max(1, .e$effectiveSubs / .nStud)
     .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
     if (.memPerSub <= 0 || .avail <= 0) {
       return(0)
