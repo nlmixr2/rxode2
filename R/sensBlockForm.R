@@ -114,7 +114,8 @@
     return(NA)
   }
   .size <- abs(.f[, 1L])
-  .same <- function(a, b, r) all(abs(a - b) <= 1e-6 * (abs(a) + abs(b) + .size[r]))
+  # the differences have a rounding error of about 2e-12 of the right-hand side
+  .same <- function(a, b, r) all(abs(a - b) <= 1e-6 * (abs(a) + abs(b)) + 1e-10 * .size[r])
   .plain <- seq_len(.n)
   if (!.same(.f[.plain, 1L], .f[.plain, 2L], .plain)) {
     return(FALSE)

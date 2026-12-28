@@ -7,6 +7,8 @@ rxTest({
     expect_true(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a"))
     # equations of its own
     expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -2*k*rx__sens_a_BY_k__ - a"))
+    # also beside a large constant
+    expect_false(.is("d/dt(a) = 0", "d/dt(rx__sens_a_BY_k__) = 1e9 - 500*rx__sens_a_BY_k__"))
     # an adjoint quadrature: it does not read itself
     expect_false(.is("d/dt(a) = -k*a", "d/dt(l) = k*l", "d/dt(rx__sens_a_BY_k__) = l*a"))
     # a plain state that reads a sensitivity
