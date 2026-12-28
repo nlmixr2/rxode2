@@ -61,6 +61,11 @@ rxTest({
     expect_false(.is(.a, paste0(.s, " + (t > 50)*(t < 100)*rx__sens_a_BY_k__")))
     .o <- paste0(" + (t > ", 201:206, ")", collapse = "")
     expect_false(.is(.a, paste0(.s, .o, " + (t > 50)*(t < 100)*rx__sens_a_BY_k__")))
+    # not a polynomial in the sensitivity, which the values at one point can hide; in an output it is no matter
+    for (.x in c("abs(rx__sens_a_BY_k__)", "(rx__sens_a_BY_k__^2)^0.5", "w")) {
+      expect_false(.is("w = max(rx__sens_a_BY_k__, 0)", .a, sprintf("d/dt(rx__sens_a_BY_k__) = -k*%s - a", .x)))
+    }
+    expect_true(.is(.a, .s, "w = exp(rx__sens_a_BY_k__)", "z = abs(w) + (rx__sens_a_BY_k__ > 0)"))
     # the same comparison written in three ways
     expect_true(.is(
       "d/dt(a) = -k*a*(t > 50)",

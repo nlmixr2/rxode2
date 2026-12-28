@@ -4,50 +4,81 @@
 ## The comparisons of the model language
 .rxCompareOps <- c(">", "<", ">=", "<=", "==", "!=")
 
-#' Does a plain state or a condition read a sensitivity state?
+#' Arguments of a call in which a sensitivity state can stand
 #'
-#' Also through other variables.  At one point a comparison or a branch hides
-#' that it does.
+#' Forward sensitivity equations are polynomials in the sensitivities, so the
+#' other arguments and functions (`abs()`, a comparison) must not read one.
+#'
+#' @param e call
+#' @param op its function
+#' @return positions in `e`
+#' @noRd
+.rxSensPolyArgs <- function(e, op) {
+  if (op %in% c("+", "-", "*", "(", "{", "sum", "prod")) {
+    seq_along(e)[-1L]
+  } else if (op == "/") {
+    2L
+  } else if (op %in% c("^", "**", "Rx_pow", "Rx_pow_di", "R_pow", "R_pow_di", "pow")) {
+    if (is.numeric(e[[3L]]) && e[[3L]] >= 0 && e[[3L]] == round(e[[3L]])) 2L else integer(0)
+  } else if (op %in% c("if", "ifelse")) {
+    seq_along(e)[-(1:2)]
+  } else {
+    integer(0)
+  }
+}
+
+#' Do the equations read a sensitivity state where forward ones do not?
+#'
+#' That is in the equation of a plain state, or in another way than as a
+#' polynomial, also through other variables.  At one point the values can hide
+#' it.  Lines that no equation reads do not count.
 #'
 #' @param st statements of the model
 #' @param plain,sens names of the plain and of the sensitivity states
 #' @return logical
 #' @noRd
 .rxSensBlockReads <- function(st, plain, sens) {
-  .lhs <- character(0) # the variables assigned, and what each reads
-  .rhs <- list()
-  .must <- list() # what must not read a sensitivity
-  .walk <- function(e) {
+  .line <- list() # per line and condition: the variable it sets ("": an equation), all it reads, what must not be one
+  .not <- function(e) {
     if (!is.call(e)) {
-      return(invisible(NULL))
+      return(character(0))
     }
-    .op <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
-    if (.op %in% c("if", "ifelse")) {
-      .must[[length(.must) + 1L]] <<- all.vars(e[[2L]])
-    } else if (.op %in% .rxCompareOps) {
-      .must[[length(.must) + 1L]] <<- all.vars(e)
+    .ok <- .rxSensPolyArgs(e, if (is.name(e[[1L]])) as.character(e[[1L]]) else "")
+    .arg <- as.list(e)
+    c(all.vars(as.call(c(quote(`{`), .arg[-c(1L, .ok)]))), unlist(lapply(.arg[.ok], .not)))
+  }
+  .add <- function(set, e, not) .line[[length(.line) + 1L]] <<- list(set = set, read = all.vars(e), not = not)
+  .walk <- function(e) {
+    .op <- if (is.call(e)) as.character(e[[1L]])[1L] else ""
+    if (.op %in% c("{", "if")) {
+      if (.op == "if") {
+        .add("", e[[2L]], all.vars(e[[2L]]))
+      }
+      lapply(as.list(e)[-seq_len(if (.op == "if") 2L else 1L)], .walk)
     } else if (.op %in% c("=", "<-", "~") && length(e) == 3L) {
       if (is.name(e[[2L]])) {
-        .lhs[length(.lhs) + 1L] <<- as.character(e[[2L]])
-        .rhs[[length(.rhs) + 1L]] <<- all.vars(e[[3L]])
-      } else if (.rxIsDdtLhs(e[[2L]]) && as.character(e[[2L]][[3L]][[2L]]) %in% plain) {
-        .must[[length(.must) + 1L]] <<- all.vars(e[[3L]])
+        .add(as.character(e[[2L]]), e[[3L]], .not(e[[3L]]))
+      } else if (.rxIsDdtLhs(e[[2L]])) {
+        .isPlain <- as.character(e[[2L]][[3L]][[2L]]) %in% plain
+        .add("", e[[3L]], if (.isPlain) all.vars(e[[3L]]) else .not(e[[3L]]))
       }
     }
-    for (.a in as.list(e)[-1L]) {
-      .walk(.a)
-    }
+    invisible(NULL)
   }
   lapply(st, .walk)
-  .read <- sens
-  repeat {
-    .new <- setdiff(.lhs[vapply(.rhs, function(v) any(v %in% .read), logical(1))], .read)
-    if (length(.new) == 0L) {
-      break
+  .set <- vapply(.line, function(l) l$set, character(1))
+  .grow <- function(from, step) {
+    repeat {
+      .new <- setdiff(step(from), from)
+      if (length(.new) == 0L) {
+        return(from)
+      }
+      from <- c(from, .new)
     }
-    .read <- c(.read, .new)
   }
-  any(unlist(.must) %in% .read)
+  .needed <- .grow("", function(x) unlist(lapply(.line[.set %in% x], function(l) l$read)))
+  .isSens <- .grow(sens, function(x) .set[vapply(.line, function(l) l$set != "" && any(l$read %in% x), logical(1))])
+  any(unlist(lapply(.line[.set %in% .needed], function(l) l$not)) %in% .isSens)
 }
 
 #' The combinations of branches the block form is checked in
