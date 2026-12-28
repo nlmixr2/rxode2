@@ -14,6 +14,16 @@
 
 ## New features
 
+- Each subject's solver counters (`rc`, and the counts of solver steps, right-hand side
+  calls and Jacobian evaluations) sit one cache line apart instead of in four arrays
+  indexed by subject, so threads solving neighbouring subjects no longer share a cache
+  line through the right-hand side counter that every `dydt()` call increments.  A
+  parallel solve of many small subjects is much faster: 20,000 one-compartment subjects
+  on 4 cores 1.69 s to 0.59 s, 1,000 TMDD subjects 0.39 s to 0.23 s, and a warm warfarin
+  `focei` fit 7.45 s to 5.96 s.  Results, the reported `$counts` and one-core times are
+  unchanged.  The counters cost 64 bytes a subject instead of 16, which
+  `rxMemoryEstimate()` counts.
+
 - liblsoda's integrator coefficients are now the precomputed tables that have been in the sources
   unused (`CFODE_STATIC`), instead of being recomputed for every solver context.  `lsoda_common_t`
   shrinks from 2328 to 472 bytes, so a solve of many subjects touches far less per-context memory;
@@ -1556,6 +1566,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations now return the `keep` columns instead of `NA`: an added row (start, event, censoring or interval
+  end) has the data value in effect at its time, or the next one with `keepInterpolation = "nocb"`.  A factor `keep`
+  column stays a factor (#3106).
 - The `logit + boxCox` and `probit + boxCox` transforms (`logitNorm()`/`probitNorm()`
   with `boxCox()`) returned `NA` for every value, so these models could not be
   simulated or estimated.  They now apply Box-Cox to the logit/probit value, with
@@ -1563,6 +1576,9 @@
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
+- `rxSolve()` on an nlmixr2 fit with a `tte()` endpoint now simulates the
+  events, as it does on `fit$finalUi`; it used to return `sim = 0` in every
+  record without a warning (#3105).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
