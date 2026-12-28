@@ -146,6 +146,38 @@ rxTest({
       expect_identical(.rep$grad, .ref$grad)
     }
   })
+  test_that("a long solve does not inflate the records kept after it", {
+    .ready()
+    # subject 1 is dosed every hour for 300 h, the others once
+    .s <- .oral
+    .s$data <- function() {
+      do.call(
+        rbind,
+        lapply(1:3, function(i) {
+          .dt <- if (i == 1) 0:299 else 0
+          .d <- rbind(
+            data.frame(time = .dt, amt = 100, rate = 0, evid = 1L),
+            data.frame(time = c(0.5, 1, 2, 4), amt = 0, rate = 0, evid = 0L)
+          )
+          .d$id <- i
+          .d[order(.d$time, -.d$evid), ]
+        })
+      )
+    }
+    .S <- .setup(.s, 3L)
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
+    withr::defer({
+      .ctl(1L, 0L, NULL)
+      .ctl(0L, 0L)
+    })
+    .ctl(0L, 0L) # (no buffers from the tests before)
+    .ctl(0L, 3L)
+    .ctl(1L, 0L, .lay)
+    .inner(.S)
+    expect_identical(vapply(0:2, function(i) .ctl(5L, i), 0L), rep(1L, 3L))
+    .by <- vapply(0:2, function(i) .ctl(6L, i), 0L)
+    expect_lt(max(.by[2:3]), .by[1] / 4)
+  })
   test_that("keeping on leaves a linCmt() model's solve alone", {
     .ready()
     withr::local_options(rxode2.useLinCmt = TRUE)
