@@ -1506,12 +1506,227 @@ static void etTransInfSeed(const std::vector<std::pair<int,int>>& pairs,
   }
 }
 
+// The recorded pairs also have to outlive the rxInfPair attribute, which any
+// conversion of the table to a plain data frame drops.  So each paired stop
+// says in its ii, otherwise 0, how many starts of its group back its own start
+// is: 1 for the latest start before it.  A stop with a negative ii (a tangent
+// copy, rxIiFOnly() and friends) keeps that mark instead.
+enum etTransInfCountState { infCountNone, infCountUsed, infCountBad };
+
+// Read the counts of a group of classic records, all or none of them: every
+// stop needs a whole number >= 1, and its own start.
+static etTransInfCountState etTransInfReadCounts(const std::vector<int>& rows,
+                                                 const std::vector<int>& isClassic,
+                                                 const std::vector<int>& outPre,
+                                                 const std::vector<double>& amt,
+                                                 const std::vector<double>& ii,
+                                                 std::vector<std::pair<int,int>>& found) {
+  std::vector<int> starts;
+  std::vector<int> taken;
+  bool fits = true;
+  found.clear();
+  for (int r : rows) {
+    if (!isClassic[r]) continue;
+    if (amt[outPre[r]] > 0) {
+      starts.push_back(r);
+      taken.push_back(0);
+      continue;
+    }
+    double k = ii[outPre[r]];
+    if (!(k >= 1.0) || k != std::floor(k)) return infCountNone;
+    if (k > (double)starts.size() || taken[starts.size() - (size_t)k]) {
+      fits = false;
+      continue;
+    }
+    size_t s = starts.size() - (size_t)k;
+    taken[s] = 1;
+    found.emplace_back(starts[s], r);
+  }
+  if (!fits) return infCountBad;
+  return found.empty() ? infCountNone : infCountUsed;
+}
+
+// The first output row of row r's subject
+static int etTransSubjFirstRow(int r, const std::vector<int>& outPre,
+                               const std::vector<int>& id) {
+  int curId = id[outPre[r]];
+  while (r > 0 && id[outPre[r - 1]] == curId) r--;
+  return r;
+}
+
+// Hand-written records may all repeat the dosing interval in ii; that is no
+// count, even where it would fit as one.
+static bool etTransInfIiRepeated(const std::vector<int>& rows,
+                                 const std::vector<int>& outPre,
+                                 const std::vector<int>& evid,
+                                 const std::vector<double>& ii) {
+  double first = ii[outPre[rows[0]]];
+  if (evid[outPre[rows[0]]] % 100 != 1 || !(first > 0.0)) return false;
+  return std::all_of(rows.begin(), rows.end(), [&](int r) {
+    return ii[outPre[r]] == first;
+  });
+}
+
+// Counts that do not fit are intervals when every stop repeats one.
+static bool etTransInfCountIsInterval(const std::vector<int>& rows, int nOut,
+                                      const std::vector<int>& outPre,
+                                      const std::vector<int>& id,
+                                      const std::vector<double>& amt,
+                                      const std::vector<double>& ii) {
+  int curId = id[outPre[rows[0]]];
+  std::set<double> intervals;
+  for (int r = etTransSubjFirstRow(rows[0], outPre, id);
+       r < nOut && id[outPre[r]] == curId; ++r) {
+    if (amt[outPre[r]] > 0) intervals.insert(ii[outPre[r]]);
+  }
+  for (int r : rows) {
+    if (amt[outPre[r]] < 0 && !intervals.count(ii[outPre[r]])) return false;
+  }
+  return true;
+}
+
+// The source compartment of a group of tangent copies of a fixed infusion
+// (every stop has ii = -(source compartment)), 0 for any other group
+static int etTransInfCopySource(const std::vector<int>& rows,
+                                const std::vector<int>& isClassic,
+                                const std::vector<int>& outPre,
+                                const std::vector<double>& amt,
+                                const std::vector<double>& ii) {
+  double mark = 0.0;
+  for (int r : rows) {
+    if (!isClassic[r]) return 0;
+    if (amt[outPre[r]] > 0) continue;
+    if (mark == 0.0) mark = ii[outPre[r]];
+    if (!(mark <= -1.0) || ii[outPre[r]] != mark) return 0;
+  }
+  return (int)(-mark);
+}
+
+// The rows of the infusions a group was copied from, one for one with rows;
+// empty when they do not match
+static std::vector<int> etTransInfSourceRows(const std::vector<int>& rows, int nOut,
+                                             int srcEvid,
+                                             const std::vector<int>& outPre,
+                                             const std::vector<int>& id,
+                                             const std::vector<int>& evid,
+                                             const std::vector<double>& amt) {
+  double rate = std::fabs(amt[outPre[rows[0]]]);
+  int curId = id[outPre[rows[0]]];
+  std::vector<int> src;
+  for (int r = etTransSubjFirstRow(rows[0], outPre, id);
+       r < nOut && id[outPre[r]] == curId; ++r) {
+    if (evid[outPre[r]] == srcEvid && std::fabs(amt[outPre[r]]) == rate) src.push_back(r);
+  }
+  bool same = src.size() == rows.size() &&
+    std::equal(src.begin(), src.end(), rows.begin(), [&](int a, int b) {
+      return amt[outPre[a]] == amt[outPre[b]];
+    });
+  if (!same) src.clear();
+  return src;
+}
+
+// Tangent copies pair as the infusions they were copied from.
+static bool etTransInfPairLikeSource(const std::vector<int>& rows, int nOut,
+                                     const std::vector<int>& isClassic,
+                                     const std::vector<int>& outPre,
+                                     const std::vector<int>& id,
+                                     const std::vector<int>& evid,
+                                     const std::vector<double>& amt,
+                                     const std::vector<double>& ii,
+                                     std::vector<std::pair<int,int>>& found) {
+  int srcCmt = etTransInfCopySource(rows, isClassic, outPre, amt, ii);
+  if (srcCmt == 0) return false;
+  int copyEvid = evid[outPre[rows[0]]];
+  int srcEvid = _rxEncodeEventCmt(copyEvid, srcCmt);
+  if (srcEvid == copyEvid) return false;
+  std::vector<int> src = etTransInfSourceRows(rows, nOut, srcEvid, outPre, id, evid, amt);
+  if (src.empty()) return false;
+  if (etTransInfReadCounts(src, isClassic, outPre, amt, ii, found) != infCountUsed) return false;
+  std::unordered_map<int,int> copyOf;
+  for (size_t a = 0; a < rows.size(); ++a) copyOf[src[a]] = rows[a];
+  for (auto& pr : found) pr = std::make_pair(copyOf[pr.first], copyOf[pr.second]);
+  return true;
+}
+
+// The counts to write for a group's known pairs
+static void etTransInfWriteCounts(const std::vector<int>& rows,
+                                  const std::vector<int>& mate,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<double>& amt,
+                                  const std::vector<double>& ii,
+                                  std::vector<std::pair<int,double>>& newIi) {
+  std::unordered_map<int,int> startNo;
+  int n = 0;
+  for (int r : rows) {
+    if (amt[outPre[r]] > 0) {
+      startNo[r] = n++;
+    } else if (mate[r] != -1 && ii[outPre[r]] >= 0.0) {
+      auto it = startNo.find(mate[r]);
+      newIi.emplace_back(outPre[r], it == startNo.end() ? 0.0 : (double)(n - it->second));
+    }
+  }
+}
+
+// Pair a group by the counts its stops carry, or as the infusions it was
+// copied from.  infCountBad when it has counts that do not fit.
+static etTransInfCountState etTransInfPairCounted(const std::vector<int>& rows, int nOut,
+                                  const std::vector<int>& isClassic,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<int>& id,
+                                  const std::vector<int>& evid,
+                                  const std::vector<double>& amt,
+                                  const std::vector<double>& ii,
+                                  std::vector<int>& mate,
+                                  std::vector<int>& known) {
+  std::vector<std::pair<int,int>> found;
+  if (etTransInfIiRepeated(rows, outPre, evid, ii)) return infCountNone;
+  etTransInfCountState state = etTransInfReadCounts(rows, isClassic, outPre, amt, ii, found);
+  if (state == infCountBad) {
+    return etTransInfCountIsInterval(rows, nOut, outPre, id, amt, ii) ? infCountNone : infCountBad;
+  }
+  if (state == infCountNone &&
+      !etTransInfPairLikeSource(rows, nOut, isClassic, outPre, id, evid, amt, ii, found)) {
+    return infCountNone;
+  }
+  for (const auto& pr : found) {
+    mate[pr.first] = pr.second; mate[pr.second] = pr.first;
+    known[pr.first] = known[pr.second] = 1;
+  }
+  return state;
+}
+
+// Clear the counts of a group that no longer needs its pairs recorded
+static void etTransInfClearCounts(const std::vector<int>& rows,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<double>& amt,
+                                  const std::vector<double>& ii,
+                                  std::vector<std::pair<int,double>>& newIi) {
+  for (int r : rows) {
+    if (amt[outPre[r]] < 0 && ii[outPre[r]] > 0.0) newIi.emplace_back(outPre[r], 0.0);
+  }
+}
+
+// Append a group's known pairs, as 1-based output rows
+static void etTransInfRecordPairs(const std::vector<int>& rows,
+                                  const std::vector<int>& mate,
+                                  const std::vector<int>& known,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<double>& amt,
+                                  std::vector<int>& ret) {
+  for (int r : rows) {
+    if (!known[r] || amt[outPre[r]] < 0) continue;
+    ret.push_back(r + 1);
+    ret.push_back(mate[r] + 1); // 0 = this start has no stop record
+  }
+}
+
 static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& pairs,
                                         const std::vector<int>& classic,
                                         const std::vector<int>& idxOutput,
                                         const std::vector<int>& id,
                                         const std::vector<int>& evid,
-                                        const std::vector<double>& amt) {
+                                        const std::vector<double>& amt,
+                                        std::vector<double>& ii) {
   std::vector<int> ret;
   if (pairs.empty() && classic.empty()) return IntegerVector(0);
   std::vector<int> outRow, outPre;
@@ -1530,21 +1745,30 @@ static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& p
     return a < b;
   });
   std::vector<int> rows;
+  std::vector<std::pair<int,double>> newIi; // applied last: a copy reads its source's
+  bool badCount = false;
   size_t g = 0;
   while (g < seed.size()) {
     size_t gEnd = g + 1;
     while (gEnd < seed.size() && key(seed[gEnd]) == key(seed[g])) gEnd++;
     etTransInfGroupRows(rows, seed[g], nOut, outPre, id, evid, amt);
+    etTransInfCountState counted =
+      etTransInfPairCounted(rows, nOut, isClassic, outPre, id, evid, amt, ii, mate, known);
+    if (counted == infCountBad) badCount = true;
     etTransInfPairClassic(rows, isClassic, outPre, amt, mate, known);
     if (etTransInfGroupMispaired(rows, mate, known, outPre, amt)) {
-      for (int r : rows) {
-        if (!known[r] || amt[outPre[r]] < 0) continue;
-        ret.push_back(r + 1);
-        ret.push_back(mate[r] + 1); // 0 = this start has no stop record
-      }
+      etTransInfWriteCounts(rows, mate, outPre, amt, ii, newIi);
+      etTransInfRecordPairs(rows, mate, known, outPre, amt, ret);
+    } else if (counted != infCountNone) {
+      etTransInfClearCounts(rows, outPre, amt, ii, newIi);
     }
     for (int r : rows) { mate[r] = -1; known[r] = 0; }
     g = gEnd;
+  }
+  for (const auto& w : newIi) ii[w.first] = w.second;
+  if (badCount) {
+    Rf_warningcall(R_NilValue, "%s",
+                   _("infusions removed or moved in translated data; overlapping stops paired in time order"));
   }
   return wrap(ret);
 }
@@ -4314,7 +4538,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (idxOutput.size()-rmAmt <= 0) stop(_("empty data"));
   IntegerVector infPairAttr = etTransInfPairAttr(infPairs, infClassic, idxOutput,
-                                                 id, evid, amt);
+                                                 id, evid, amt, ii);
   IntegerVector doseRowAttr = etTransRowLinkAttr(doseRow, idxInput, recImplied,
                                                  idxOutput, evid, cmtF);
   // an addl repeat keeps its link to the row's first record
