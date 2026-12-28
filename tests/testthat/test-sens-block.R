@@ -176,6 +176,15 @@ rxTest({
       expect_true(.nest("k", .n))
       expect_false(.nest("3", .n))
     }
+    # a tanh() of the model is no smoothed step, one in the derivative of a comparison is
+    expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a + tanh(rx__sens_a_BY_k__)"))
+    expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a + tanh(10*rx__sens_a_BY_k__)"))
+    expect_false(.is("d/dt(a) = -k*tanh(a)", "d/dt(rx__sens_a_BY_k__) = -tanh(a)"))
+    for (.f in c("d/dt(x) = -k*tanh(x)", "d/dt(x) = -k*x*(x > c0)", "d/dt(x) = -k*abs(x - c0)*x")) {
+      .s <- rxNorm(rxode2(.f, calcSens = "k"))
+      expect_true(.is(.s))
+      expect_true(.is(suppressMessages(rxOptExpr(.s))))
+    }
     expect_true(.is(.m2))
     expect_true(.is(.m3))
   })

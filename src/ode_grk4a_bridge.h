@@ -48,8 +48,7 @@ protected:
     void ode_jac(double *solin, double **Jout) override {
         if (blk_.n > 0) {
             blk_.eval(calc_jac_, dydt_, full_neq_, t_cur_, solin, ind_, true);
-            for (int r = 0; r < blk_.n; r++)
-                std::copy(&blk_.J[(size_t)r * blk_.n], &blk_.J[(size_t)r * blk_.n] + blk_.n, Jout[r]);
+            blk_.copyJ(Jout);
             return;
         }
         if (calc_jac_ == NULL) {

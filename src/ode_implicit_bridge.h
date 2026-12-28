@@ -91,8 +91,7 @@ protected:
             (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         if (blk_.n > 0) {
             blk_.eval(calc_jac_, dydt_, full_neq_, eval_time, solin, ind_, rosenbrock);
-            for (int r = 0; r < blk_.n; r++)
-                std::copy(&blk_.J[(size_t)r * blk_.n], &blk_.J[(size_t)r * blk_.n] + blk_.n, Jout[r]);
+            blk_.copyJ(Jout);
             return;
         }
         if (calc_jac_ == NULL) {

@@ -57,6 +57,11 @@ public:
     if (coupling) diff(dydt, neq, t, x, ind);
   }
 
+  // f_y into the rows of libode's Jacobian
+  void copyJ(double **out) const {
+    for (int r = 0; r < n; r++) std::copy(&J[(size_t)r * n], &J[(size_t)r * n] + n, out[r]);
+  }
+
   // z <- W^{-1} z, W = c (I - s J): lu(v) solves with the plain states' block, scale = c s
   template <class Lu>
   void solve(double *z, double scale, Lu lu) {
