@@ -730,6 +730,10 @@
 
 ## Bug fixes
 
+- `ssMethod = "anderson"` now reaches the steady state of higher-order sensitivity states of a slowly
+  eliminated compartment: the orders are accelerated in turn instead of all at once, where round-off decided
+  whether it gave up (with the "did not converge within 'maxSS' doses" warning).
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".

@@ -104,7 +104,8 @@ public:
     x0.assign(neq, 0.0);
     w.assign(na, 0.0);
     nHist = 0; head = 0; havePrev = false; haveX = false;
-    best = INFINITY; stall = 0; restarts = 0;
+    std::fill(bestAt, bestAt + RXSS_ANDERSON_NCLASS, INFINITY);
+    stall = 0; restarts = 0; top = 0;
     nAll = neq;
     on = true;
   }
@@ -163,7 +164,7 @@ public:
       return fallBack();
     }
     pushHistory(f, g);
-    int pr = progress(r);
+    int pr = progress(solveLevel());
     if (pr < 0) return fallBack();
     // diverging: drop the history and take a plain step
     if (pr > 0) return restart();
@@ -213,7 +214,7 @@ private:
                 const double *ssAtol, const double *ssRtol,
                 std::vector<double> &f, std::vector<double> &g, double &r) {
     r = 0.0;
-    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) rc[c] = 0.0;
+    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) rc[c] = now[c] = 0.0;
     for (int j = 0; j < na; j++) {
       int k = idx[j];
       g[j] = yp[k];
@@ -226,6 +227,8 @@ private:
       if (fabs(d) > fMax[j]) fMax[j] = fabs(d);
       r += d*d;
       rc[cls[j]] += d*d;
+      double dn = f[j]/(ssRtol[k]*fabs(g[j]) + ssAtol[k]);
+      now[cls[j]] += dn*dn;
     }
     r = sqrt(r);
     for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) rc[c] = sqrt(rc[c]);
@@ -285,8 +288,33 @@ private:
     havePrev = true;
   }
 
-  // -1 to fall back (stalled), 1 to restart (diverging), 0 to accelerate
+  // A derivative of order d depends on the orders below it only and shares
+  // their carryover, so fitted all together the accelerator has a repeated
+  // eigenvalue to resolve, which round-off does not allow for a slow
+  // elimination.  The orders are therefore solved in turn: top is the lowest
+  // order that is not within the tolerance, a step is fitted to the states up
+  // to it (the higher ones follow), and the returned residual is theirs
+  double solveLevel() {
+    top = 0;
+    if (!hasSens) return sqrt(rc[0]*rc[0]);
+    double s = 0.0;
+    for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) {
+      s += rc[c]*rc[c];
+      top = c;
+      if (now[c] > 1.0) break;
+    }
+    return sqrt(s);
+  }
+
+  // weight of state j in the fit of a step
+  double fitWeight(int j) const {
+    return cls[j] > top ? 0.0 : w[j];
+  }
+
+  // -1 to fall back (stalled), 1 to restart (diverging), 0 to accelerate;
+  // r is compared with the smallest one of the same top order
   int progress(double r) {
+    double &best = bestAt[top];
     if (r < RXSS_ANDERSON_PROGRESS*best) {
       best = r;
       stall = 0;
@@ -307,7 +335,7 @@ private:
       double *q = &Q[(size_t)col.size()*na];
       double n0 = 0.0;
       for (int j = 0; j < na; j++) {
-        q[j] = df[j]*w[j];
+        q[j] = df[j]*fitWeight(j);
         n0 += q[j]*q[j];
       }
       n0 = sqrt(n0);
@@ -342,7 +370,7 @@ private:
     for (int p = 0; p < nc; p++) {
       const double *qp = &Q[(size_t)p*na];
       double d = 0.0;
-      for (int j = 0; j < na; j++) d += qp[j]*f[j]*w[j];
+      for (int j = 0; j < na; j++) d += qp[j]*f[j]*fitWeight(j);
       gam[p] = d;
     }
     for (int p = nc; p--;) {
@@ -377,6 +405,8 @@ private:
   std::vector<int> idx, cls;
   // per class of states: residual norm, first residual norm, ceiling ratio
   double rc[RXSS_ANDERSON_NCLASS] = {0.0}, r0c[RXSS_ANDERSON_NCLASS] = {0.0};
+  // per class, the squared residual in units of the current values' tolerance
+  double now[RXSS_ANDERSON_NCLASS] = {0.0};
   double ceilRatio[RXSS_ANDERSON_NCLASS] = {1e4, 1e8, 1e12, 1e16};
   int na = 0, nAll = 0, m = RXSS_ANDERSON_DEPTH;
   // ring buffers of the residual and output differences (column-major)
@@ -384,8 +414,8 @@ private:
   std::vector<double> fPrev, gPrev, gLast, xPrev, x0, w, fMax;
   int nHist = 0, head = 0;
   bool havePrev = false, haveX = false;
-  double best = INFINITY, maxRatio = RXSS_ANDERSON_MAXRATIO;
-  int stall = 0, restarts = 0;
+  double bestAt[RXSS_ANDERSON_NCLASS] = {0.0}, maxRatio = RXSS_ANDERSON_MAXRATIO;
+  int stall = 0, restarts = 0, top = 0;
   // cycles stepped, and the run of settled ones up to cycle settledAt
   bool hasSens = false;
   int nStep = 0, settledAt = -2, nSettled = 0;

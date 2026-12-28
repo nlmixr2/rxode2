@@ -88,6 +88,33 @@ rxTest({
     expect_equal(.aa$rx__sens_center_BY_cl_BY_cl_BY_cl__, .ref, tolerance = 1e-4)
   })
 
+  test_that("the orders of a sensitivity are accelerated in turn, whatever the output times", {
+    .m <- rxode2(.txt, calcSens = "cl", calcSens2 = "cl", calcSens3 = "cl")
+    .e <- quote(100 * exp(-cl / 30 * t) / (1 - exp(-cl / 30 * 24)))
+    .d3 <- D(D(D(.e, "cl"), "cl"), "cl")
+    # the output times set the largest solver step, hence the round-off of a cycle: fitted all together, the four
+    # orders' repeated eigenvalue made the accelerator give up for some of them
+    for (.tm in list(c(1, 4), c(1, 4, 12, 24))) {
+      .ev3 <- et(amt = 100, cmt = "center", ii = 24, ss = 1) |> et(.tm, cmt = "center")
+      .ref <- vapply(.tm, function(t) eval(.d3, list(cl = 2e-4, t = t)), numeric(1))
+      for (.tol in c(1e-6, 1e-8)) {
+        expect_no_warning(
+          .aa <- as.data.frame(rxSolve(
+            .m,
+            .pars,
+            .ev3,
+            atol = 1e-12,
+            rtol = 1e-12,
+            maxSS = 300L,
+            ssMethod = "anderson",
+            ssRtol = .tol
+          ))
+        )
+        expect_equal(.aa$rx__sens_center_BY_cl_BY_cl_BY_cl__, .ref, tolerance = 1e-4)
+      }
+    }
+  })
+
   test_that("a sensitivity whose own residual crosses zero in the first cycles does not stop the accelerator", {
     # the first-order sensitivity of x' = p*a - p*k*x under a bolus every 24 h has a zero first-cycle increment at
     # the 10th dose while the model state is still far from the steady state
