@@ -986,6 +986,7 @@ typedef struct rxEsShape {
   extern "C" thread_local int _esSSOffN;
   extern "C" thread_local int _esSSIdx0;
   extern "C" thread_local int _esSSIdx1;
+  extern "C" thread_local int _esSSRec;
   extern "C" thread_local double _esSSF;
   extern "C" thread_local double *_esSSdF;
   extern "C" void _esSSClear(int keep);
@@ -993,6 +994,7 @@ typedef struct rxEsShape {
   extern "C" int _esSSSelect(rx_solving_options_ind *ind);
   extern "C" void _esSSStore(void);
   extern "C" double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  extern "C" int _esSSLagRec(rx_solving_options_ind *ind);
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -1009,6 +1011,7 @@ typedef struct rxEsShape {
   extern __thread int _esSSOffN;
   extern __thread int _esSSIdx0;
   extern __thread int _esSSIdx1;
+  extern __thread int _esSSRec;
   extern __thread double _esSSF;
   extern __thread double *_esSSdF;
   void _esSSClear(int keep);
@@ -1016,6 +1019,7 @@ typedef struct rxEsShape {
   int _esSSSelect(rx_solving_options_ind *ind);
   void _esSSStore(void);
   double _esSSLagTime(rx_solving_options_ind *ind, double t);
+  int _esSSLagRec(rx_solving_options_ind *ind);
 #endif
 
 
