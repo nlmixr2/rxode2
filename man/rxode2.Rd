@@ -586,14 +586,14 @@ table:\tabular{lll}{
    exprelD(z, n) \tab n-th derivative of (exp(z)-1)/z, finite at z=0; the derivative helper for the eta shape transforms \tab  \cr
    rxnorm(x) \tab Generate one deviate of from a normal distribution for each observation scale \tab  \cr
    rxnormV(x) \tab Generate one deviate from low discrepancy normal for each observation \tab  \cr
-   rxTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated to \link{lower, upper} for each observation \tab  \cr
-   rxTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated to \link{lower, upper} for each observation \tab  \cr
-   rxTnormAr(mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate normal truncated to \link{lower, upper}, where phi is the correlation with the previous observation \tab  \cr
-   riTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated to \link{lower, upper} for each individual \tab  \cr
-   riTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated to \link{lower, upper} for each individual \tab  \cr
-   rxTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated to \link{lower, upper} for each observation \tab  \cr
-   riTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated to \link{lower, upper} for each individual \tab  \cr
-   rxTtAr(df, mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate t truncated to \link{lower, upper}, where phi is the correlation with the previous observation \tab  \cr
+   rxTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated between lower and upper for each observation \tab  \cr
+   rxTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated between lower and upper for each observation \tab  \cr
+   rxTnormAr(mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate normal truncated between lower and upper, where phi is the correlation with the previous observation \tab  \cr
+   riTnorm(mean, sd, lower, upper) \tab Generate one deviate from a normal distribution truncated between lower and upper for each individual \tab  \cr
+   riTt(df, mean, sd, lower, upper) \tab Generate one deviate from a t distribution with location mean and scale sd truncated between lower and upper for each individual \tab  \cr
+   rxTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated between lower and upper for each observation \tab  \cr
+   riTcauchy(location, scale, lower, upper) \tab Generate one deviate from a Cauchy distribution truncated between lower and upper for each individual \tab  \cr
+   rxTtAr(df, mean, sd, lower, upper, phi) \tab Generate the observations of a subject from a multivariate t truncated between lower and upper, where phi is the correlation with the previous observation \tab  \cr
    rxcauchy \tab Generate one deviate from the cauchy distribution for each observation \tab  \cr
    rxchisq \tab Generate one deviate from the chisq distribution for each observation \tab  \cr
    rxexp \tab Generate one deviate from the exponential distribution for each observation \tab  \cr
