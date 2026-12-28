@@ -1171,6 +1171,8 @@ static std::function<const double *(double, double *)> lsCompJac(lsAdjSp &sp, in
 // pairs comes from the companion's second-derivative states (one call per step, shared by the sets); the outputs'
 // D2G[W_a, W_b] at the observations and the initial values' second derivatives are the same contraction.
 struct lsAdjPr {
+  bool con = false;         // a contracted second-order set (adjContract.h)
+  std::vector<char> sum;    // ... its states
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
   int eM[13] = {0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW)
@@ -1203,7 +1205,7 @@ struct lsAdjPr {
     for (int e = 0; e < e4; ++e) {
       const int *q = h2 + 4 * e;
       if (q[1] < 0 || q[2] < q[1] || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4])) return false;
-      if (e < e3 ? q[2] >= nVar : q[1] >= nB + np) return false;
+      if (e < e3 ? q[2] >= nVar + (A.pairCon > 0) : q[1] >= nB + np) return false;
     }
     return true;
   }
@@ -1249,7 +1251,17 @@ struct lsAdjPr {
     rxMemAssign(adjointSweep, WT, (size_t)nVar * ndp, 0.0);
     rxMemAssign(adjointSweep, PT, (size_t)(nVar + 1) * ndp, 0.0);
     buildTables(A);
+    sumStates(A);
     return on = true;
+  }
+  // the states of the last declared block, when that is a contracted second-order state
+  void sumStates(const rk4sAdjSt &A) {
+    con = A.pairCon > 0;
+    rxMemAssign(adjointSweep, sum, nB, 0);
+    for (int v = 0; con && A.xNBlk > 0 && v < nB; ++v) {
+      const int t = A.xBlk[(size_t)(A.xNBlk - 1) * nB + v];
+      if (t >= 0 && t < nB) sum[t] = 1;
+    }
   }
   // the per-call tables of quad (once): cells in order of first appearance, the variable lists
   void buildTables(const rk4sAdjSt &A) {
@@ -1259,14 +1271,14 @@ struct lsAdjPr {
     rxMemAssign(adjointSweep, eNx, (size_t)nE, 0);
     for (int e = 0; e < nE; ++e) {
       int u = h2[4 * e + 1], r = h2[4 * e + 2];
-      if (u < 0 || u >= nVar || r < 0 || r >= nVar) u = r = 0;   // (an entry no quadrature reads)
+      if (u < 0 || u >= nVar || r < 0 || r >= nVar) { eCell[e] = -1; eH[e] = h2[4 * e + 3]; continue; }   // (an entry no quadrature reads)
       int &c = id[(size_t)u * nVar + r];
       if (c < 0) { c = (int)cU.size(); cU.push_back(u); cR.push_back(r); }
       eCell[e] = c; eH[e] = h2[4 * e + 3];
     }
     for (int e = nE - 1; e >= 0; --e) eNx[e] = (e + 1 < nE && h2[4 * e + 4] == h2[4 * e]) ? eNx[e + 1] : e + 1;
     nC = (int)cU.size();
-    rxMemAssign(adjointSweep, M, (size_t)nC, 0.0);
+    rxMemAssign(adjointSweep, M, (size_t)nC + 1, 0.0);   // (the last cell: the entries that no quadrature reads)
     termTables(cU, cR);
     dirTables();
     pickWidth();
@@ -1310,7 +1322,7 @@ struct lsAdjPr {
       }
       tOff.push_back((int)tS.size());
     }
-    for (int &c : eCell) c = at[c];
+    for (int &c : eCell) c = c < 0 ? nC : at[c];
     rxMemAssign(adjointSweep, lv, tRow.size(), 0);
     termRuns();
   }
@@ -1382,7 +1394,7 @@ struct lsAdjPr {
     }
   }
   // buf[d] += m WT[s][d] over the directions with a tangent in s
-  void addSparse(double *buf, double m, int s, int nd) {
+  void addSparse(double *buf, double m, int s, int nd) const {
     const double *w1 = &WT[(size_t)s * nd];
     for (int x = dOff[s]; x < dOff[s + 1]; ++x) buf[dList[x]] += m * w1[dList[x]];
   }
@@ -1849,6 +1861,8 @@ struct lsAdjX {
     return lsAdjInv(m, Mi.data(), n);
   }
 };
+
+#include "adjContract.h"
 
 // ---- backward transpose driver -------------------------------------------------
 
@@ -2928,6 +2942,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     rk4sRefuse(op, ind, nBase, np, sensOff, "the declared blocks of the base states do not repeat the model states' layout");
     return;
   }
+  lsAdjCon con;   // the contracted second-order set (rxode2AdjPairSet, hess = 4)
+  if (rk4sAdj().pairCon > 0 && !con.init(sp, pr, xk, rk4sAdj().pairCon)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, "the declared blocks are not those of a contracted second-order set");
+    return;
+  }
   // The record state a segment was integrated with (its compartments' on flags and its dose history) put back on
   // the subject while its steps, its start and its observations are reversed; the solve's end state is restored
   // on return.  A subject with no switched-off compartment keeps the on flags as the solve ended.
@@ -3549,6 +3568,14 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       const int xcN = (xcOk && Tx.xcN <= nSet && Tx.xcSrc < nSet && Tx.xcBlk < nBk) ? Tx.xcN : 0;
       const int xcB = xcN > 0 ? Tx.xcBlk : 0, xcSrc = Tx.xcSrc;
       const double *xcC = Tx.xcCoef.data();
+      if (con.on) {
+        if (nSet != con.nSet()) {
+          if (lsPc.row != NULL) std::fill_n(lsPc.row, (size_t)nSet * pr.npr, NA_REAL);
+          spBad = true;
+          return;
+        }
+        con.weights(Tx.xcN == con.q && Tx.xcBlk == con.q ? Tx.xcCoef : std::vector<double>());
+      }
       if (xcB > 0) rxMemResize(adjointSweep, muK, nSet + xcB, std::vector<double>(np, 0.0));   // the block vectors' quadratures as model-state vectors
       // aOf: the vector of (set, block) before ordering (-1 none); lev: its level; def: the positions a vector has
       auto mkPlan = [&](XPlan &P, std::vector<int> aOf, const std::vector<int> &lev, const std::vector<std::vector<char> > &def, std::vector<int> &perm) {
@@ -3694,7 +3721,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       auto pairQ = [&](const XPlan &P, const double *V, double sc, int ea, int eb, int row0, const double *H,
                        const std::vector<double *> *rows = NULL) {
         const std::vector<double *> &rowK = rows != NULL ? *rows : prK;
-        for (int k = 0; k < nSet; ++k) pr.quad(rowK[k], sc, [&](int c) { return valZ(P, V, k, c); }, ea, eb, row0, H);
+        auto val = [&](int k, int c) { return valZ(P, V, k, c); };
+        if (con.on && ea == 0) { con.rows(val, sc, H - nJ, H, rowK); return; }
+        for (int k = 0; k < (con.on ? con.q + 2 : nSet); ++k)
+          pr.quad(rowK[k], sc, [&](int c) { return valZ(P, V, k, c); }, ea, eb, row0, H);
+        if (con.on) con.ini(val, sc, H, rowK[con.q + 1]);
       };
       // the initial values of set r (rk4sIniDx0()): mu += V' dx0/dp (and their second derivatives along the pairs)
       struct XD { int r, c, p; double v; };
@@ -5538,7 +5569,7 @@ struct rk4sPairRows : rk4sPairs {
   std::vector<int> of;
   rk4sPairRows(lsAdjSp &s, rxAdjRecList &jl) : sp(s), rule(pr, jl, rk4sAdj().pairPar) {}
   bool init(int nBase) {
-    if (!pr.init(sp, nBase)) return false;
+    if (rk4sAdj().pairCon > 0 || !pr.init(sp, nBase)) return false;
     npr = pr.npr; nH = sp.out.size() - (size_t)(sp.nB + sp.nJ);
     of = rxAdjPairOwner(pr, nBase);
     return true;

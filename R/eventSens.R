@@ -495,7 +495,7 @@
     return(NULL)
   }
   .ret <- .rxEventSensSymLayoutStride(.m2, states, sensParams)
-  if (is.null(.ret) && .rxSensMap2Pruned(.m2, states)) {
+  if (is.null(.ret) && (.rxSensMap2Pruned(.m2, states) || .rxSensMap2After(.m2, states, sensParams))) {
     .ret <- .rxEventSensSymLayoutPruned(.m2, states, sensParams)
   }
   .ret
@@ -509,6 +509,17 @@
     character(1)
   )
   any(.key != .key[1L])
+}
+
+# Is it a symmetric second-order block (the pairs of the first parameters with all, each stored once) that other states
+# separate from the first-order one?
+.rxSensMap2After <- function(m2, states, sensParams) {
+  .q <- unique(m2$q)
+  .key <- vapply(split(m2, seq_len(nrow(m2))), function(.x) paste(.x$state, paste(sort(c(.x$p, .x$q)), collapse = " ")), "")
+  min(m2$sensCmt) > length(states) * (1L + length(sensParams)) + 1L &&
+    all(.q %in% sensParams) &&
+    !anyDuplicated(.key) &&
+    nrow(m2) == length(states) * (length(.q) * length(sensParams) - length(.q) * (length(.q) - 1L) / 2)
 }
 
 # The pruned second-order layout: list(c(kept pairs, table), map), the table as in

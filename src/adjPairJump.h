@@ -428,7 +428,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int e = 0; e < pr.e1; ++e) {
       const int *q = pr.h2 + 4 * e, i = q[0], u = q[1], r = q[2];
       const double v = S.H[q[3]];
-      if (v == 0.0 || S.off[i]) continue;
+      if (v == 0.0 || S.off[i] || r >= nV) continue;
       pairs([&](int a, int b, int k) {
         const double *A = &WV[(size_t)a * nV], *B = &WV[(size_t)b * nV];
         S.f2[(size_t)i * npr + k] += v * (A[u] * B[r] + (u != r ? A[r] * B[u] : 0.0));
@@ -495,6 +495,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       S.z1[at] = (q >= 0 ? S.F[q] : 0.0) + S.z2[v] * g(L, d);
       V[at] = (q >= 0 ? y[q] : 0.0) + S.F[v] * g(L, d);
     }
+    if (!none && pr.con) sumRates(eng, y, S);
     if (!none) {
       second(V, S); timePart(R[i], S);
       running(i, post, [&](int q, int k) {
@@ -508,6 +509,18 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       for (int v = 0; v < nb; ++v)
         S.P[(size_t)v * npr + k] = za[v] * tb + zb[v] * ta - S.z2[v] * ta * tb + S.F[v] * tab;
     });
+  }
+  // A contracted second-order state (adjContract.h) has no tangents in the solve: their rates from its equation.  What
+  // they have of the tangents themselves is the same on both sides, and left out
+  template <class E> void sumRates(E &eng, const std::vector<double> &y, Side &S) const {
+    for (int s = 0; s < nb; ++s) for (int d = 0; !S.off[s] && pr.sum[s] && d < nd; ++d)
+      eng.eachJ(S.J, s, [&](int j, double v) {
+        if (tan(d, j) >= 0) S.z1[(size_t)d * nb + s] += v * y[tan(d, j)]; });
+    for (int e = 0; e < pr.e1; ++e) {
+      const int *q = pr.h2 + 4 * e;
+      for (int d = 0; q[2] == pr.nVar && !S.off[q[0]] && d < nd; ++d)
+        if (pm(d) == q[1] - nb) S.z1[(size_t)d * nb + q[0]] += S.H[q[3]];
+    }
   }
   // whether entry i of a steady state moves something inside its interval (else only the time at which a bolus lands)
   bool inRegimen(int i) const {

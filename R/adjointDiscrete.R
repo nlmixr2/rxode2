@@ -665,6 +665,11 @@
 #' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
 #'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
 #'   explicit terms from output seeds
+#' @param contract with `hvp` and `hess = TRUE`: `NULL`, or a list of base states: `sum`, the contracted
+#'   second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
+#'   that are parameters), `skip`, tangents without rows of second derivatives, and `over`, the model states.  The
+#'   rows of `sum` are then over (`over`, `hvp`) alone, with its first derivatives over `hvp` beside them (`r` = the
+#'   number of variables): the engine forms the rest from the rows of the tangents (`src/adjContract.h`)
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
@@ -683,7 +688,8 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE
+  stiffSp = FALSE,
+  contract = NULL
 ) {
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
@@ -1323,6 +1329,7 @@
               ini = mget(.st[.hasIni], .iniEnv),
               outputs1 = outputs1,
               calcSens = calcSens,
+              contract = contract,
               mods = if (.depBolus) {
                 .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
@@ -1811,7 +1818,8 @@
   ini = list(),
   outputs1 = character(0),
   calcSens = character(0),
-  mods = list()
+  mods = list(),
+  contract = NULL
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1881,17 +1889,35 @@
   }
   if (isTRUE(tensor)) {
     # rows: the leading hb equations, then the outputs, then the initial values (parameters only)
-    for (i in seq_len(.hb)) {
+    .hv <- .ns + seq_len(.nh)
+    .isSum <- st %in% contract$sum
+    .us <- setdiff(seq_along(.vars), which(.isSum | st %in% contract$skip))
+    # a contracted state's row: over the model states and `hvp`, and its first derivatives over `hvp` (r = nv)
+    .first <- function(.e, .row) {
+      for (u in .hv) {
+        .d1 <- symengine::D(.e, .sym[[u]])
+        .t1 <- if (.rxSEisZero(.d1)) "0" else rxode2::rxFromSE(.d1)
+        if (!.isZero(.t1)) {
+          .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, .nv), .t1, .d1)
+        }
+      }
+    }
+    for (i in setdiff(seq_len(.hb), which(st %in% contract$skip))) {
       .f <- .rxAdjointGet(model, "rx__d_dt_", st[i], "__")
-      if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
+      if (!inherits(.f, "Basic")) {
+        next
+      }
+      .second(.f, "", .row = i - 1L, .us = if (.isSum[i]) c(match(contract$over, st), .hv) else .us)
+      if (.isSum[i]) .first(.f, i - 1L)
     }
     .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
     for (k in seq_along(.g)) {
-      .second(.g[[k]], "", .row = .hb + k - 1L)
+      .second(.g[[k]], "", .row = .hb + k - 1L, .us = .us)
     }
     for (i in seq_len(.hb)) {
       if (inherits(ini[[st[i]]], "Basic")) {
-        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
+        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .hv)
+        if (.isSum[i]) .first(ini[[st[i]]], .hb + length(outputs) + i - 1L)
       }
     }
     # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep

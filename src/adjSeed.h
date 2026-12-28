@@ -51,13 +51,14 @@ struct rk4sAdjSt {
   // xBlk[d * pairNBase + v] = the base state that is block d's copy of base state v (-1: none); liblsodaadj
   // then sweeps adjoints of the model states alone
   std::vector<int> xBlk; int xNBlk = 0;
+  int pairCon = 0;      // hess = 4: the directions of a contracted second-order set (adjContract.h), 0 none
   std::vector<double> pairOut;
   // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
   t_dydt jacFn = NULL; int jacN = 0;
   std::vector<int> jacRow, jacCol;
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
-  // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
+  // over (base states, h2Nh parameters; r = the number of both: a first derivative over u); h2Dep: a dosing modifier reads one of those parameters
   // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
   // dx0; 4: the time
   // rows, flat, .rxAdjointTimeRows())
@@ -325,7 +326,7 @@ extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
-  A.xBlk.clear(); A.xNBlk = 0;
+  A.xBlk.clear(); A.xNBlk = 0; A.pairCon = 0;
   A.pairOut.clear();
 }
 // Pair quadratures: for direction pairs a <= b, the pair row gets the sum over reverse
@@ -337,6 +338,8 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
 // states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
 // the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
+// hess = 4 (after both): the last block is the sum of the second tangents along the first nDir directions with the weights
+// of rxode2AdjXComb(), and the seed sets are those of adjContract.h (the other arguments are not read).
 // hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
 static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
   A.xBlk.clear(); A.xNBlk = 0;
@@ -361,6 +364,7 @@ extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind
     rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
     return;
   }
+  if (hess == 4) { A.pairCon = nDir; return; }
   rk4sPairOff(A);
   if (nDir == 0 && hess == 2 && nBase > 0 && nOut > 0) {   // output seeds only (K sets without pairs)
     A.pairNBase = nBase; A.pairNOut = nOut; A.pairSeedCover = true;
