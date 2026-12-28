@@ -3084,7 +3084,8 @@
     rxode2parse(.txt, code = .file, envir = .envir),
     error = function(e) .fail(conditionMessage(e), "\n", paste(.u, collapse = "\n"))
   )
-  .code <- readLines(.file)
+  # delay() takes the time as _tPK in the parameter functions
+  .code <- gsub("(?<![A-Za-z0-9_.])_tPK(?![A-Za-z0-9_.])", "t", readLines(.file), perl = TRUE)
   .ret <- vapply(
     seq_along(.u),
     function(.i) {
