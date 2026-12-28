@@ -12,8 +12,19 @@ rxTest({
     # (lag(k), lag(k,2) and diff(k,2) have no value at the first records)
     for (.f in c("first(k)", "last(k)", "diff(k)", "lag0(k)", "diff0(k)", "lag0(k,2)", "diff0(k,2)")) {
       .m <- rxode2(sprintf("d/dt(a) = 0.5+0.1*%s*k", .f), calcSens = "k")
+      # dop853 stops at each record; liblsoda steps past one and interpolates, so a
+      # value read from the records changes with its step sizes (also in a plain solve)
       .s <- function(k) {
-        as.data.frame(rxSolve(.m, c(k = k), .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+        as.data.frame(rxSolve(
+          .m,
+          c(k = k),
+          .e,
+          method = "dop853",
+          atol = 1e-12,
+          rtol = 1e-12,
+          atolSens = 1e-12,
+          rtolSens = 1e-12
+        ))
       }
       expect_equal(.s(2.1)$rx__sens_a_BY_k__, (.s(2.1 + 1e-5)$a - .s(2.1 - 1e-5)$a) / 2e-5, tolerance = 1e-6, info = .f)
     }
