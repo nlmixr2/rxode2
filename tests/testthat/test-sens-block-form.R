@@ -56,6 +56,16 @@ rxTest({
     expect_false(.is(.q, .a, paste0(.s, " + q*r*rx__sens_a_BY_k__")))
     expect_false(.is(.a, paste0(.s, " + (t > 50)*rx__sens_a_BY_k__")))
     expect_false(.is(.a, paste0(.s, " + (t < 50)*rx__sens_a_BY_k__")))
+    expect_false(.is(.a, paste0(.s, " + (t > 50)*(t < 100)*rx__sens_a_BY_k__")))
+    .o <- paste0(" + (t > ", 201:206, ")", collapse = "")
+    expect_false(.is(.a, paste0(.s, .o, " + (t > 50)*(t < 100)*rx__sens_a_BY_k__")))
+    # the same comparison written in three ways
+    expect_true(.is(
+      "d/dt(a) = -k*a*(t > 50)",
+      "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__*(50 < t) - a*(1 - (t <= 50))"
+    ))
+    .m <- paste0("d/dt(x) = -k*x*(1", paste0(" + (x > c", 1:6, ")", collapse = ""), ")")
+    expect_true(.is(rxNorm(rxode2(.m, calcSens = c("k", "c1")))))
     # a sensitivity read by a condition, by a comparison, and through a variable
     expect_false(.is("d/dt(a) = -ifelse(rx__sens_a_BY_k__ > 0, k, 2*k)*a", .s))
     expect_false(.is("d/dt(a) = -k*a + (rx__sens_a_BY_k__ > 50)", .s))

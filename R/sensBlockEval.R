@@ -60,6 +60,31 @@
   )
 }
 
+#' A comparison that can be taken the other way round
+#'
+#' The key is the distance of the two sides, so that `a > b`, `b < a` and
+#' `a <= b` have the same one and turn round together.
+#'
+#' @param op the operator
+#' @param side as in `.rxEvalDdt()`
+#' @return function of the two sides
+#' @noRd
+.rxCompareFun <- function(op, side) {
+  .op <- get(op, envir = baseenv())
+  .eq <- op %in% c("==", "!=")
+  function(e1, e2) {
+    .key <- if (is.numeric(e1) && is.numeric(e2)) {
+      format(abs(e1[1L] - e2[1L]), digits = 10L)
+    } else {
+      paste(sort(c(as.character(e1[1L]), as.character(e2[1L]))), collapse = " ")
+    }
+    .key <- paste(if (.eq) "==" else ">", .key)
+    assign(.key, TRUE, envir = side$seen)
+    .ret <- .op(e1, e2)
+    if (.key %in% side$flip) !.ret else .ret
+  }
+}
+
 #' Right-hand sides of the d/dt() lines on vectors of states
 #'
 #' @param st statements of the model, from `.rxSensBlockBranches()`
@@ -67,17 +92,16 @@
 #' @param x matrix of the states' values, one row per state; the first two
 #'   columns differ in the sensitivities only
 #' @param side list: `branch`, the branch each `if` and `ifelse()` takes, by its
-#'   number, and `flip`, whether the comparisons are the other way round
+#'   number; `flip`, the keys of the comparisons that are taken the other way
+#'   round; and `seen`, an environment that receives the keys of all of them
 #' @param range range of the values the parameters, covariates and times take
 #' @return matrix like `x`, or `NULL` when a state has no equation
 #' @noRd
 .rxEvalDdt <- function(st, state, x, side, range) {
   .fun <- list2env(.rxEvalVecFun, parent = asNamespace("rxode2"))
   .fun$ifelse <- function(test, yes, no) if (side$branch[test]) yes else no
-  if (side$flip) {
-    for (.f in .rxCompareOps) {
-      assign(.f, eval(bquote(function(e1, e2) !(.(get(.f, baseenv())))(e1, e2))), envir = .fun)
-    }
+  for (.f in .rxCompareOps) {
+    assign(.f, .rxCompareFun(.f, side), envir = .fun)
   }
   # a smoothed step is taken away from its switch, where both sides of an identity mean the same (sign() has the
   # derivative 1 - tanh(x)^2 = 0 too); it never reads a sensitivity

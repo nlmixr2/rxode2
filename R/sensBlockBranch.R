@@ -56,13 +56,11 @@
 #' @param max most combinations to check
 #' @return `NULL` when more than `max` combinations can be reached; otherwise
 #'   list with the statements `st`, where the number of the condition replaces
-#'   the test of every `if` and `ifelse()`, the combinations `branch`, one
-#'   logical per condition each (`NA`: not reached), and `compare`: are there
-#'   comparisons besides the tests
+#'   the test of every `if` and `ifelse()`, and the combinations `branch`, one
+#'   logical per condition each (`NA`: not reached)
 #' @noRd
 .rxSensBlockBranches <- function(st, max = 32L) {
   .path <- list() # the branches that lead to each condition
-  .compare <- FALSE
   .walk <- function(e, path) {
     if (!is.call(e)) {
       return(e)
@@ -76,7 +74,6 @@
       e[[2L]] <- .i
       .arg <- .arg[-1L]
     }
-    .compare <<- .compare || .op %in% .rxCompareOps
     for (.k in .arg) {
       if (is.call(e[[.k]])) {
         e[[.k]] <- .walk(e[[.k]], if (is.null(.i)) path else c(path, setNames(.k == 3L, .i)))
@@ -101,5 +98,27 @@
       return(NULL)
     }
   }
-  list(st = st, branch = .set, compare = .compare)
+  list(st = st, branch = .set)
+}
+
+#' The sets of comparisons to take the other way round
+#'
+#' Every set for up to 4 comparisons.  With more, all of them and 15 fixed
+#' sets: sensitivity models rxode2 writes can have many, and they have the
+#' block form by construction.
+#'
+#' @param n number of comparisons
+#' @return list of logical vectors, without the empty set
+#' @noRd
+.rxSensBlockFlips <- function(n) {
+  if (n == 0L) {
+    return(list())
+  }
+  if (n <= 4L) {
+    return(lapply(seq_len(2^n - 1), function(i) bitwAnd(i, 2^(seq_len(n) - 1)) > 0))
+  }
+  c(
+    list(rep(TRUE, n)),
+    lapply(seq_len(15L), function(i) .rxSensBlockNum(i * n + seq_len(n), c(0, 1)) > 0.5)
+  )
 }

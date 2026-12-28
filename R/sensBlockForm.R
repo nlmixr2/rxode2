@@ -14,8 +14,8 @@
 #' point without special values, along one direction without special values
 #' per block, by central differences.  All the points are one evaluation of the
 #' model's statements on vectors.  This is done for each combination of
-#' branches of `.rxSensBlockBranches()`, with the comparisons as they are at the
-#' point and with all of them the other way round (their derivatives are zero).
+#' branches of `.rxSensBlockBranches()` and, within it, for the comparisons on
+#' either side (`.rxSensBlockFlips()`; their derivatives are zero).
 #'
 #' @param mv model variables
 #' @param lay layout of the states, from `_rxode2_rxSensBlockLay`
@@ -31,21 +31,39 @@
     return(FALSE)
   }
   for (.b in .br$branch) {
-    for (.flip in unique(c(FALSE, .br$compare))) {
-      # another range for equations with a limited domain
-      .ok <- NA
-      for (.range in list(c(0.5, 1.5), c(0.1, 0.4), c(1.5, 4))) {
-        .ok <- .rxSensBlockFormAt(.br$st, mv$state, lay, list(branch = .b, flip = .flip), .range)
-        if (!is.na(.ok)) {
-          break
-        }
+    # another range for equations with a limited domain
+    .ok <- NA
+    for (.range in list(c(0.5, 1.5), c(0.1, 0.4), c(1.5, 4))) {
+      .ok <- .rxSensBlockFormSides(.br$st, mv$state, lay, .b, .range)
+      if (!is.na(.ok)) {
+        break
       }
-      if (!isTRUE(.ok)) {
-        return(FALSE)
-      }
+    }
+    if (!isTRUE(.ok)) {
+      return(FALSE)
     }
   }
   TRUE
+}
+
+#' `.rxSensBlockForm()` at one point, on both sides of the comparisons
+#'
+#' @param st,state,lay,range as in `.rxSensBlockFormAt()`
+#' @param branch the branch each `if` and `ifelse()` takes, by its number
+#' @return logical; `NA` when an equation has no finite value there
+#' @noRd
+.rxSensBlockFormSides <- function(st, state, lay, branch, range) {
+  .seen <- new.env(parent = emptyenv())
+  .at <- function(flip) .rxSensBlockFormAt(st, state, lay, list(branch = branch, flip = flip, seen = .seen), range)
+  .ok <- .at(character(0))
+  .key <- sort(ls(.seen, all.names = TRUE))
+  for (.flip in .rxSensBlockFlips(length(.key))) {
+    if (!isTRUE(.ok)) {
+      break
+    }
+    .ok <- .at(.key[.flip])
+  }
+  .ok
 }
 
 #' Numbers without special values, the same in every session
@@ -60,7 +78,8 @@
 #' @param state state names
 #' @param lay layout of the states
 #' @param side list: `branch`, the branch each `if` and `ifelse()` takes, by its
-#'   number, and `flip`, whether the comparisons are the other way round
+#'   number; `flip`, the keys of the comparisons that are taken the other way
+#'   round; and `seen`, an environment that receives the keys of all of them
 #' @param range range of the values
 #' @return logical; `NA` when an equation has no finite value there
 #' @noRd
