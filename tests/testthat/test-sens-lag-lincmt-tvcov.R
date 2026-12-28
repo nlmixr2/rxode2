@@ -103,6 +103,22 @@ rxTest({
     .check(rxode2(.m, calcSens = "tcl"), rxode2(.m), "tcl")
   })
 
+  test_that("dotted names are read", {
+    .m <- .mod("exp(tcl + eta.cl)*(wt.kg/70)^0.75")
+    .q <- c(.p, eta.cl = 0.1)
+    .dot <- function(wt) {
+      .r <- .d
+      .r$wt.kg <- wt
+      .r
+    }
+    .g <- rxode2(.m, calcSens = "eta.cl")
+    expect_error(.solve(.g, .q, .dot(.d$wt)), "time-varying covariate 'wt.kg'")
+    # eta.cl and tcl enter as a sum
+    .one <- .solve(.g, .q, .dot(80))$rx__sens_eff_BY_eta.cl__
+    expect_equal(.one, .solve(rxode2(.m, calcSens = "tcl"), .q, .dot(80))$rx__sens_eff_BY_tcl__, tolerance = 1e-8)
+    expect_true(any(.one != 0))
+  })
+
   test_that("linToOde() gives the sensitivities with a time-varying covariate", {
     .f <- function() {
       ini({

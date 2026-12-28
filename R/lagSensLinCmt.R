@@ -35,7 +35,20 @@
     .depot <- identical(as.numeric(vapply(.a[5:7], function(.x) eval(str2lang(.x)), 0)), c(1, 0, -2))
     if (.depot) .a[15L] else .a[9:15]
   })
-  lapply(unique(unlist(.par)), function(.a) symengine::S(.a))
+  lapply(unique(unlist(.par)), .rxLinSym)
+}
+
+# symengine::S() of the text `txt`, which cannot read a dotted name (eta.cl).
+.rxLinSym <- function(txt) {
+  .e <- str2lang(txt)
+  .dot <- grep(".", all.vars(.e), fixed = TRUE, value = TRUE)
+  .tmp <- sprintf("rx_linDot%d_", seq_along(.dot))
+  .e <- do.call(substitute, list(.e, stats::setNames(lapply(.tmp, as.name), .dot)))
+  .e <- symengine::S(paste(deparse(.e, width.cutoff = 500L), collapse = " "))
+  for (.i in seq_along(.dot)) {
+    .e <- symengine::subs(.e, symengine::Symbol(.tmp[.i]), symengine::Symbol(.dot[.i]))
+  }
+  .e
 }
 
 #' Do the linCmt() parameters read the time, a state or a history value?
