@@ -603,6 +603,19 @@ static void lsAdjRestDrop(std::vector<int> &R, const std::vector<char> &live, co
   }), R.end());
 }
 
+// Doses (model and extra) whose time falls in (upTo, tEnd] displace their own states.
+static void lsAdjRestDoses(rx_solving_options_ind *ind, int nBase, std::vector<char> &live, lsAdjProbe &P,
+                           double upTo, double tEnd) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const double ti = ind->timeThread[ind->ix[i]];
+    if (ti > upTo && ti <= tEnd) lsAdjRestDosed(ind, nBase, ind->ix[i], live, P);
+  }
+  for (int k = 0; k < ind->extraDoseN[0]; ++k) {
+    const double ti = getAllTimes(ind, -1 - k);
+    if (ti > upTo && ti <= tEnd) lsAdjRestDosed(ind, nBase, -1 - k, live, P);
+  }
+}
+
 template <class EV, class EN>
 static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, int np, const double *rtol,
                           const double *dx0, EV evalJ, EN enter, lsAdjProbe &P) {
@@ -629,14 +642,7 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
     const lsAdjSeg &S = T.segs[sg];
     // (data whose time restarts at a reset: every dose counts from there on)
     const double tEnd = sg > 0 && S.t0 < T.segs[sg - 1].t0 ? R_PosInf : std::max(upTo, S.t0 + 1e-8);
-    for (int i = 0; i < ind->n_all_times; ++i) {
-      const double ti = ind->timeThread[ind->ix[i]];
-      if (ti > upTo && ti <= tEnd) lsAdjRestDosed(ind, nBase, ind->ix[i], live, P);
-    }
-    for (int k = 0; k < ind->extraDoseN[0]; ++k) {
-      const double ti = getAllTimes(ind, -1 - k);
-      if (ti > upTo && ti <= tEnd) lsAdjRestDosed(ind, nBase, -1 - k, live, P);
-    }
+    lsAdjRestDoses(ind, nBase, live, P, upTo, tEnd);
     upTo = tEnd;
     if (S.stepBegin >= S.stepEnd) continue;
     jacMax(sg, J, &live);
