@@ -2,9 +2,10 @@
 //   sum_kl W_kl d2 J / dh_k dh_l   (k, l the first q directions, W symmetric)
 // next to those of the sets dJ/dh_k, from the products that those form anyway.  Included by lsoda_adjoint.cpp.
 //
-// The base states are z = (x, S_1 .. S_q, S_q+1 .. S_q+p, s): the model states, their tangents along every
-// direction, and s = sum_kl W_kl x_kl; the blocks of rxode2AdjPairSet(hess = 3) in that order.  The seed sets: l < q seeds
-// dJ/dh_l, set q seeds J, set q + 1 the contraction, set q + 2 + j seeds dJ/dh_(q+j) (no pair rows: its costate is read).
+// The base states are z = (x, S_1 .. S_q, S_q+1 .. S_q+p, s): the model states, their tangents along every direction,
+// and s = sum_kl W_kl x_kl; the blocks of rxode2AdjPairSet(hess = 3) in that order.  The seed sets: l < q seeds
+// dJ/dh_l, set q seeds J, set q + 1 the contraction, set q + 2 + j seeds dJ/dh_(q+j) (no pair rows: its costate is
+// read).
 // With mu, mu_l, rho the costates of x in the sets q, l and q + 1, Z the tangents of (x, h) and X_l those of S_l:
 //   M  = mu'f''                    A_l = mu_l'f'' + mu'D2(S_l')       (over (x, h))
 //   set l:      X + X',  X = Z'(A_l Z / 2 + M X_l)
