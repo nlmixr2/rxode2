@@ -307,7 +307,7 @@ rxTest({
       c(R_LIBS = paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
       system2(
         file.path(R.home("bin"), "R"),
-        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
+        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", shQuote(.libDir)), shQuote(.pkgDir)),
         stdout = TRUE,
         stderr = TRUE
       )
@@ -489,7 +489,7 @@ rxTest({
       c(R_LIBS = paste(c(.libDir, .libPaths()), collapse = .Platform$path.sep)),
       system2(
         file.path(R.home("bin"), "R"),
-        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", .libDir), .pkgDir),
+        args = c("CMD", "INSTALL", "--no-multiarch", paste0("--library=", shQuote(.libDir)), shQuote(.pkgDir)),
         stdout = TRUE,
         stderr = TRUE
       )
