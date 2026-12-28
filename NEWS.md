@@ -146,6 +146,8 @@
   lasting exactly a multiple of `ii`, which it still declines (#2371).  It also
   ends a modeled `rate()`/`dur()` ss infusion's window at a later reset (`evid =
   3`) that cancels it, which it used to keep forcing until the infusion's end.
+  Dosed copies of the adjoint's tangents (an eta in `rate()`/`dur()`) are
+  declined for such an infusion.
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
