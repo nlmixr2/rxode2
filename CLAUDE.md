@@ -431,6 +431,13 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 >   without it).
 > - Compiled models keep binding `linCmtA`/`linCmtB` by name; the forwarders read
 >   the table pointer on every call.
+> - The second-order reads (`which1 = -20/-21`) make no call: `_rxLcBsw`
+>   (`inst/include/rxode2_model_shared.h`) loads the record block through the
+>   FIRST member of rxode2lincmt's per-subject `linCmtBind` (`hessBlk`), laid out
+>   as `m` amount Hessians then the concentration Hessian (`n*n` each,
+>   column-major).  That member's position and the block layout are part of the
+>   ABI: never move them.  `rxLcInlinePtr()` tells a model whether the loaded
+>   rxode2lincmt has that block; without it the reads are calls.
 > - Invariants are asserted in `tests/testthat/test-lincmt-link.R`.
 
 #### `src/init.c` is the MANUAL `.Call` registration table (hardcoded arities)

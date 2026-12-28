@@ -1163,6 +1163,8 @@
 #'   same exact closed-form solution evaluated in a different order, so they
 #'   can differ in the last few digits; use `FALSE` to reproduce earlier
 #'   results digit for digit.
+#'   With 'rxode2lincmt' 0.1.1.9002 or later this has no effect: its one
+#'   kernel needs no transition matrix.
 #'
 #' @param nonmem Boolean that when `TRUE` evaluates statements that do not
 #'   depend on a state (like NONMEM's `$PK`) with `time` set to the time of

@@ -1,5 +1,6 @@
 ^src/compile_commands.json$
 ^.habit-hooks$
+^.kilo$
 ^bench$
 ^.RData$
 ^compile_commands.json$
