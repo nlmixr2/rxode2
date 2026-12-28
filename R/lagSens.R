@@ -175,7 +175,7 @@
     .rxHistStop(.h$var[.w][1L], "when it reads the sensitivity of a linCmt() compartment")
   }
   if (any(grepl("linCmtB(", vapply(.val[.w], as.character, ""), fixed = TRUE)) && .rxLinArgsMove(model, .h$name)) {
-    .rxHistStop(.h$var[.w][1L], "when it reads a linCmt() whose parameters change with time", .rxLinToOdeHint)
+    .rxHistStop(.h$var[.w][1L], .rxLinMoveWhat, .rxLinToOdeHint)
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])
 }

@@ -1,6 +1,7 @@
 # The linCmt() part of the sensitivities through lag() (R/lagSens.R): how a lagged variable reads the linCmt() amounts.
 
 .rxLinToOdeHint <- "convert the model with linToOde() first"
+.rxLinMoveWhat <- "when it reads a linCmt() whose parameters change with time"
 
 #' The reads of the linCmt() amounts of a loaded model
 #'
@@ -17,7 +18,7 @@
   Filter(Negate(is.null), sapply(.amt, .rxToSEtoLinCmt, simplify = FALSE))
 }
 
-#' Do the linCmt() parameters read the time, the dose history, a state or a history value?
+#' Do the linCmt() parameters read the time, a state or a history value?
 #'
 #' A covariate that changes looks like a parameter in the model text: rxSolve() finds it (.rxLinSlopeLines()).
 #'
@@ -28,12 +29,12 @@
 .rxLinArgsMove <- function(model, hist) {
   .rxSErestoreLinCmt(model)
   .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
-  .arg <- lapply(.arg, function(.a) symengine::S(eval(parse(text = .a), envir = model)))
-  .fs <- unlist(lapply(.arg, .rxEventSensFreeSyms))
-  .txt <- vapply(.arg, function(.a) as.character(.a), "")
-  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs) ||
-    any(grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum)0?\\(", .txt))
+  .fs <- lapply(.arg, function(.a) .rxEventSensFreeSyms(symengine::S(eval(parse(text = .a), envir = model))))
+  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% unlist(.fs))
 }
+
+# Calls that can change between the records of a subject whose covariates do not: the dose and the record history.
+.rxLinSlopeMoves <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum|lag|lead|diff)0?\\("
 
 # Start of the names of the lines of .rxLinSlopeLines(); src/rxData.cpp looks for it.
 .rxLinSlopePre <- "rx__linSlope"
@@ -42,7 +43,7 @@
 #'
 #' The sensitivity of an amount is `dA/dcl * dcl/dp`, with `dA/dcl` that of a change of `cl` at every record.  This is
 #' right only when `dcl/dp` is the same at every record, which depends on the data: rxSolve() stops for a covariate that
-#' changes within a subject and feeds one of these lines.
+#' changes within a subject and feeds one of these lines.  One that reads the dose or record history stops here.
 #'
 #' @param model symengine environment
 #' @param info `.rxHistSensInfo()`
@@ -69,6 +70,9 @@
   .ret <- unique(.ret)
   if (length(.ret) == 0L) {
     return(character(0))
+  }
+  if (any(grepl(.rxLinSlopeMoves, .ret))) {
+    .rxHistStop(info$hist$var[.w][1L], .rxLinMoveWhat, .rxLinToOdeHint)
   }
   paste0(.rxLinSlopePre, seq_along(.ret), "__~", .ret)
 }

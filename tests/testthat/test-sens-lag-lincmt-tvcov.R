@@ -44,9 +44,8 @@ rxTest({
     for (.i in c("locf", "nocb", "midpoint")) {
       expect_error(.solve(.m, covsInterpolation = .i), .stop, info = .i)
     }
-    # a branch, a lagged covariate, another parameter, and only the second subject
+    # a branch, another parameter, and only the second subject
     expect_error(.solve(rxode2(.mod("exp(tcl)\nif (wt > 80) cl <- cl*1.5"), calcSens = "tcl")), .stop)
-    expect_error(.solve(rxode2(.mod("exp(tcl)*(1 + lag0(wt, 1)/70)"), calcSens = "tcl")), .stop)
     expect_error(.solve(rxode2(.mod("exp(tcl)", "exp(tv)*wt/70"), calcSens = c("tcl", "tv"))), .stop)
     expect_error(.solve(.m, d = rbind(transform(.d, wt = 70), transform(.d, id = 2))), .stop)
     # the parameter itself as a time-varying column
@@ -59,6 +58,8 @@ rxTest({
     .check(rxode2(.wtCl, calcSens = "tv"), rxode2(.wtCl), "tv", info = "wt on cl, sensitivity of tv")
     .add <- .mod("exp(tcl) + 0.02*wt")
     .check(rxode2(.add, calcSens = "tcl"), rxode2(.add), "tcl", info = "additive")
+    .dn <- .mod("exp(tcl) + 0.1*dosenum()")
+    .check(rxode2(.dn, calcSens = "tcl"), rxode2(.dn), "tcl", info = "additive dosenum()")
     .pd <- sub("0.3*eff", "0.3*eff*wt/70", .mod("exp(tcl)"), fixed = TRUE)
     .check(rxode2(.pd, calcSens = "tcl"), rxode2(.pd), "tcl", info = "wt in d/dt()")
     # different between the subjects, the same within each
@@ -66,8 +67,8 @@ rxTest({
     expect_true(all(is.finite(.two$rx__sens_eff_BY_tcl__)))
   })
 
-  test_that("a linCmt() parameter that reads the dose history stops when the model is built", {
-    for (.f in c("tad()", "dosenum()")) {
+  test_that("a derivative that reads the dose or record history stops when the model is built", {
+    for (.f in c("tad()", "dosenum()", "lag0(wt, 1)", "diff0(wt)")) {
       expect_error(rxode2(.mod(paste0("exp(tcl)*(1 + 0.1*", .f, ")")), calcSens = "tcl"), "change with time", info = .f)
     }
   })
