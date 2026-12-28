@@ -4945,10 +4945,6 @@ static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
   }
 }
 
-// This loops through the data to put each individual into the
-// approiate data structure.
-// At the same time calculate hmax per individual as well
-// in the overall population.
 // Does a covariate column change within a subject?  Missing values are filled from the others.
 static inline bool covVariesInId(const NumericVector &cov, const IntegerVector &id) {
   int lastId = NA_INTEGER;
@@ -4997,6 +4993,10 @@ static void rxLinSlopeCheck(const List &mv, const List &dataf, const IntegerVect
   }
 }
 
+// This loops through the data to put each individual into the
+// approiate data structure.
+// At the same time calculate hmax per individual as well
+// in the overall population.
 static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxControl,
                                         const Nullable<CharacterVector> &specParams,
                                         const Nullable<List> &extraArgs,

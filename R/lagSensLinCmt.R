@@ -30,7 +30,9 @@
   .rxSErestoreLinCmt(model)
   .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
   .fs <- lapply(.arg, function(.a) .rxEventSensFreeSyms(symengine::S(eval(parse(text = .a), envir = model))))
-  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% unlist(.fs))
+  # a variable that is assigned again keeps its earlier value as rx_lagv<i>_<name>
+  .fs <- sub("^rx_lagv[0-9]+_", "", unlist(.fs))
+  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs)
 }
 
 # Calls that can change between the records of a subject whose covariates do not: the dose and the record history.

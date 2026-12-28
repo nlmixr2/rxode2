@@ -82,6 +82,8 @@ rxTest({
     for (.f in c("tad()", "dosenum()", "lag0(wt, 1)", "diff0(wt)")) {
       expect_error(rxode2(.mod(paste0("exp(tcl)*(1 + 0.1*", .f, ")")), calcSens = "tcl"), "change with time", info = .f)
     }
+    .again <- paste0("pw <- lag0(wt, 2)\npw <- pw/70\n", .mod("exp(tcl)*(1 + pw)"))
+    expect_error(rxode2(.again, calcSens = "tcl"), "change with time", info = "assigned again")
   })
 
   test_that("linToOde() gives the sensitivities with a time-varying covariate", {
