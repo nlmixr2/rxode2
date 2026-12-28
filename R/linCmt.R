@@ -169,10 +169,12 @@ linCmtBThreadsSeen <- function(reset) {
 #' a variable whose assignment is overwritten (refusing more, never less).
 #'
 #' @param mv model variables
+#' @param vars names of variables to walk back from instead of the
+#'   `linCmtA()`/`linCmtB()` arguments
 #' @return character vector of variable names, or `NULL` when the model
 #'   cannot be walked (every covariate is then treated as a dependency)
 #' @noRd
-.rxLinCmtDepends <- function(mv) {
+.rxLinCmtDepends <- function(mv, vars = NULL) {
   tryCatch(
     {
       # braces let a normalized `else` start its own line
@@ -224,7 +226,7 @@ linCmtBThreadsSeen <- function(reset) {
         invisible()
       }
       .walk(.exprs, character(0))
-      .need <- unique(.seed)
+      .need <- if (is.null(vars)) unique(.seed) else vars
       repeat {
         .add <- unique(unlist(.rhs[.lhs %in% .need]))
         .new <- setdiff(.add, .need)

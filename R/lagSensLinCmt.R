@@ -17,10 +17,9 @@
   Filter(Negate(is.null), sapply(.amt, .rxToSEtoLinCmt, simplify = FALSE))
 }
 
-#' Do the linCmt() parameters read the time, a state or a history value?
+#' Do the linCmt() parameters read the time, the dose history, a state or a history value?
 #'
-#' The linCmt() sensitivities are those of parameters that are the same at every record.  A covariate that changes looks
-#' like a parameter in the model text, so it is not found here.
+#' A covariate that changes looks like a parameter in the model text: rxSolve() finds it (.rxLinSlopeLines()).
 #'
 #' @param model symengine environment with a linCmt()
 #' @param hist names of the history values
@@ -29,8 +28,58 @@
 .rxLinArgsMove <- function(model, hist) {
   .rxSErestoreLinCmt(model)
   .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
-  .fs <- lapply(.arg, function(.a) .rxEventSensFreeSyms(symengine::S(eval(parse(text = .a), envir = model))))
-  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% unlist(.fs))
+  .arg <- lapply(.arg, function(.a) symengine::S(eval(parse(text = .a), envir = model)))
+  .fs <- unlist(lapply(.arg, .rxEventSensFreeSyms))
+  .txt <- vapply(.arg, function(.a) as.character(.a), "")
+  any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs) ||
+    any(grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum)0?\\(", .txt))
+}
+
+# Start of the names of the lines of .rxLinSlopeLines(); src/rxData.cpp looks for it.
+.rxLinSlopePre <- "rx__linSlope"
+
+#' The derivatives of the linCmt() parameters, as lines that rxSolve() checks
+#'
+#' The sensitivity of an amount is `dA/dcl * dcl/dp`, with `dA/dcl` that of a change of `cl` at every record.  This is
+#' right only when `dcl/dp` is the same at every record, which depends on the data: rxSolve() stops for a covariate that
+#' changes within a subject and feeds one of these lines.
+#'
+#' @param model symengine environment
+#' @param info `.rxHistSensInfo()`
+#' @return rxode2 lines with suppressed variables; empty when no history value reads a linCmt() amount
+#' @noRd
+.rxLinSlopeLines <- function(model, info) {
+  .w <- vapply(info$val, function(.v) grepl("linCmtB(", as.character(.v), fixed = TRUE), NA)
+  if (!any(.w)) {
+    return(character(0))
+  }
+  .rxSErestoreLinCmt(model)
+  .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
+  .ret <- character(0)
+  for (.a in .arg) {
+    .e <- symengine::S(eval(parse(text = .a), envir = model))
+    .fs <- .rxEventSensFreeSyms(.e)
+    for (.p in colnames(info$nz)[colSums(info$nz[.w, , drop = FALSE]) > 0]) {
+      if (.rxSEres(.p) %in% .fs) {
+        .d <- symengine::D(.e, symengine::Symbol(.rxSEres(.p)))
+        .ret <- c(.ret, rxFromSE(.d))
+      }
+    }
+  }
+  .ret <- unique(.ret)
+  if (length(.ret) == 0L) {
+    return(character(0))
+  }
+  paste0(.rxLinSlopePre, seq_along(.ret), "__~", .ret)
+}
+
+#' The variables that the derivatives of the linCmt() parameters depend on
+#'
+#' @param mv model variables
+#' @return as `.rxLinCmtDepends()`
+#' @noRd
+.rxLinSlopeDepends <- function(mv) {
+  .rxLinCmtDepends(mv, grep(paste0("^", .rxLinSlopePre), mv$slhs, value = TRUE))
 }
 
 #' Name the linCmt() amounts in lines that lag() reads

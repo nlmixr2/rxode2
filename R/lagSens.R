@@ -367,5 +367,5 @@
       .pre <- c(.pre, paste0(.hs, "=lag0(", .vs, ",1)"))
     }
   }
-  list(pre = .pre, post = unname(.post))
+  list(pre = .pre, post = c(unname(.post), .rxLinSlopeLines(model, info)))
 }

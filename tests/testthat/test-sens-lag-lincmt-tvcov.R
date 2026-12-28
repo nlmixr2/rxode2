@@ -1,0 +1,94 @@
+# lag() of a linCmt() amount: a covariate that changes the derivative of a linCmt() parameter stops the solve (#3150)
+rxTest({
+  skip_if_not_installed("symengine")
+
+  .p <- c(tcl = 0.3, tv = 1.5, tka = 0.1)
+  .mod <- function(cl, v = "exp(tv)") {
+    paste0(
+      "cl <- ",
+      cl,
+      "\nv <- ",
+      v,
+      "\nka <- exp(tka)\ncc <- central/v\nprev <- lag0(cc, 1)\n",
+      "d/dt(eff) <- 1 - 0.3*eff*(1 + prev)\ncp <- linCmt(cl, v, ka)\n"
+    )
+  }
+  .wtCl <- .mod("exp(tcl)*(wt/70)^0.75")
+  .stop <- "time-varying covariate 'wt'.*linToOde"
+  .d <- data.frame(
+    id = 1,
+    time = c(0, 0.5, 1.5, 3, 4, 6, 8, 9, 14),
+    evid = c(1, 0, 0, 0, 1, 0, 1, 0, 0),
+    amt = c(100, 0, 0, 0, 100, 0, 100, 0, 0),
+    cmt = "depot",
+    wt = rep(c(70, 95, 50), each = 3)
+  )
+
+  .solve <- function(m, p = .p, d = .d, ...) {
+    rxSolve(m, p, d, atol = 1e-12, rtol = 1e-12, method = "dop853", returnType = "data.frame", ...)
+  }
+
+  .check <- function(m, m0, by, d = .d, info = NULL) {
+    .cd <- function(h) {
+      .up <- .dn <- .p
+      .up[by] <- .up[by] + h
+      .dn[by] <- .dn[by] - h
+      (.solve(m0, .up, d)$eff - .solve(m0, .dn, d)$eff) / (2 * h)
+    }
+    .fd <- (4 * .cd(5e-4) - .cd(1e-3)) / 3
+    expect_equal(.solve(m, d = d)[[paste0("rx__sens_eff_BY_", by, "__")]], .fd, tolerance = 1e-6, info = info)
+  }
+
+  test_that("a time-varying covariate on a linCmt() parameter stops", {
+    .m <- rxode2(.wtCl, calcSens = "tcl")
+    for (.i in c("locf", "nocb", "midpoint")) {
+      expect_error(.solve(.m, covsInterpolation = .i), .stop, info = .i)
+    }
+    # a branch, a lagged covariate, another parameter, and only the second subject
+    expect_error(.solve(rxode2(.mod("exp(tcl)\nif (wt > 80) cl <- cl*1.5"), calcSens = "tcl")), .stop)
+    expect_error(.solve(rxode2(.mod("exp(tcl)*(1 + lag0(wt, 1)/70)"), calcSens = "tcl")), .stop)
+    expect_error(.solve(rxode2(.mod("exp(tcl)", "exp(tv)*wt/70"), calcSens = c("tcl", "tv"))), .stop)
+    expect_error(.solve(.m, d = rbind(transform(.d, wt = 70), transform(.d, id = 2))), .stop)
+    # the parameter itself as a time-varying column
+    expect_error(.solve(rxode2(.mod("exp(tcl)"), calcSens = "tcl"), .p[-1], transform(.d, tcl = wt / 200)), "'tcl'")
+    # the solve after a stop
+    .check(.m, rxode2(.wtCl), "tcl", transform(.d, wt = 80), "constant after a stop")
+  })
+
+  test_that("a covariate that leaves the derivatives the same is served", {
+    .check(rxode2(.wtCl, calcSens = "tv"), rxode2(.wtCl), "tv", info = "wt on cl, sensitivity of tv")
+    .add <- .mod("exp(tcl) + 0.02*wt")
+    .check(rxode2(.add, calcSens = "tcl"), rxode2(.add), "tcl", info = "additive")
+    .pd <- sub("0.3*eff", "0.3*eff*wt/70", .mod("exp(tcl)"), fixed = TRUE)
+    .check(rxode2(.pd, calcSens = "tcl"), rxode2(.pd), "tcl", info = "wt in d/dt()")
+    # different between the subjects, the same within each
+    .two <- .solve(rxode2(.wtCl, calcSens = "tcl"), d = rbind(transform(.d, wt = 70), transform(.d, id = 2, wt = 90)))
+    expect_true(all(is.finite(.two$rx__sens_eff_BY_tcl__)))
+  })
+
+  test_that("a linCmt() parameter that reads the dose history stops when the model is built", {
+    for (.f in c("tad()", "dosenum()")) {
+      expect_error(rxode2(.mod(paste0("exp(tcl)*(1 + 0.1*", .f, ")")), calcSens = "tcl"), "change with time", info = .f)
+    }
+  })
+
+  test_that("linToOde() gives the sensitivities with a time-varying covariate", {
+    .f <- function() {
+      ini({
+        tcl <- 0.3
+        tv <- 1.5
+        tka <- 0.1
+      })
+      model({
+        cl <- exp(tcl) * (wt / 70)^0.75
+        v <- exp(tv)
+        ka <- exp(tka)
+        cc <- central / v
+        prev <- lag0(cc, 1)
+        d/dt(eff) <- 1 - 0.3 * eff * (1 + prev)
+        cp <- linCmt(cl, v, ka)
+      })
+    }
+    .check(rxode2(rxNorm(linToOde(.f)), calcSens = "tcl"), rxode2(.wtCl), "tcl")
+  })
+})
