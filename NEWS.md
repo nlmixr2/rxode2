@@ -24,6 +24,8 @@
   of a contracted second-order set (the trace term of an exact Laplace outer Hessian) from the products that the pair
   rows of the first-order sets form anyway.  The solve then needs no tangents of the contracted state, and the
   companion has its fourth derivatives over the model states and parameters only.
+  Every dosing record has its terms, also one whose `f()`, `alag()`, `rate()` or `dur()` reads the contracted
+  directions, in a steady state too.
 
 - The jumps of the event sensitivities find a symmetric second-order block that other states separate from the
   first-order one.

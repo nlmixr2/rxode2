@@ -59,7 +59,8 @@ with a warning that says why.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
 Hessian (one call per stage).  \code{contract} (\code{"liblsodaadj"}, with \code{all} and \code{jac$blk}, whose last block is the
 state of \code{.rxAdjointExpand(contract = )}): the rows of a contracted second-order set; per subject (a column) the
-q x q matrix that its weights are half the inverse of.  The sets are then those of \code{src/adjContract.h}.}
+q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+The sets are then those of \code{src/adjContract.h}; the ones after the contracted one have no rows (\code{NA}).}
 
 \item{passes}{optional K-set route: a list of backward passes over ONE
 forward solve, each a list of cover sets (each as \code{cover});

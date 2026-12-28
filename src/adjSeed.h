@@ -31,7 +31,8 @@ struct rk4sKern {
 // h2Dep = 3: the four kinds are there and none reads a state (moving event times, infusions).
 // Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
 // jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that
-// jumps
+// jumps.  Kinds 12 .. 15, of a contracted second-order set (adjContract.h): the fourth derivatives of the kinds 0 .. 3,
+// row kind RXADJ_MSTEP + c h2Nh^2 + a h2Nh + b with the entries (u, r), a <= b <= u <= r
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
@@ -700,9 +701,12 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
 // Seeded route of an engine whose own sweep runs one cover set per call: runSet(obsI, cv, g) sweeps the
 // set cv (nObs x nBase) into g (np); the scalar callback gives one set, the K-set driver passes of
 // sets, and with merge runSets(obsI, cvs, g) sweeps the sets without pairs together.  Sets ok[cSub].
+extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
 template <class RunSet, class RunSets>
 static void rk4sSeedRun(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
                         rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
+  // (a combination that a callback asked for goes with its own pass: none is left behind by a pass that did not run)
+  struct NoComb { NoComb() { rxode2AdjXComb(0, 0, 0, NULL); } ~NoComb() { rxode2AdjXComb(0, 0, 0, NULL); } } noComb;
   if (rk4sAdj().seedKFn == NULL) rk4sSeedFixedSet(op, ind, cSub, nBase, np, pc, runSet);
   else rk4sSeedKSets(op, ind, cSub, nBase, np, pc, runSet, runSets, merge);
 }
@@ -1233,7 +1237,6 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
 // a contracted second-order set of the fixed covers (pairs$contract): per subject the q x q matrix that its weights are
 // half the inverse of
 static std::vector<double> _rxAdjKFixCon; static int _rxAdjKFixQ = 0;
-extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
 static void rxAdjKFixContract(int cSub) {
   const size_t q = _rxAdjKFixQ;
   if (q > 0 && _rxAdjKFixCon.size() >= q * q * (cSub + 1))

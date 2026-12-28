@@ -1948,6 +1948,17 @@
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
             }
           }
+          # the fourth derivatives, for a contracted state: rows of the kinds 12 .. 15,
+          # (state) nh^2 + (m - 1) nh + m2 - 1
+          if (m > 0L && kd < 5L && st[i] %in% contract$over) {
+            for (m2 in m:.nh) {
+              .G2 <- symengine::D(.G, .sym[[.ns + m2]])
+              if (!.rxSEisZero(.G2)) {
+                .r4 <- .rxAdjModRow + (kd + 11L) * .rxAdjModStep + (i - 1L) * .nh^2L + (m - 1L) * .nh + m2 - 1L
+                .second(.G2, "", .row = .r4, .us = .ns + m2:.nh)
+              }
+            }
+          }
         }
       }
     }
@@ -2960,7 +2971,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).  `contract` (`"liblsodaadj"`, with `all` and `jac$blk`, whose last block is the
 #'   state of `.rxAdjointExpand(contract = )`): the rows of a contracted second-order set; per subject (a column) the
-#'   q x q matrix that its weights are half the inverse of.  The sets are then those of `src/adjContract.h`.
+#'   q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+#'   The sets are then those of `src/adjContract.h`; the ones after the contracted one have no rows (`NA`).
 #' @param passes optional K-set route: a list of backward passes over ONE
 #'   forward solve, each a list of cover sets (each as `cover`);
 #'   `pairs$set = c(pass, set)` (0-based, default `c(0, 0)`) runs the pairs on
@@ -3230,6 +3242,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # jac$blk (blocks x companion base states, 0-based, -1 none): the base states that repeat the model states' layout
   # (the eta tangents); the sweep then carries adjoints of the model states alone
+  if (!is.null(pairs$contract) && (is.null(jac$blk) || is.null(passes) || !isTRUE(pairs$all))) {
+    stop("'pairs$contract' needs 'jac$blk', 'passes' and 'pairs$all'", call. = FALSE)
+  }
   if (!is.null(jac$blk)) {
     .blk <- as.matrix(jac$blk)
     storage.mode(.blk) <- "integer"
@@ -3237,6 +3252,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (!is.null(.con)) {
       .con <- as.matrix(.con)
       storage.mode(.con) <- "double"
+      if (ncol(.con) != length(.nObs)) {
+        stop("'pairs$contract' has ", ncol(.con), " columns for ", length(.nObs), " subjects", call. = FALSE)
+      }
     }
     .Call(`_rxode2_rxAdjBlkSet`, .blk, .con, PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)

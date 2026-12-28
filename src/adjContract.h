@@ -13,7 +13,8 @@
 //     A = rho'f'' + sum_l rho_l'D2(S_l') + mu'D2(s'), the derivatives of s' over (x, h) alone
 // The tangents s_b of s are not states: they enter linearly, through the costate's forcing, so the part of the pair
 // (a, b) that reads s_b is C_a'F_b, C_a the costate of x in the set of direction a and F_b the forcing of s_b (by
-// duality).
+// duality).  A dosing record is a relation as a step is: adjConJump.h.  s itself is read as that sum of the tangents
+// of S_l, which the solve moves at every record (sigma(), lsAdjSp::sums).
 #ifndef RX_ADJ_CONTRACT_H
 #define RX_ADJ_CONTRACT_H
 
@@ -29,7 +30,8 @@ struct lsAdjCon {
   std::vector<int> cx, cp, cc;       // the cells of two model states, of one and a parameter, of two parameters
   std::vector<Ent> ex, es, eg;       // second derivatives of the rows of x, of S_l (row l n + i), of s
   std::vector<Ent> jg, hg, ig;       // first derivatives of s' (over base states; over the parameters), of s(0)
-  std::vector<double> W;             // q x q
+  std::vector<double> W, Wp;         // q x q; the same over the parameters (nh x nh)
+  const char *none = NULL;           // why the contracted set has no pair row
   std::vector<double> m0, al, a4, XS, YS, G, N, U, F, X4, X, cs;
   int xAt(int i) const { return st[i]; }
   int tanAt(int l, int i) const { return st[(size_t)(1 + l) * n + i]; }
@@ -38,13 +40,26 @@ struct lsAdjCon {
   int posOf(int v) const { return v < pr->nB ? pos[v] : n + v - pr->nB; }
   int varOf(int u) const { return u < n ? st[u] : pr->nB + u - n; }
 
+  // s of the model state i from the state y of the solve: a sum of tangents that it carries.  Its own s is not read:
+  // no record moves that along a contracted direction
+  double sigma(const double *y, int i) const {
+    double s = 0.0;
+    for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l) {
+      const int v = tanAt(l, i), d = v < 0 ? -1 : pr->tan[(size_t)k * pr->nB + v];
+      if (d >= 0) s += W[(size_t)k * q + l] * y[d];
+    }
+    return s;
+  }
   // false: a contracted set is asked for and the blocks are not its
   bool init(const lsAdjSp &sp, const lsAdjPr &P, const lsAdjX &xk) {
     const int nCon = rk4sAdj().pairCon;
-    on = false;
+    on = false; none = NULL;
     if (nCon <= 0) return true;
-    if ( !P.on || xk.nBk < nCon + 2 || P.nDir != xk.nBk - 2) return false;
+    if (!P.on || xk.nBk < nCon + 2 || P.nDir != xk.nBk - 2) return false;
     pr = &P; n = xk.n; q = nCon; p = xk.nBk - 2 - q; nh = P.nVar - P.nB; st = xk.st;
+    for (int d = 0; d < q + p; ++d) for (int i = 0; i < n; ++i)   // (S_d is the tangent of x along d)
+      if (P.tan[(size_t)d * P.nB + st[i]] != tanAt(d, i)) return false;
+    for (int k = 0; k < q; ++k) if (rk4sAdj().pairPar[k] < 0 || rk4sAdj().pairPar[k] >= nh) return false;
     rxMemAssign(adjointSweep, pos, P.nB, -1);
     for (int i = 0; i < n; ++i) pos[st[i]] = i;
     entries(sp, xk);
@@ -55,8 +70,14 @@ struct lsAdjCon {
     rxMemAssign(adjointSweep, G, nr, 0.0); rxMemAssign(adjointSweep, N, nr, 0.0);
     rxMemAssign(adjointSweep, U, (size_t)n * nd, 0.0); rxMemAssign(adjointSweep, F, (size_t)n * nd, 0.0);
     rxMemAssign(adjointSweep, X4, nd * nd, 0.0); rxMemAssign(adjointSweep, X, nd * nd, 0.0);
-    rxMemAssign(adjointSweep, W, (size_t)q * q, 0.0); rxMemAssign(adjointSweep, cs, (size_t)(2 * q + 2) * n, 0.0);
+    rxMemAssign(adjointSweep, W, (size_t)q * q, 0.0); rxMemAssign(adjointSweep, Wp, (size_t)nh * nh, 0.0);
+    rxMemAssign(adjointSweep, cs, (size_t)(2 * q + 2) * n, 0.0);
     return on = true;
+  }
+  // a record that a direction moves gives the costates of x and S_l a part from those of s
+  void feeds(lsAdjX &xk, bool moves) const {
+    for (int i = 0; on && moves && i < n; ++i) if (sumAt(i) >= 0)
+      for (int b = 0; b <= q; ++b) xk.evl[(size_t)xk.blkOf[sumAt(i)] * xk.nBk + b] = 1;
   }
   // the entries by kind.  Those of S_l over another tangent repeat f'' (they are formed from M)
   void entries(const lsAdjSp &sp, const lsAdjX &xk) {
@@ -99,27 +120,45 @@ struct lsAdjCon {
     }
   }
   // W = A^-1 / 2 (A: as rxode2AdjXComb() was given it; false: it has no inverse, and W is 0)
+  static bool finite(const std::vector<double> &A) {
+    return std::all_of(A.begin(), A.end(), [](double d) { return R_FINITE(d); });
+  }
   bool weights(const std::vector<double> &A) {
-    std::fill(W.begin(), W.end(), 0.0);
-    if ((int)A.size() != q * q) return false;
+    std::fill(W.begin(), W.end(), 0.0); std::fill(Wp.begin(), Wp.end(), 0.0);
+    if ((int)A.size() != q * q || !finite(A)) return false;
     std::vector<double> M(A), Mi((size_t)q * q, 0.0);
     if (!lsAdjInv(M.data(), Mi.data(), q)) return false;
     for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l)
       W[(size_t)k * q + l] = 0.25 * (Mi[(size_t)k * q + l] + Mi[(size_t)l * q + k]);
+    if (!finite(W)) { std::fill(W.begin(), W.end(), 0.0); return false; }
+    const std::vector<int> &par = rk4sAdj().pairPar;   // (init(): each is one of the parameters)
+    for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l)
+      Wp[(size_t)par[k] * nh + par[l]] = W[(size_t)k * q + l];
     return true;
   }
-  // a pass of nSet sets begins, with the matrix A of rxode2AdjXComb(); bad: they are not this one's sets
-  void begin(int nSet, int nA, const std::vector<double> &A, bool &bad) {
+  // a pass of nSet sets begins, with the matrix A of rxode2AdjXComb(); rows: it has pair rows.  sums: the contracted
+  // states as the companion is to read them.  bad: they are not this one's sets
+  void begin(int nSet, bool rows, int nA, const std::vector<double> &A, std::vector<lsAdjSp::Sum> &sums, bool &bad) {
+    sums.clear(); none = NULL;
+    on = rk4sAdj().pairCon > 0 && rows;
     if (!on) return;
     if (nSet != q + 2 + p) { on = false; bad = true; return; }
-    weights(nA == q ? A : std::vector<double>());
+    if (!weights(nA == q ? A : std::vector<double>())) {
+      none = nA == q ? "the matrix of a contracted set's weights has no inverse" :
+        "a contracted set without the matrix of its weights";
+      return;
+    }
+    for (int i = 0; i < n; ++i) if (sumAt(i) >= 0) for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l) {
+      const int v = tanAt(l, i), d = v < 0 ? -1 : pr->tan[(size_t)k * pr->nB + v];
+      sums.push_back({sumAt(i), d, W[(size_t)k * q + l]});
+    }
   }
-  // sc times the pair rows of the sets 0 .. nSet - 1 from the table's rows [ea, eb) (the equations, ea = 0, or the
+  // sc times the pair rows of the sets 0 .. nSet - 1 from the table's rows [ea, eb) (the equations, row0 = 0, or the
   // initial values), val(k, c): the vector of set k on the base state c
   template <class Vf> void quads(lsAdjPr &P, Vf &&val, int nSet, const std::vector<double *> &to, double sc, int ea,
                                  int eb, int row0, const double *H, int nJ) {
-    if (on && ea == 0) { rows(val, sc, H - nJ, H, to); return; }
-    for (int k = 0; k < (on ? q + 2 : nSet); ++k)
+    if (on && row0 == 0) { rows(val, sc, H - nJ, H, to); return; }
+    for (int k = 0; k < nRow(nSet); ++k)
       P.quad(to[k], sc, [&](int c) { return val(k, c); }, ea, eb, row0, H);
     if (on) ini(val, sc, H, to[q + 1]);
   }
@@ -201,6 +240,8 @@ struct lsAdjCon {
     return cs.data();
   }
   int setOf(int a) const { return a < q ? a : a + 2; }
+  int sets(int xcN) const { return none == NULL ? xcN : 0; }   // those that are combinations of its vectors
+  int nRow(int nSet) const { return on ? q + 2 : nSet; }   // the sets with pair rows
   // C_a'F_b: C the costates of x in the directions' sets
   template <int ND, class Vf> void dual(Vf &&val) {
     const int nd = ND > 0 ? ND : pr->ndp;
