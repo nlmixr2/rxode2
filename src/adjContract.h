@@ -26,6 +26,7 @@ struct lsAdjCon {
   std::vector<int> st;               // [b n + i]: the base state of block b (as lsAdjX)
   std::vector<int> pos;              // a base state's position when it is a model state, else -1
   std::vector<Cell> cell;
+  std::vector<int> cx, cp, cc;       // the cells of two model states, of one and a parameter, of two parameters
   std::vector<Ent> ex, es, eg;       // second derivatives of the rows of x, of S_l (row l n + i), of s
   std::vector<Ent> jg, hg, ig;       // first derivatives of s' (over base states; over the parameters), of s(0)
   std::vector<double> W;             // q x q
@@ -47,7 +48,7 @@ struct lsAdjCon {
     rxMemAssign(adjointSweep, pos, P.nB, -1);
     for (int i = 0; i < n; ++i) pos[st[i]] = i;
     entries(sp, xk);
-    const size_t nd = P.ndp, nr = (size_t)(n + nh) * nd, nx = (size_t)q * n * nd;
+    const size_t nd = P.ndp, nr = (size_t)n * nd, nx = (size_t)q * n * nd;
     rxMemAssign(adjointSweep, m0, cell.size(), 0.0); rxMemAssign(adjointSweep, al, cell.size(), 0.0);
     rxMemAssign(adjointSweep, a4, cell.size(), 0.0);
     rxMemAssign(adjointSweep, XS, nx, 0.0); rxMemAssign(adjointSweep, YS, nx, 0.0);
@@ -61,6 +62,7 @@ struct lsAdjCon {
   void entries(const lsAdjSp &sp, const lsAdjX &xk) {
     std::vector<int> id((size_t)(n + nh) * (n + nh), -1);
     cell.clear(); ex.clear(); es.clear(); eg.clear(); jg.clear(); hg.clear(); ig.clear();
+    cx.clear(); cp.clear(); cc.clear();
     for (int i = 0; i < n; ++i) seconds(ex, st[i], i, id);
     for (int l = 0; l < q; ++l) for (int i = 0; i < n; ++i) seconds(es, tanAt(l, i), l * n + i, id);
     for (int i = 0; i < n; ++i) {
@@ -81,7 +83,11 @@ struct lsAdjCon {
       const int u = posOf(h[1]), r = posOf(h[2]);
       if (u < 0 || r < 0) continue;
       int &c = id[(size_t)u * (n + nh) + r];
-      if (c < 0) { c = (int)cell.size(); cell.push_back({u, r}); }
+      if (c < 0) {   // (u <= r: the model states come first)
+        c = (int)cell.size();
+        cell.push_back({u, r});
+        (r < n ? cx : u < n ? cp : cc).push_back(c);
+      }
       E.push_back({i, c, h[3]});
     }
   }
@@ -120,7 +126,8 @@ struct lsAdjCon {
   static void add(double *x, double m, const double *y, int nd) {
     for (int d = 0; d < nd; d += 2) lsAdjPr::st2(x + d, lsAdjPr::ld2(x + d) + m * lsAdjPr::ld2(y + d));
   }
-  // O += V'(g G + h N) over the rows of x
+  const double *Z(int u) const { return &pr->WT[(size_t)varOf(u) * pr->ndp]; }
+  // O += V'(g G + h N)
   template <int ND> void outer(double *O, const double *V, double g, double h) const {
     const int nd = ND > 0 ? ND : pr->ndp, D = pr->nDir;
     for (int u = 0; u < n; ++u) {
@@ -135,42 +142,43 @@ struct lsAdjCon {
       }
     }
   }
-  // the tangents of the parameters are units: their rows of G / 2 + h N
-  template <int ND> void outerPar(double *O, double h) const {
+  // R = A V over the cells of x with x (V: a row per model state)
+  template <int ND> void times(std::vector<double> &R, const std::vector<double> &A, const double *V) const {
     const int nd = ND > 0 ? ND : pr->ndp;
-    for (int a = 0; a < pr->nDir; ++a) {
-      if (pr->pX[a] >= pr->nVar) continue;
-      const size_t at = (size_t)(n + pr->pX[a] - pr->nB) * nd;
-      add(O + (size_t)a * nd, 0.5, &G[at], nd);
-      if (h != 0.0) add(O + (size_t)a * nd, h, &N[at], nd);
-    }
-  }
-  const double *Z(int u) const { return &pr->WT[(size_t)varOf(u) * pr->ndp]; }
-  // G = A Z, A by its cells
-  template <int ND> void timesZ(const std::vector<double> &A) {
-    const int nd = ND > 0 ? ND : pr->ndp;
-    double *G0 = G.data();
-    std::fill_n(G0, G.size(), 0.0);
-    auto one = [&](int u, int r, double m) {
-      double *g = G0 + (size_t)u * nd;
-      if (r < n) add(g, m, Z(r), nd); else pr->addSparse(g, m, varOf(r), nd);
-    };
-    for (size_t c = 0; c < cell.size(); ++c) {
-      if (A[c] == 0.0) continue;
-      one(cell[c].u, cell[c].r, A[c]);
-      if (cell[c].u != cell[c].r) one(cell[c].r, cell[c].u, A[c]);
-    }
-  }
-  // N = M X_l
-  template <int ND> void timesX(const double *Xl) {
-    const int nd = ND > 0 ? ND : pr->ndp;
-    std::fill(N.begin(), N.end(), 0.0);
-    for (size_t c = 0; c < cell.size(); ++c) {
+    std::fill(R.begin(), R.end(), 0.0);
+    double *R0 = R.data();
+    for (int c : cx) {
       const int u = cell[c].u, r = cell[c].r;
-      if (m0[c] == 0.0) continue;
-      if (r < n) add(&N[(size_t)u * nd], m0[c], Xl + (size_t)r * nd, nd);
-      if (u != r && u < n) add(&N[(size_t)r * nd], m0[c], Xl + (size_t)u * nd, nd);
+      if (A[c] == 0.0) continue;
+      add(R0 + (size_t)u * nd, A[c], V + (size_t)r * nd, nd);
+      if (u != r) add(R0 + (size_t)r * nd, A[c], V + (size_t)u * nd, nd);
     }
+  }
+  // O += g V'A over the cells of a model state with a parameter: the tangent of a parameter is a unit vector, so each
+  // is one row of O, a direction's of that parameter
+  template <int ND> void units(double *O, double g, const std::vector<double> &A, const double *V) const {
+    const int nd = ND > 0 ? ND : pr->ndp;
+    for (int c : cp) {
+      const int v = varOf(cell[c].r);
+      if (A[c] == 0.0) continue;
+      for (int x = pr->dOff[v]; x < pr->dOff[v + 1]; ++x)
+        add(O + (size_t)pr->dList[x] * nd, g * A[c], V + (size_t)cell[c].u * nd, nd);
+    }
+  }
+  // O += the cells of two parameters (half of each on the diagonal: the rows are X + X')
+  void pairsPar(double *O, const std::vector<double> &A) const {
+    for (int c : cc) {
+      const int u = varOf(cell[c].u), r = varOf(cell[c].r);
+      const double m = u == r ? 0.5 * A[c] : A[c];
+      for (int x = pr->dOff[r]; m != 0.0 && x < pr->dOff[r + 1]; ++x)
+        pr->addSparse(O + (size_t)pr->dList[x] * pr->ndp, m, u, pr->ndp);
+    }
+  }
+  // O += Z'(A Z / 2 + h N); G = A Z over the cells of x with x
+  template <int ND> void square(double *O, const std::vector<double> &A, double h = 0.0) {
+    if (!cx.empty()) { times<ND>(G, A, U.data()); outer<ND>(O, U.data(), 0.5, h); }
+    units<ND>(O, 1.0, A, U.data());
+    pairsPar(O, A);
   }
   // the tangents of S_l (XS) and their combinations with W (YS)
   template <int ND> void second() {
@@ -223,29 +231,24 @@ struct lsAdjCon {
       cellsAdd(al, ex, H, costate(val, l, 0, 1));
       const double *wl = costate(val, l, 1 + l, 2 + l);
       for (; e < es.size() && es[e].i < (l + 1) * n; ++e) al[es[e].c] += wl[es[e].i - l * n] * H[es[e].k];
-      timesZ<ND>(al);
-      timesX<ND>(&XS[(size_t)l * n * nd]);
+      const double *Xl = &XS[(size_t)l * n * nd], *Yl = &YS[(size_t)l * n * nd];
       std::fill(X.begin(), X.end(), 0.0);
-      outerZ<ND>(X.data(), 1.0);
+      times<ND>(N, m0, Xl);   // (N = M X_l)
+      square<ND>(X.data(), al, 1.0);
+      units<ND>(X.data(), 1.0, m0, Xl);
+      if (!cx.empty()) outer<ND>(X4.data(), Yl, 2.0, 1.0);
+      units<ND>(X4.data(), 2.0, al, Yl);
       pr->addPairs(rows[l], sc, X.data(), nd);
-      outer<ND>(X4.data(), &YS[(size_t)l * n * nd], 2.0, 1.0);
     }
-    timesZ<ND>(m0);
     std::fill(X.begin(), X.end(), 0.0);
-    outerZ<ND>(X.data(), 0.0);
+    square<ND>(X.data(), m0);
     pr->addPairs(rows[q], sc, X.data(), nd);
-    timesZ<ND>(a4);
-    outerZ<ND>(X4.data(), 0.0);
+    square<ND>(X4.data(), a4);
     std::fill(F.begin(), F.end(), 0.0);
     for (const Ent &g : jg) add(&F[(size_t)g.i * nd], J[g.k], &pr->WT[(size_t)g.c * nd], nd);
     parForce(hg, H);
     dual<ND>(val);
     pr->addPairs(rows[q + 1], sc, X4.data(), nd);
-  }
-  // O += Z'(G / 2 + h N)
-  template <int ND> void outerZ(double *O, double h) {
-    outer<ND>(O, U.data(), 0.5, h);
-    outerPar<ND>(O, h);
   }
   template <class Vf>
   void rows(Vf &&val, double sc, const double *J, const double *H, const std::vector<double *> &to) {
