@@ -18,6 +18,11 @@
   `rxode2EventSensShapeSave()`) while the other threads keep the installed one, so a package can solve two models with
   different dose-event sensitivities inside one parallel loop.  The shape carries its model's analytic Jacobian, so
   `matExp()`/`indLin()` dose-event jumps no longer read the Jacobian of whichever model was loaded last.
+- The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
+  record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
+  fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
+  which makes the gradient of a stiff model faster.  Results are bit-identical.
+
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
@@ -2241,6 +2246,10 @@
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
   and left the compartment at a wrong, often negative, rate (#2753).
+- `rxSolve(ssMethod = "anderson")` (the default) now reaches the steady state of a
+  slowly eliminated model with forward-sensitivity states (`calcSens`, `calcSens2`,
+  `calcSens3`); the acceleration gave up there, so the sensitivities stopped short
+  of their steady state or ran into `maxSS` (#2684).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
