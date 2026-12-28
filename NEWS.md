@@ -1033,20 +1033,6 @@
 
 - A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
   stop, in some sessions only, with "could not solve the system".
-- `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
-  stage of its error estimate was evaluated at the start of the step.
-- `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
-  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
-  inside the step, not on the branch before the switch (#3090).
-- `rxPrune()` (and so `calcSens` and nlmixr2 estimation) no longer takes the `else` branch too when a branch of an
-  `if` assigns a variable that its condition reads; the value of the condition is then kept in a hidden variable
-  before the first branch (#3144).
-- `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
-  syntax error (#3092).
-- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
-  of `rk4`, ...) read the stages at the two ends of a step inside the step. With a right-hand side that switches on a
-  data record or an `mtime()` (`(t > m1)`) the step next to the switch mixed both sides, and the error was of first
-  order in the step.
 
 - `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
   with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
