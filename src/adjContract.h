@@ -9,7 +9,7 @@
 // With mu, mu_l, rho the costates of x in the sets q, l and q + 1, Z the tangents of (x, h) and X_l those of S_l:
 //   M  = mu'f''                    A_l = mu_l'f'' + mu'D2(S_l')       (over (x, h))
 //   set l:      X + X',  X = Z'(A_l Z / 2 + M X_l)
-//   set q + 1:  X + X',  X = Z'A Z / 2 + sum_l Y_l'(2 A_l Z + M X_l) + C'G,   Y_l = sum_k W_lk X_k
+//   set q + 1:  X + X',  X = Z'A Z / 2 + sum_l Y_l'(2 A_l Z + M X_l) + C'F,   Y_l = sum_k W_lk X_k
 //     A = rho'f'' + sum_l rho_l'D2(S_l') + mu'D2(s'), the derivatives of s' over (x, h) alone
 // The tangents s_b of s are not states: they enter linearly, through the costate's forcing, so the part of the pair
 // (a, b) that reads s_b is C_a'F_b, C_a the costate of x in the set of direction a and F_b the forcing of s_b (by
