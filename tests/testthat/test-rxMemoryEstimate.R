@@ -1038,4 +1038,13 @@ rxTest({
     local_mocked_bindings(.getFreeRamBytes = function() (.fixed + 10.5 * .perSub) / 0.80)
     expect_equal(.rxOomChunkSize(.b$model, .ev, .ctl), 10L)
   })
+
+  test_that("the memory estimate counts the block system for every implicit method", {
+    .m <- rxode2("d/dt(x) = -a*x", calcSens = "a")
+    .est <- function(...) rxMemoryEstimate(et(1:10), model = .m, control = rxControl(cores = 4L, ...))
+    for (.me in c("ros4", "radauiia5", "ros6", "iem", "dop853+ros4")) {
+      expect_gt(as.numeric(.est(method = .me)$sensBlkWork), 0)
+    }
+    expect_null(.est(method = "dop853")$sensBlkWork)
+  })
 })

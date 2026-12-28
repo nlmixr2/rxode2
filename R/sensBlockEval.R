@@ -66,13 +66,19 @@
 #' @param state state names
 #' @param x matrix of the states' values, one row per state; the first two
 #'   columns differ in the sensitivities only
-#' @param branch the branch each `if` and `ifelse()` takes, by its number
+#' @param side list: `branch`, the branch each `if` and `ifelse()` takes, by its
+#'   number, and `flip`, whether the comparisons are the other way round
 #' @param range range of the values the parameters, covariates and times take
 #' @return matrix like `x`, or `NULL` when a state has no equation
 #' @noRd
-.rxEvalDdt <- function(st, state, x, branch, range) {
+.rxEvalDdt <- function(st, state, x, side, range) {
   .fun <- list2env(.rxEvalVecFun, parent = asNamespace("rxode2"))
-  .fun$ifelse <- function(test, yes, no) if (branch[test]) yes else no
+  .fun$ifelse <- function(test, yes, no) if (side$branch[test]) yes else no
+  if (side$flip) {
+    for (.f in .rxCompareOps) {
+      assign(.f, eval(bquote(function(e1, e2) !(.(get(.f, baseenv())))(e1, e2))), envir = .fun)
+    }
+  }
   # a smoothed step is taken away from its switch, where both sides of an identity mean the same (sign() has the
   # derivative 1 - tanh(x)^2 = 0 too); it never reads a sensitivity
   .def <- new.env(parent = emptyenv())
@@ -118,7 +124,7 @@
         .run(.s)
       }
     } else if (.op == "if") {
-      if (branch[s[[2L]]]) {
+      if (side$branch[s[[2L]]]) {
         .run(s[[3L]])
       } else if (length(s) == 4L) {
         .run(s[[4L]])

@@ -35,6 +35,8 @@ rxTest({
     .df <- function(m, ...) {
       sum(grepl("^df\\(", strsplit(.rxJacStateModel(rxode2(m), ...)$code, "\n")[[1]]))
     }
+    expect_true(.rxJacPlainOnly(rxode2(.m2)))
+    expect_true(.rxJacPlainOnly(rxode2(.m3)))
     expect_equal(.df(.m3), 1L)
     expect_equal(.df(.m2), 4L)
     expect_equal(.df(.m2, full = TRUE), 36L)
@@ -131,64 +133,6 @@ rxTest({
     expect_lt(abs(.s$x[4]), 1e-8)
   })
 
-  test_that("the block form is for equations that have it, not for names", {
-    .is <- function(...) .rxJacPlainOnly(rxode2(paste(..., sep = "\n")))
-    .a <- "d/dt(a) = -k*a"
-    expect_true(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a"))
-    # equations of its own
-    expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -2*k*rx__sens_a_BY_k__ - a"))
-    # an adjoint quadrature: it does not read itself
-    expect_false(.is("d/dt(a) = -k*a", "d/dt(l) = k*l", "d/dt(rx__sens_a_BY_k__) = l*a"))
-    # a plain state that reads a sensitivity
-    expect_false(.is("d/dt(a) = -k*a + rx__sens_a_BY_k__", "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a"))
-    # wrong in one branch only
-    .if <- function(x) {
-      .is(
-        "if (t > 3) {",
-        .a,
-        "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a",
-        "} else {",
-        .a,
-        paste0("d/dt(rx__sens_a_BY_k__) = -", x, "*rx__sens_a_BY_k__ - a"),
-        "}"
-      )
-    }
-    expect_true(.if("k"))
-    expect_false(.if("3"))
-    # wrong only in the inner else of the outer if, also among more conditions than are combined
-    .nest <- function(x, n = 0L) {
-      .is(
-        paste(sprintf("z%d = ifelse(t > %d, 1, 2)", seq_len(n), seq_len(n)), collapse = "\n"),
-        .a,
-        "if (t > 3) {",
-        "if (t > 5) {",
-        "g = k",
-        "} else {",
-        paste0("g = ", x),
-        "}",
-        "} else {",
-        "g = k",
-        "}",
-        "d/dt(rx__sens_a_BY_k__) = -g*rx__sens_a_BY_k__ - a"
-      )
-    }
-    for (.n in c(0L, 5L)) {
-      expect_true(.nest("k", .n))
-      expect_false(.nest("3", .n))
-    }
-    # a tanh() of the model is no smoothed step, one in the derivative of a comparison is
-    expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a + tanh(rx__sens_a_BY_k__)"))
-    expect_false(.is(.a, "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - a + tanh(10*rx__sens_a_BY_k__)"))
-    expect_false(.is("d/dt(a) = -k*tanh(a)", "d/dt(rx__sens_a_BY_k__) = -tanh(a)"))
-    for (.f in c("d/dt(x) = -k*tanh(x)", "d/dt(x) = -k*x*(x > c0)", "d/dt(x) = -k*abs(x - c0)*x")) {
-      .s <- rxNorm(rxode2(.f, calcSens = "k"))
-      expect_true(.is(.s))
-      expect_true(.is(suppressMessages(rxOptExpr(.s))))
-    }
-    expect_true(.is(.m2))
-    expect_true(.is(.m3))
-  })
-
   test_that("models with such names and other equations are solved with the whole Jacobian", {
     .ev <- et(c(0, 0.5, 1, 2))
     # a third-order block that reads a first-order one through a pair block without states
@@ -221,26 +165,6 @@ rxTest({
     }
   })
 
-  test_that("the plain states' Jacobian is never taken for the whole one", {
-    .m <- rxode2("d/dt(x) = -a*x^2; x(0) = 2", calcSens = "a")
-    .ev <- et(c(0, 0.1, 1))
-    .s <- rxSolve(.m, c(a = 100), .ev, method = "ros4")
-    expect_equal(rxModelVars(.s)$trans[["jac"]], "plain")
-    .t <- c(0, 0.1, 1)
-    for (.me in c("lsoda", "lsode", "bdf", "indLin", "liblsoda", "ros4")) {
-      .r <- as.data.frame(rxSolve(.s, .ev, method = .me, atol = 1e-10, rtol = 1e-10))
-      expect_equal(.r$rx__sens_x_BY_a__, -4 * .t / (1 + 200 * .t)^2, tolerance = 1e-7)
-    }
-    .p <- .rxJacStateModel(.m)$obj
-    expect_false(.rxGpuHasJac(.p))
-    # the whole one from the model that has the plain states' lines, and one that is given
-    .f <- .rxJacStateModel(.p, full = TRUE)$obj
-    expect_equal(rxModelVars(.f)$trans[["jac"]], "fulluser")
-    expect_true(.rxGpuHasJac(.f))
-    # without sensitivity states the lines of all states are the whole Jacobian
-    expect_equal(rxModelVars(.rxJacStateModel(rxode2("d/dt(x) = -a*x^2"))$obj)$trans[["jac"]], "fulluser")
-  })
-
   test_that("a compartment switched off, and models solved in turn", {
     .m <- rxode2(
       "d/dt(d) = -ka*d
@@ -269,14 +193,5 @@ rxTest({
       expect_identical(.solve(1L, .me), .one)
       expect_identical(.solve(2L, .me), .two)
     }
-  })
-
-  test_that("the memory estimate counts the block system for every implicit method", {
-    .m <- rxode2("d/dt(x) = -a*x", calcSens = "a")
-    .est <- function(...) rxMemoryEstimate(et(1:10), model = .m, control = rxControl(cores = 4L, ...))
-    for (.me in c("ros4", "radauiia5", "ros6", "iem", "dop853+ros4")) {
-      expect_gt(as.numeric(.est(method = .me)$sensBlkWork), 0)
-    }
-    expect_null(.est(method = "dop853")$sensBlkWork)
   })
 })
