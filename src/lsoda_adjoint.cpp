@@ -1757,29 +1757,35 @@ static void lsMultSecond(const lsAdjPr &pr, const std::vector<double> &zp, int c
     else if (se >= 0) mlt.noT[f] = 1;   // (both are carried, neither second-order tangent is)
   }
 }
+// the kind of record i when it is at rec's time (-1: it is not); cmt gets its compartment
+static int lsMultKindAt(rx_solving_options_ind *ind, int rec, int i, int &cmt) {
+  int _wh, _wh100, _whI, _wh0;
+  if (fabs(ind->timeThread[ind->ix[i]] - ind->timeThread[ind->ix[rec]]) > 1e-8) return -1;
+  if (isObs(getEvid(ind, ind->ix[i]))) return -1;
+  getWh(getEvid(ind, ind->ix[i]), &_wh, &cmt, &_wh100, &_whI, &_wh0);
+  return _whI;
+}
+// true when no multiply or replace of compartment c comes before rec at its time
+static bool lsMultNoEarlierMult(rx_solving_options_ind *ind, int rec, int c) {
+  int cmt = -1;
+  for (int i = 0; i < rec; ++i) {
+    const int kind = lsMultKindAt(ind, rec, i, cmt);
+    if ((kind == EVIDF_MULT || kind == EVIDF_REPLACE) && cmt == c) return false;
+  }
+  return true;
+}
 // The tangents fam of c in z as they were before their part of the multiply record rec: a layout whose tangents are
 // base states has records of its own for them, which the event table may sort before c's at the same time.  A
 // tangent's first multiply (or replace) record then is its part of c's.  false: a tangent moved before rec without
 // one, or c has an earlier multiply or replace then (the boluses of the tangents' jump there sort after both)
 static bool lsMultPreTan(rx_solving_options_ind *ind, const lsAdjTlsT &Tp, int rec, int c, const std::vector<int> &fam,
                          std::vector<double> &z) {
-  auto at = [&](int i, int &cmt) -> int {   // the kind of record i when it is at rec's time (-1: it is not)
-    int _wh, _wh100, _whI, _wh0;
-    if (fabs(ind->timeThread[ind->ix[i]] - ind->timeThread[ind->ix[rec]]) > 1e-8) return -1;
-    if (isObs(getEvid(ind, ind->ix[i]))) return -1;
-    getWh(getEvid(ind, ind->ix[i]), &_wh, &cmt, &_wh100, &_whI, &_wh0);
-    return _whI;
-  };
   int cmt = -1;
-  bool first = true;
-  for (int i = 0; i < rec; ++i) {
-    const int kind = at(i, cmt);
-    if ((kind == EVIDF_MULT || kind == EVIDF_REPLACE) && cmt == c) first = false;
-  }
+  const bool first = lsMultNoEarlierMult(ind, rec, c);
   for (int v : fam) {
     bool seen = false, moved = false;
     for (size_t q = 0; q < Tp.tanI.size() && !seen; ++q) {
-      const int kind = at(Tp.tanI[q], cmt);
+      const int kind = lsMultKindAt(ind, rec, Tp.tanI[q], cmt);
       if (kind < 0 || cmt != v) continue;
       if (!first) return false;
       if (kind == EVIDF_MULT || kind == EVIDF_REPLACE) { seen = true; if (v < (int)z.size()) z[v] = Tp.tanY[q]; }
