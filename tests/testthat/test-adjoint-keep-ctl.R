@@ -64,11 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
-    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix)
+    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix; one dose, since the record of a stiff
+    # subject that restarts is not kept, see the test at the end)
     stiff = list(
       txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center\nd/dt(eff) <- 2000*(center/v - eff)",
       par = function(i) c(ka = 1.5 + 0.03 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
-      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+      data = .made(function(i) data.frame(time = 0, amt = 100 + i, rate = 0, evid = 1L))
     ),
     # (a reset is one of the records the keep declines: the same gradient, solved forward)
     reset = c(
