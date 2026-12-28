@@ -2378,7 +2378,7 @@
       what,
       ": no exact switch time for ",
       paste0("'", .e, "'", collapse = ", "),
-      "; its sensitivity uses the smoothed step and is approximate ",
+      "; its sensitivity leaves out the jump there and is approximate ",
       "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )
