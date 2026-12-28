@@ -1056,6 +1056,9 @@
 - `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
   Rosenbrock step that starts on an `mtime()` switch evaluates its start just
   inside the step, not on the branch before the switch (#3090).
+- `rxPrune()` (and so `calcSens` and nlmixr2 estimation) no longer takes the `else` branch too when a branch of an
+  `if` assigns a variable that its condition reads; the value of the condition is then kept in a hidden variable
+  before the first branch (#3144).
 - `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
   syntax error (#3092).
 - The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
