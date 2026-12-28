@@ -1452,6 +1452,14 @@
   second time (#2551).
 
 ### Event tables
+
+- Overlapping infusions of one rate keep their own stops when translated data is translated again.  `etTrans()` says
+  which stop belongs to which start in the `rxInfPair` attribute, which a plain data frame of its output (as a
+  nlmixr2est fit solves) loses, so the stops were paired first-in-first-out: with `f()`, or a lagged steady state, the
+  infusions then ran for the wrong time.  The `II` of such a stop, otherwise 0, now says how many starts of its rate back
+  its own start is.  Counts that no longer fit, because infusions were removed or moved in the translated data, warn and
+  pair as before.  The `etTrans()` golden snapshots of the 48 `nmtest` cases with recorded pairs changed in that `II`
+  only (nlmixr2/nlmixr2est#2482).
 - `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads
   them everywhere else, which is also how nlmixr2est 7.2.1's `.nmObsRows()` reads
   them: a `NaN` DV is a value, so a record with one and a nonzero AMT stays an
@@ -1631,6 +1639,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The event sensitivities of a modeled `rate()` or `dur()` that reads a state
+  now read the state and its sensitivities at the infusion's stop where its
+  start read them.  Before, the stop removed a different forcing than the start
+  added, so the dosed compartment's sensitivity stayed off 0 after the infusion
+  (#2641).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
