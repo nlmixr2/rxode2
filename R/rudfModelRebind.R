@@ -24,12 +24,31 @@
   .differs(.udfModelFreeVars(fun), "any") || .differs(.udfModelCallNames(body(fun)), "function")
 }
 
+#' Active binding that reads and writes a variable of another environment
+#'
+#' @param name variable name
+#' @param env environment holding it
+#' @return function for `makeActiveBinding()`
+#' @noRd
+#' @author Matthew L. Fidler
+.udfModelShare <- function(name, env) {
+  force(name)
+  force(env)
+  function(value) {
+    if (missing(value)) {
+      env[[name]]
+    } else {
+      assign(name, value, envir = env)
+    }
+  }
+}
+
 #' Give rebuilt model functions access to where they were defined
 #'
 #' `ui$fun` writes the model's own functions as source, so running it loses the
 #' variables they read from outside the model function.  A function that needs
-#' them is evaluated in an environment holding what the model function defines
-#' (so edits to it count), enclosed by the environment of the original.
+#' them is evaluated in an environment that shares what the model function
+#' defines (so edits to it count), enclosed by the environment of the original.
 #'
 #' @param envir frame of the model function
 #' @param closure environment enclosing the model function; `rxUiGet.fun()`
@@ -54,7 +73,7 @@
     }
   }
   .nms <- Filter(function(.n) .udfModelLost(envir[[.n]], .meta[[.n]], envir), .nms)
-  # one environment for each defining environment, so shared state stays shared
+  # one environment for each defining environment
   .new <- list()
   for (.n in .nms) {
     .parent <- environment(.meta[[.n]])
@@ -73,7 +92,7 @@
   }
   for (.e in .new) {
     for (.n in ls(envir, all.names = TRUE)) {
-      assign(.n, envir[[.n]], envir = .e)
+      makeActiveBinding(.n, .udfModelShare(.n, envir), .e)
     }
     assign(".udfRebound", TRUE, envir = .e)
   }

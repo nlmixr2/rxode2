@@ -66,6 +66,38 @@ rxTest({
     expect_gt(.cnt$n, 0L)
   })
 
+  test_that("functions of a written model keep sharing its variables (#3163)", {
+    mk <- function() {
+      k <- 5
+      function() {
+        n <- 0
+        # only the writer reads outside the model function
+        udfWrite3163 <- function(a) {
+          n <<- n + k
+          a
+        }
+        udfNow3163 <- function(a) {
+          r <- n
+          a * r
+        }
+        ini({
+          t1 <- 1
+        })
+        model({
+          x <- udfWrite3163(t1)
+          y <- udfNow3163(t1)
+        })
+      }
+    }
+    f <- suppressMessages(suppressMessages(mk()())$fun())
+    .meta <- .udfModelMeta(f)
+    expect_equal(.meta$udfNow3163(1), 0)
+    .meta$udfWrite3163(1)
+    expect_equal(.meta$udfNow3163(1), 5)
+    f2 <- suppressMessages(f$fun())
+    expect_true(all(diff(.y(f2)) > 0))
+  })
+
   test_that("an object without source defined in the model function is kept (#3163)", {
     m <- function() {
       .cnt <- new.env()
