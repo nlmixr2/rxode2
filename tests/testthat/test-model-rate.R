@@ -234,7 +234,8 @@ rxTest({
       et(amt = 2 / 24, rate = 1, 0, addl = 9, ii = 1) |>
       et(seq(0, 10, by = 1 / 24))
 
-    expect_error(rxSolve(mod.rate, et))
+    # and with the rate in the data (rxode2#2890)
+    expect_no_error(rxSolve(mod.rate, et))
 
     et <- et() |>
       et(amt = 2 / 24, rate = -1, 0, addl = 9, ii = 1) |>

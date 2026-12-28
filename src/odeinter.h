@@ -164,6 +164,8 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
   } else if (dydt != NULL) {
     rxFdJac(dydt, neq, t, x, J, n, ind);
   }
+  // a switched-off compartment's rows are zero: calc_jac gates them on the rhs's own _ON factors (codegen.c
+  // cgJacOffRows), and the finite difference sees the zero rhs
 }
 
 // The block system of a solve of neqOde states with the Jacobian `jac` (rxJacFor(), which gives the installed
