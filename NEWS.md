@@ -1560,6 +1560,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations now return the `keep` columns instead of `NA`: an added row (start, event, censoring or interval
+  end) has the data value in effect at its time, or the next one with `keepInterpolation = "nocb"`.  A factor `keep`
+  column stays a factor (#3106).
 - The `logit + boxCox` and `probit + boxCox` transforms (`logitNorm()`/`probitNorm()`
   with `boxCox()`) returned `NA` for every value, so these models could not be
   simulated or estimated.  They now apply Box-Cox to the logit/probit value, with

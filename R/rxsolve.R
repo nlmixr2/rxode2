@@ -571,6 +571,9 @@
 #'   * `"na"` -- no interpolation, simply put `NA` for the
 #'   interpolated `keep` covariates.
 #'
+#'   The rows a `tte()` simulation adds take a data value: the next one
+#'   with `"nocb"`, otherwise the last one at or before their time.
+#'
 #'
 #' @param addCov A boolean indicating if covariates should be added
 #'     to the output matrix or data frame. By default this is

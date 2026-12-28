@@ -612,7 +612,7 @@ static inline int rxDfKeepStrIdx(double fv, int nLev) {
 // The keep values of record position i of a subject whose records start at
 // internal row `fid`
 static inline double rxDfKeepValue(int j, rx_solving_options_ind *ind, int fid, int i) {
-  return get_fkeep(j, fid + ind->ix[i], ind, fid);
+  return get_fkeepRec(j, ind, fid, i);
 }
 
 // Set up the keep store for reading; returns the number of keep columns
