@@ -137,6 +137,13 @@
   fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
   which makes the gradient of a stiff model faster.  Results are bit-identical.
 
+- Forward event sensitivities of all orders now follow a modeled `rate()` /
+  `dur()` that changes while its infusion runs (a covariate, the time or the
+  state), as the plain solve does since #1586; before, a solve with sensitivities
+  (and so a fit) kept the rate of the dose.  Where the rate changes in a
+  steady-state regimen, in a `linCmt()` compartment or, with `nonmem = TRUE`,
+  where another infusion stops, the solve stops with an error.
+
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
   `R CMD SHLIB` is still used when the two could differ, and builds the model again if `make` fails.
@@ -958,6 +965,11 @@
 - A model with sensitivities whose `alag()` reads a state now warns that the moving-time jump is not supported; its
   `alag()`/`f()`/`rate()`/`dur()` event sensitivities were left out (0) without a message.
 - Event sensitivities: a dose pushed by the solve (`evid_()`, or an earlier interval's bolus of a steady state whose lag is longer than `ii`) records its dose time like a data dose.
+- `method = "indLin"` (and so `matExp()` models) now holds a switched-off compartment (`evid = 2`
+  with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
+  solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
+  moving into other compartments, which made the solution wrong.
+
 - A classic rxode2 `EVID` (101 and up) doses the compartment it names in the event table as well: without a `CMT`
   column (or with another compartment in it) `splitBolus()`, `splitInfusion()` and the other dose-splitting
   directives did not see a dose into any compartment but the first, without a message.  A `CMT` that contradicts
@@ -1034,6 +1046,7 @@
 - `ar()` in a model with two or more endpoints: the previous residual of an endpoint is that of its previous
   observation.  It was set to 0 by every record of another endpoint and by doses, so the correlation had no effect
   (in estimation and in simulation), without a message.
+
 - Event sensitivities with a modeled lag time: an infusion, `replace` or `multiply` record that switches a
   compartment back on now has the sensitivity of the right-hand side that starts with it, at the state the
   compartment has (drug flowing into it, a nonzero `inits=` value that other compartments read), at first,
@@ -1866,6 +1879,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations now return the `keep` columns instead of `NA`: an added row (start, event, censoring or interval
+  end) has the data value in effect at its time, or the next one with `keepInterpolation = "nocb"`.  A factor `keep`
+  column stays a factor (#3106).
 - The `logit + boxCox` and `probit + boxCox` transforms (`logitNorm()`/`probitNorm()`
   with `boxCox()`) returned `NA` for every value, so these models could not be
   simulated or estimated.  They now apply Box-Cox to the logit/probit value, with
@@ -1873,6 +1889,9 @@
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
+- `rxSolve()` on an nlmixr2 fit with a `tte()` endpoint now simulates the
+  events, as it does on `fit$finalUi`; it used to return `sim = 0` in every
+  record without a warning (#3105).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
