@@ -3813,6 +3813,12 @@ rxSolve.nlmixr2FitData <- function(
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
   }
+  # the ui keeps the tte() options the compiled simulation model lacks
+  .ui <- object$finalUi
+  if (.rxTteHas(.ui)) {
+    .lst <- .rxTtePrepareSolve(rxUiDecompress(.ui), .lst)
+    on.exit(.Call(`_rxode2_rxTteSetup`, NULL), add = TRUE)
+  }
   do.call("rxSolve", .lst)
 }
 

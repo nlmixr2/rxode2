@@ -1567,6 +1567,9 @@
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
+- `rxSolve()` on an nlmixr2 fit with a `tte()` endpoint now simulates the
+  events, as it does on `fit$finalUi`; it used to return `sim = 0` in every
+  record without a warning (#3105).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
