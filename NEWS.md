@@ -1226,9 +1226,8 @@
   It used to get a smoothed (`tanh`) step derivative.  A switch that does not
   move with a sensitivity parameter keeps its comparison.  Other comparisons
   that read time and move with a sensitivity parameter (`t - tb >= 0`,
-  `tad() >= tlag`) or a state-dependent switch time keep the smoothed step
-  derivative, with one warning naming them (the sensitivity there is
-  approximate).  Models without sensitivities are unchanged.
+  `tad() >= tlag`) or a state-dependent switch time leave out the jump, with
+  one warning naming them (the sensitivity there is approximate).  Models without sensitivities are unchanged.
 
 - Two switches at the same moving time are no longer counted twice.  The same
   time written two ways (`t >= exp(ltsw)` and `t >= sqrt(exp(2 * ltsw))`, or an
@@ -1543,6 +1542,12 @@
   `sim.id` or `resetno` column, and an error otherwise (#2119).
 
 ### Symbolic translation
+
+- The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0
+  everywhere.  It was a smoothed (`tanh`) step when the comparison was of a plain variable and already 0 when it was
+  of an expression, so `x <= p` and `2*x <= p` followed different rules.  Gradients of a model that compares with an
+  estimated threshold (`x <= p`), and of `max()`/`min()` near the switch, change.  These terms are dropped before the
+  symengine text is translated, which makes higher-order derivatives of a guarded expression faster to translate.
 
 - `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
   as an operand: the mixed second derivative of `linCmt()` with

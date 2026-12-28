@@ -113,11 +113,11 @@ rxTest({
     }
   })
 
-  test_that("third order at a moving mtime() warns and keeps the smoothed step", {
+  test_that("third order at a moving mtime() warns that the jump is left out", {
     .code <- .mtModel("kx <- 0.3 * (t >= tsw)")
     expect_warning(
       .m3 <- rxode2(.code, calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
-      "no exact switch time for 't >= tsw'; its sensitivity uses the smoothed step",
+      "no exact switch time for 't >= tsw'; its sensitivity leaves out the jump there",
       fixed = TRUE
     )
     .s3 <- as.data.frame(rxSolve(.m3, .th, .ev, atol = 1e-12, rtol = 1e-12))

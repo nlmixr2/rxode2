@@ -8,20 +8,16 @@ rxTest({
     "f <- a*exp(eta)\nr <- pe*sqrt(f^2)\n",
     "g <- ifelse(r*1e30 <= 0, 1, ifelse(r*1e30 < 1e-8*1e30, 1e-4, r))\ny <- g*f"
   )
-  .hardTab <- function() ls(.rxSEstate$hardTab, all.names = TRUE)
 
   test_that("a 1e30-scaled guard is constant for symengine and restored in the text", {
     .s <- rxS(.guard)
     .y <- .s$y
     .d1 <- symengine::D(.y, "eta")
     .d3 <- symengine::D(symengine::D(.d1, "eta"), "eta")
-    expect_false(grepl("Derivative(rx", as.character(.d3), fixed = TRUE))
-    expect_false(grepl("rxLeq", as.character(.d3), fixed = TRUE))
-    expect_false(grepl("rxLt", as.character(.d3), fixed = TRUE))
     .t3 <- rxFromSE(.d3)
     .v <- rxFromSE(.y)
     for (.t in c(.t3, .v)) {
-      expect_false(grepl("rx_hs_", .t, fixed = TRUE))
+      expect_false(grepl("Derivative|tanh", .t))
       expect_true(grepl("1e+30", .t, fixed = TRUE))
     }
     # both guards are back: the inner (<) and the outer (<=)
@@ -40,58 +36,58 @@ rxTest({
     expect_equal(.rxEvalTxt(.t3, .u()), 32)
   })
 
-  test_that("only the guard's form is constant: both operands, an inequality", {
-    .d <- function(m, v) {
-      .s <- rxS(m)
-      .y <- .s$y
-      symengine::D(.y, v)
-    }
-    # the other operand is a symbol: its derivative is kept
-    .g <- .d("y <- x*1e30 <= p", "p")
-    expect_match(as.character(.g), "Derivative(", fixed = TRUE)
-    expect_false(grepl("rx_hs_", as.character(.g), fixed = TRUE))
-    .g <- .d("y <- x*1e30 <= p*1e30", "p")
-    expect_match(as.character(.g), "Derivative(", fixed = TRUE)
-    expect_false(grepl("rx_hs_", as.character(.g), fixed = TRUE))
-    # the first operand is not scaled by exactly 1e30, or is not a product
-    .g <- .d("y <- x*1e20 <= 0", "x")
-    expect_match(as.character(.g), "Derivative(", fixed = TRUE)
-    expect_false(grepl("rx_hs_", as.character(.g), fixed = TRUE))
-    .g <- .d("y <- (x + 1) <= 0", "x")
-    expect_match(as.character(.g), "Derivative(", fixed = TRUE)
-    expect_false(grepl("rx_hs_", as.character(.g), fixed = TRUE))
-    # an equality is not a guard
-    .g <- .d("y <- x*1e30 == 0", "x")
-    expect_false(grepl("rx_hs_", as.character(.g), fixed = TRUE))
-    expect_match(as.character(.g), "Derivative(", fixed = TRUE)
-    # the guard's form is constant, whatever its operator
-    for (.op in c("<", "<=", ">", ">=")) {
+  test_that("the derivative of a comparison of a compound argument is 0", {
+    for (.op in c("<", "<=", ">", ">=", "==", "!=")) {
       .s <- rxS(paste0("y <- x*1e30 ", .op, " 0"))
       .y <- .s$y
       .g <- symengine::D(.y, "x")
-      expect_identical(as.character(.g), "0", info = .op)
+      expect_identical(rxFromSE(.g), "0", info = .op)
     }
   })
 
-  test_that("placeholders cannot collide with names or each other", {
-    # a model symbol called rx_hs_1 (the old placeholder) is an ordinary name
-    .s <- rxS("y <- ifelse(rx_hs_1*1e30 <= 0, 1, 2)*q")
+  test_that("subs() reaches a guard's comparison", {
+    .s <- rxS("y <- q*ifelse(x*1e30 <= 0, 1, 2)")
     .y <- .s$y
-    .t <- rxFromSE(.y)
-    expect_equal(.t, "q*ifelse((1e+30*rx_hs_1<=0), 1, 2)")
-    # a longer name that contains a placeholder-like prefix is left alone
-    .s <- rxS("g <- ifelse(x*1e30 <= 0, 1, 2)\ny <- g*rx_hs_zz + rx_hs_zz2")
-    .y <- .s$y
-    .t <- rxFromSE(.y)
-    expect_match(.t, "rx_hs_zz2", fixed = TRUE)
-    expect_match(.t, "(^|[^A-Za-z0-9_.])rx_hs_zz($|[^A-Za-z0-9_.])")
-    # the same comparison is the same placeholder; two comparisons are two
-    .rxSEhardReset()
-    rxS("a <- ifelse(x*1e30 <= 0, 1, 2)\nb <- ifelse(x*1e30 <= 0, 3, 4)\nc <- ifelse(x*1e30 < 0, 3, 4)")
-    expect_length(.hardTab(), 2L)
+    .y <- symengine::subs(.y, symengine::S("x"), symengine::S("z"))
+    expect_equal(rxFromSE(.y), "q*ifelse((1e+30*z<=0), 1, 2)")
   })
 
-  test_that("a long comparison is not limited by the 10000 byte name limit", {
+  test_that("the text pass drops only what a comparison's derivative multiplies", {
+    .z <- "Subs(Derivative(rxLt(_xi_1, 2), _xi_1), (_xi_1), (1e+30*x*(a + b)))"
+    .g <- function(...) .rxSEstepZero(paste0(...))
+    expect_equal(.g("-a*", .z, "*c - b^(-1.5e-3)"), "-b^(-1.5e-3)")
+    expect_equal(.g("a*(x*", .z, " - y*", .z, ") + b"), "b")
+    expect_equal(.g("a*(1.0 - ", .z, "*exp(x)) - ", .z), "a*(1.0)")
+    expect_equal(.g("f(x*", .z, ", (_xi_1), (rxLt(x, 2)))"), "f(0, (_xi_1), (rxLt(x, 2)))")
+    expect_equal(.g("-", .z), "0")
+    # another function's derivative keeps its terms
+    .o <- "a*Subs(Derivative(f(_xi_1), _xi_1), (_xi_1), (x*y))"
+    expect_equal(.g(.o, " + ", .z), .o)
+    # text the pass does not read is left alone
+    .o <- paste0("a < b*", .z)
+    expect_equal(.g(.o), .o)
+    expect_equal(.rxSEstepZero(c("a", NA, .z)), c("a", NA, "0"))
+  })
+
+  test_that("the text pass matches the comparison functions by their full name", {
+    .txt <- function(f) {
+      c(
+        paste0("k*Derivative(", f, "(x, p), x) + c"),
+        paste0("k*Subs(Derivative(", f, "(_xi_1, p), _xi_1), (_xi_1), (x*z)) + c")
+      )
+    }
+    for (.f in .rxSEstepFun) {
+      expect_equal(.rxSEstepZero(.txt(.f)), c("c", "c"), info = .f)
+    }
+    # also next to a comparison, which makes the pass run
+    for (.f in c("rxTBS", "rxTBSd", "rxMod", "rxDelayD", "rxord", "rxLtFoo", "rxEqual", "rx_user")) {
+      .t <- .txt(.f)
+      expect_equal(.rxSEstepZero(.t), .t, info = .f)
+      expect_equal(.rxSEstepZero(paste0(.t, " + q*Derivative(rxLt(x, p), x)")), .t, info = .f)
+    }
+  })
+
+  test_that("a long comparison translates", {
     .m <- "u0 <- x\n"
     for (.i in 1:10) {
       .m <- paste0(.m, "u", .i, " <- sin(u", .i - 1L, ") + cos(u", .i - 1L, ")\n")
@@ -100,9 +96,7 @@ rxTest({
     .s <- rxS(.m)
     .y <- .s$y
     .t <- rxFromSE(.y)
-    expect_false(grepl("rx_hs_", .t, fixed = TRUE))
     expect_gt(nchar(.t), 10000L)
-    expect_true(all(nchar(.hardTab()) < 40L))
   })
 
   test_that("an environment loaded earlier survives the next translation session", {
@@ -112,7 +106,6 @@ rxTest({
     rxSymEngineCacheReset()
     .y <- .s1$y
     .t <- rxFromSE(.y)
-    expect_false(grepl("rx_hs_", .t, fixed = TRUE))
     expect_match(.t, "1e+30*x", fixed = TRUE)
   })
 
@@ -124,7 +117,6 @@ rxTest({
     .s <- rxS(.txt)
     .tc <- .s$tc
     .t <- rxFromSE(.tc)
-    expect_false(grepl("rx_hs_", .t, fixed = TRUE))
     # the frozen copy of the state is in the guard
     expect_match(.t, "rx_crossW1_x", fixed = TRUE)
     expect_match(.t, "1e+30*rx_crossW1_x", fixed = TRUE)
@@ -138,8 +130,7 @@ rxTest({
     .s <- rxS("y <- ifelse((a + b^2)*1e30 <= 0, 1, a + b^2)")
     .y <- .s$y
     .d <- symengine::D(.y, "b")
-    expect_false(grepl("Derivative(rx", as.character(.d), fixed = TRUE))
-    expect_false(grepl("rx_hs_", rxFromSE(.d), fixed = TRUE))
+    expect_false(grepl("Derivative|tanh", rxFromSE(.d)))
   })
 
   test_that("free-symbol queries and the alag() renames see inside a guard", {
@@ -180,7 +171,6 @@ rxTest({
       calcSens = TRUE
     )
     .txt <- rxNorm(.m)
-    expect_false(grepl("rx_hs_", .txt, fixed = TRUE))
     expect_match(.txt, "rx__sens_x_BY_k__", fixed = TRUE)
     # x crosses 0.5 at tau = log(2)/k, where the rate doubles; the switch is held
     # constant (no jump in tau), so after it S = exp(-2k(t - tau))*(-tau/2 - (t - tau))

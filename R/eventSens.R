@@ -1079,8 +1079,7 @@
     return(character(0))
   }
   tryCatch(
-    # a hard-switch placeholder hides the symbols of its comparison
-    vapply(symengine::free_symbols(.rxSEunHardBasic(sym)), as.character, character(1)),
+    vapply(symengine::free_symbols(sym), as.character, character(1)),
     error = function(e) character(0)
   )
 }
@@ -1328,18 +1327,11 @@
 
 #' rxFromSE() text of a derivative of the right-hand side
 #'
-#' A comparison or logical function (if/else) is locally constant, so its
-#' derivative is 0 away from its switching point; rxFromSE() would give
-#' rxode2's tanh-smoothed step instead.
-#'
 #' @param x symengine expression.
 #' @return `rxFromSE` text; `"0"` when the expression is zero once those
 #'   derivatives are 0.
 #' @noRd
 .rxEventSensFromSE <- function(x) {
-  .old <- .rxSEstate$stepZeroD
-  .rxSEstate$stepZeroD <- TRUE
-  on.exit(.rxSEstate$stepZeroD <- .old)
   .x <- rxFromSE(x) # NSE: a plain variable
   if (.x == "0" || .x == "0.0") {
     return("0")
@@ -1538,8 +1530,6 @@
 #' @return the expression with those parameters renamed.
 #' @noRd
 .rxEventSensLagAtDose <- function(l, exclude = character(0)) {
-  # the renames have to reach a guard comparison too
-  l <- .rxSEunHardBasic(l)
   for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
     l <- symengine::subs(
       l,
@@ -2139,7 +2129,7 @@
     )
   }
   if (!is.null(map$map3)) {
-    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
+    # third order: the comparison's derivative is 0 (one warning, .rxTimeSwitchCheck())
     return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
@@ -2278,8 +2268,7 @@
     if (!exists(.fn, envir = model, inherits = FALSE)) {
       next
     }
-    # a guard's comparison is restored, so its time switch is seen too
-    .e <- tryCatch(str2lang(.rxSEunHard(as.character(get(.fn, envir = model)))), error = function(e) NULL)
+    .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
     .walk(.e)
   }
   .out <- unique(.out)
@@ -2364,7 +2353,7 @@
 #' the sensitivity parameters: a comparison reading time in another shape than
 #' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
 #' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
-#' smoothed step derivative (as before `timeSwitch`); one warning names them.
+#' derivative of 0, so the jump is left out; one warning names them.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
@@ -2389,7 +2378,7 @@
       what,
       ": no exact switch time for ",
       paste0("'", .e, "'", collapse = ", "),
-      "; its sensitivity uses the smoothed step and is approximate ",
+      "; its sensitivity leaves out the jump there and is approximate ",
       "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )

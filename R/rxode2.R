@@ -1024,7 +1024,7 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      # third order has no exact jump at a moving switch: keep the smoothed step
+      # third order has no exact jump at a moving switch: its derivative is 0
       # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
       .s <- tryCatch(
