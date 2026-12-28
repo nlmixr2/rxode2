@@ -29,9 +29,25 @@ difference.  Neither file is part of the built package.
 ## Run it
 
 ```sh
-Rscript tests/reference/run.R              # fixed seeds, about a minute
+Rscript tests/reference/run.R              # fixed seeds, a few minutes
 Rscript tests/reference/run.R --seed=random --n=200
 ```
 
 A failing case prints its id (`family-seed-case`).  `fzShrink()` reduces it to
 the fewest records that still disagree.
+
+CI runs it through `.github/workflows/_reference.yaml`: fixed seeds on every
+pull request, a new random seed (printed in the log) each night.
+
+## Open decisions
+
+rxode2 does these and its documentation does not say so.  The fuzzer models
+them exactly rather than skipping them, so any other difference in the same
+records is still caught.  Once decided, change the engine or the documentation
+and drop the argument.
+
+- **K1, `modAsDose`**: `f()` and `alag()` also change replace and multiply
+  events (`evid` 5 and 6).
+- **K2, `ssInfWaits`**: a constant-infusion steady state (`ss = 1`, `ii = 0`)
+  into a compartment with `alag()` starts only once the lag has passed; an
+  interval dose at steady state with a lag starts at its record.

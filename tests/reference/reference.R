@@ -275,6 +275,9 @@
 #     a state name ("-name" with evid 2 turns it off).  rate -1/-2 are modeled.
 # modAsDose: apply f() and alag() to replace/multiply (evid 5/6) records, which
 #     rxode2 does and its documentation does not say (README.md, open decisions)
+# ssInfWaits: a constant-infusion steady state (ss, ii = 0) into a compartment
+#     with alag() starts only once the lag has passed, which rxode2 does and its
+#     documentation does not say (README.md)
 # returns one row per observation (evid 0) in time order
 refSolve <- function(
   spec,
@@ -285,7 +288,8 @@ refSolve <- function(
   atol = 1e-13,
   ssReset = FALSE,
   resetCancelsPending = TRUE,
-  modAsDose = FALSE
+  modAsDose = FALSE,
+  ssInfWaits = FALSE
 ) {
   .cplx <- any(vapply(params, is.complex, NA))
   .m <- .refCompile(spec, params)
@@ -467,10 +471,10 @@ refSolve <- function(
   .res <- list()
   # doses recorded before `t` and not yet given: lagged ones and, for a reset,
   # the remaining addl repeats
-  .cancel <- function(t, addl) {
+  .cancel <- function(t, addl, before = Inf) {
     .q <<- Filter(
       function(a) {
-        !(a$type == "arrive" ||
+        !((a$type == "arrive" && a$rec$time <= before) ||
           (addl && a$type == "record" && a$rec$lagT < a$rec$time && a$rec$lagT < Re(t) && a$rec$evid %in% c(1, 4)))
       },
       .q
@@ -532,8 +536,18 @@ refSolve <- function(
       .off[.rec$cmt] <- FALSE
     } else if (.a$type == "arrive") {
       .give(.rec, .now)
-    } else if (.a$type == "record") {
-      .lag <- if (.rec$evid %in% c(1, 4) || modAsDose) .prop("alag", .rec$cmt, .rec$lagT, 0) else 0
+    } else if (.a$type %in% c("record", "waited")) {
+      .lag <- if (.a$type == "waited") {
+        0
+      } else if (.rec$evid %in% c(1, 4) || modAsDose) {
+        .prop("alag", .rec$cmt, .rec$lagT, 0)
+      } else {
+        0
+      }
+      if (.rec$ss > 0 && .rec$ii == 0 && ssInfWaits && Re(.lag) > 0) {
+        .push(.now + .lag, 4, "waited", .rec)
+        next
+      }
       if (.rec$ss > 0) {
         .start <- if (.rec$ss == 2 || (.rec$ss == 1 && ssReset)) .y0 else y
         # a dose turns on only the compartment it goes into
@@ -541,7 +555,8 @@ refSolve <- function(
         .s <- .steady(.rec, .now, .lag, .start)
         y <- if (.rec$ss == 2) y + .s$y else .s$y
         .inf <- .s$tails
-        if (.rec$ss != 2) .cancel(.now, FALSE)
+        # doses recorded while a delayed steady state waits stay pending
+        if (.rec$ss != 2) .cancel(.now, FALSE, .rec$time)
       }
       if (.rec$ii == 0 && .rec$ss > 0) {
         next

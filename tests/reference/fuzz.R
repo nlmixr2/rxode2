@@ -356,9 +356,12 @@ fzRun <- function(family, seed, n = 20L, methods = "liblsoda", tol = 1e-6, covMe
   .mod <- rxode2::rxode2(.fzRx(.spec))
   .cases <- fzCases(family, seed, n, ...)
   .ref <- lapply(.cases, function(x) {
-    tryCatch(refSolve(.spec, x$ev, x$params, covMethod = covMethod, modAsDose = TRUE), error = function(e) {
-      conditionMessage(e)
-    })
+    tryCatch(
+      refSolve(.spec, x$ev, x$params, covMethod = covMethod, modAsDose = TRUE, ssInfWaits = TRUE),
+      error = function(e) {
+        conditionMessage(e)
+      }
+    )
   })
   .cols <- c(.spec$states, names(.spec$out))
   do.call(
@@ -411,7 +414,10 @@ fzShrink <- function(case, tol = 1e-6, covMethod = "locf", mod = NULL, ...) {
     if (!any(ev$evid == 0)) {
       return(FALSE)
     }
-    .ref <- try(refSolve(.spec, ev, case$params, covMethod = covMethod, modAsDose = TRUE), silent = TRUE)
+    .ref <- try(
+      refSolve(.spec, ev, case$params, covMethod = covMethod, modAsDose = TRUE, ssInfWaits = TRUE),
+      silent = TRUE
+    )
     if (inherits(.ref, "try-error")) {
       return(FALSE)
     }
@@ -465,6 +471,6 @@ fzShrink <- function(case, tol = 1e-6, covMethod = "locf", mod = NULL, ...) {
   }
   case$ev <- .ev
   case$rx <- fzRxSolve(mod, list(case), covsInterpolation = covMethod, ...)[[1L]]
-  case$ref <- refSolve(.spec, .ev, case$params, covMethod = covMethod, modAsDose = TRUE)
+  case$ref <- refSolve(.spec, .ev, case$params, covMethod = covMethod, modAsDose = TRUE, ssInfWaits = TRUE)
   case
 }

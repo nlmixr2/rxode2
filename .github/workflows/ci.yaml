@@ -4,11 +4,13 @@
 #         and a "/ci" comment on a pull request.
 #         air format check + rxProtect check + lint (changed files) + CRAN-mirror check (linux/windows/macOS
 #         release) + the core NOT_CRAN tests (tests/ci-core.txt), also built
-#         with libstdc++ assertions on (-D_GLIBCXX_ASSERTIONS) on linux.
+#         with libstdc++ assertions on (-D_GLIBCXX_ASSERTIONS) on linux, and
+#         the reference fuzzer (tests/reference) on fixed seeds.
 #   full  nightly (only when main changed since the last nightly run),
 #         a "/cifull" comment on a pull request, or a manual run.
 #         Everything in fast, plus the CRAN flavors on R-devel and oldrel,
-#         every NOT_CRAN test file on all three OSes, coverage and pkgdown.
+#         every NOT_CRAN test file on all three OSes, coverage and pkgdown,
+#         and the reference fuzzer on a new random seed.
 #         (The assertions build still runs only the core files.)
 #
 # Comments count only from OWNER/MEMBER/COLLABORATOR, on pull requests that
@@ -299,6 +301,15 @@ jobs:
       ref: ${{ needs.gate.outputs.ref }}
       matrix: ${{ needs.gate.outputs.test-matrix }}
 
+  # Random models and dose histories against the independent reference solver.
+  reference:
+    needs: gate
+    if: needs.gate.outputs.tier != 'none'
+    uses: ./.github/workflows/_reference.yaml
+    with:
+      ref: ${{ needs.gate.outputs.ref }}
+      tier: ${{ needs.gate.outputs.tier }}
+
   coverage:
     needs: gate
     if: needs.gate.outputs.tier == 'full'
@@ -321,7 +332,7 @@ jobs:
   # cancelled: the newer run reports instead, and a job left waiting for a
   # runner would hold the concurrency group and keep that newer run pending.
   result:
-    needs: [gate, format, lint, check, tests, coverage, pkgdown]
+    needs: [gate, format, lint, check, tests, reference, coverage, pkgdown]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -354,7 +365,7 @@ jobs:
   # last green run of that tier and mentions their authors.  Optional repo
   # variable CI_FAILURE_ASSIGNEES (comma-separated logins) assigns it.
   main-alert:
-    needs: [gate, format, lint, check, tests, coverage, pkgdown]
+    needs: [gate, format, lint, check, tests, reference, coverage, pkgdown]
     if: >-
       !cancelled() && needs.gate.outputs.tier != 'none' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') &&

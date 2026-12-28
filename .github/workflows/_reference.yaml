@@ -1,0 +1,44 @@
+# Fuzz rxode2 against the independent reference solver in tests/reference,
+# called by ci.yaml.  The fast tier uses fixed seeds, so a pull request fails
+# only for what it changed; the full tier draws a new seed (printed in the log)
+# and more cases.  See tests/reference/README.md for how to settle a failure.
+name: _reference.yaml
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: git ref to check out ('' = the triggering ref)
+        type: string
+        default: ''
+      tier:
+        description: fast or full
+        type: string
+        default: fast
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      OMP_THREAD_LIMIT: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: ./.github/actions/setup-rxode2
+        with:
+          pandoc: 'false'
+
+      - name: Install rxode2
+        run: R CMD INSTALL --no-docs .
+
+      - name: Fuzz against the reference solver
+        env:
+          FUZZ_ARGS: ${{ inputs.tier == 'full' && '--seed=random --n=200' || '--seed=1 --n=25' }}
+        run: Rscript tests/reference/run.R $FUZZ_ARGS
