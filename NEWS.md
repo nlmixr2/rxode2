@@ -1579,6 +1579,10 @@
   estimated threshold (`x <= p`), and of `max()`/`min()` near the switch, change.  These terms are dropped before the
   symengine text is translated, which makes higher-order derivatives of a guarded expression faster to translate.
 
+- `rxFromSE()` now remembers its translations of `linCmtB()` calls and their derivatives, as it already did for other
+  text, so the sensitivity models of a `linCmt()` fit build faster.  Translating a second derivative of `linCmtB()` also
+  no longer changes the `linCmt()` system `rxToSE()` maps states such as `central` to.
+
 - `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
   as an operand: the mixed second derivative of `linCmt()` with
   `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of

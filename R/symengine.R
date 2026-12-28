@@ -3904,6 +3904,50 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   )
 }
 
+## The linCmt() context of the session (.rxToSElinCmt) as one string; `which*` is
+## left out, as it is always written before it is read
+.rxSElinCmtCtx <- function() {
+  .n <- setdiff(sort(names(.rxToSElinCmt)), c("which", "which1", "which2"))
+  paste(.n, as.character(mget(.n, envir = .rxToSElinCmt)), sep = "=", collapse = ";")
+}
+
+## Cached answers of the R walker for linCmtB() text.  A second derivative goes back
+## through rxToSE(), which reads the linCmt() context, so that is part of the key;
+## the key cannot be plain text, under which the C translator stores its own answer.
+.rxSElinCmtBkey <- function(txt) {
+  paste0("R linCmtB{", .rxSElinCmtCtx(), "}", txt)
+}
+## `expr`, the translation of txt, unless the cache has it
+.rxSElinCmtBmemo <- function(txt, expr) {
+  .key <- .rxSElinCmtBkey(txt)
+  .ret <- .Call(`_rxode2_seCacheGetR`, 0L, .key, .rxSEstamp())
+  if (is.na(.ret)) {
+    .ret <- expr
+    if (is.character(.ret) && length(.ret) == 1L && .rxSEcallerFree(txt)) {
+      .Call(`_rxode2_seCachePutR`, 0L, .key, .ret)
+    }
+  }
+  .ret
+}
+
+.rxFromSElinCmtB <- function(txt) {
+  .rxSElinCmtBmemo(txt, .rxFromSEwalk(.rxSubsTupleExpand(.rxUnXi(txt))))
+}
+
+## Is the call x linCmtB(), its Derivative() or a Subs() of either?  One text holds
+## many copies of a few of these, so the R walker caches each.
+.rxSEisLinCmtB <- function(x) {
+  while (is.call(x) && (identical(x[[1L]], quote(Subs)) || identical(x[[1L]], quote(Derivative)))) {
+    x <- x[[2L]]
+  }
+  is.call(x) && identical(x[[1L]], quote(linCmtB))
+}
+
+## the R walker on symengine text that parses as R
+.rxFromSEwalk <- function(txt) {
+  .rxFromSE(eval(parse(text = paste0("quote({", txt, "})"))))
+}
+
 ## Translate symengine text (one string) the way rxFromSE() does: the C
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
@@ -3914,7 +3958,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   ## linCmtB() text goes to the R walker, which hands raw sensitivity-column
   ## reads back as their state names (see .rxLinCmtBrawName)
-  .useC <- .rxFromSEuseC() && !grepl("linCmtB(", txt, fixed = TRUE)
+  .useC <- .rxFromSEuseC()
+  if (.useC && grepl("linCmtB(", txt, fixed = TRUE)) {
+    return(.rxFromSElinCmtB(txt))
+  }
   .why <- 0L
   if (.useC) {
     .c <- .rxFromSEC(txt)
@@ -3933,7 +3980,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
-  .ret <- .rxFromSE(eval(parse(text = paste0("quote({", .x2, "})"))))
+  .ret <- .rxFromSEwalk(.x2)
   if (
     .useC && is.character(.ret) && length(.ret) == 1L && !identical(.why, .rxSEwhyUnknownFn) && .rxSEcallerFree(txt)
   ) {
@@ -4357,8 +4404,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 
 #' @export
 #' @rdname rxToSE
-.rxFromSE <- function(x) {
+.rxFromSE <- function(x, memo = TRUE) {
   rxReq("symengine")
+  if (memo && is.call(x) && .rxSEisLinCmtB(x) && .rxFromSEuseC()) {
+    .txt <- deparse1(x, control = c("keepNA", "keepInteger", "digits17"))
+    return(.rxSElinCmtBmemo(.txt, .rxFromSE(x, memo = FALSE)))
+  }
   if (is.name(x) || is.atomic(x)) {
     .ret <- .rxFromSEnum(x)
     .ret <- .rxRepRxQ(.ret)
@@ -5031,6 +5082,13 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## second-order reads (rxode2lincmt#17) instead of treating them as
             ## constants.
             .txt <- .rxLinCmtBstatesToReads(.txt, .args0, .fun0)
+            ## rxToSE() replaces the session's linCmt() context with that of
+            ## .txt: put it back
+            .ctx <- as.list(.rxToSElinCmt, all.names = TRUE)
+            on.exit({
+              rm(list = setdiff(names(.rxToSElinCmt), names(.ctx)), envir = .rxToSElinCmt)
+              list2env(.ctx, .rxToSElinCmt)
+            })
             .se <- try(rxToSE(.txt), silent = TRUE)
             if (inherits(.se, "try-error")) {
               return(NULL)
