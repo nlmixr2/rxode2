@@ -307,7 +307,10 @@
   for (.i in seq_along(covs)) {
     # (rx_tpM<i>_<n>_: whether the covariate moves in time, as f() (30) or a right-hand side (31) reads it)
     for (.n in 0:1) {
-      text <- gsub(sprintf("rx_tpM%d_%d_", .i, .n), sprintf("rxCovSlope(%s,%d)", covs[.i], 30L + .n), text,
+      text <- gsub(
+        sprintf("rx_tpM%d_%d_", .i, .n),
+        sprintf("rxCovSlope(%s,%d)", covs[.i], 30L + .n),
+        text,
         fixed = TRUE
       )
     }

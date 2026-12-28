@@ -160,10 +160,14 @@ template <class Rule, class E> struct lsAdjConJump {
       }
     }
     own(y);
-    for (int s = 0; etas && s < n; ++s) if (!off[s] && R.readsTime(C.st[s], S.H.data(), true))
-      R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
+    if (etas && timeInEquations(S.H)) R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
     inputs(post);
     if (etas) third(y, post);
+  }
+  // whether the equation of a state that is on reads the time
+  bool timeInEquations(const std::vector<double> &h) const {
+    for (int s = 0; s < n; ++s) if (!off[s] && R.readsTime(C.st[s], h.data(), true)) return true;
+    return false;
   }
   // the rates of s and of its tangents, from its equation
   void own(const std::vector<double> &y) {

@@ -224,4 +224,116 @@ rxTest({
     expect_true(all(is.na(.r$pair[[4]])))
     expect_true(all(is.finite(unlist(.r$pair[1:3]))))
   })
+
+  .oneSub <- function(...) .conEv(..., n = 1L, obs = list(c(0.5, 2, 4, 14, 20)))
+  .fc <- c(central = "-exp(tcl - tv)*central")
+
+  test_that("a contracted set: a steady state where only the fourth derivatives of a modifier are there", {
+    for (.z in list(
+      list("dur(central) = 3 + (eka - 0.1)^4", -2),
+      list("rate(central) = 20 + (eka - 0.1)^4", -1),
+      list("f(central) = 1 + (eka - 0.1)^4", 20)
+    )) {
+      .M <- .conModel(.z[[1]], f = .fc, eta = "eka")
+      .same(.M, .oneSub(time = 0, amt = 60, rate = .z[[2]], ii = 12, ss = 1, cmt = "central"), cores = 1L)
+    }
+  })
+
+  test_that("a contracted set: the refusal does not read the value of a time derivative where the dose lands", {
+    # the dose lands at t = 1, where the first time derivatives are zero and the second (or fourth) are not
+    .ev <- .conEv(time = 0, amt = 100, cmt = "central", n = 1L, obs = list(c(0.5, 2, 3)))
+    .lag <- "alag(central) = 1 + 0.4*(eka - 0.1)"
+    .M <- .conModel(.lag, f = c(central = "-exp(tcl - tv)*central*(1 + 0.2*(t - 1)^2)"), eta = "eka", ref = FALSE)
+    .r <- .conSweep(.M, .ev)
+    expect_true(any(grepl("a right-hand side reads the time", .r$warn)))
+    expect_true(all(is.na(.r$pair[[3]])))
+    .M <- .conModel(c(.lag, "f(central) = 1 + 0.2*(t - 1)^4"), f = .fc, eta = "eka", ref = FALSE)
+    .r <- .conSweep(.M, .ev)
+    expect_true(any(grepl("with an f() that reads the time", .r$warn, fixed = TRUE)))
+    expect_true(all(is.na(.r$pair[[3]])))
+  })
+
+  test_that("a contracted set: a covariate in an equation counts as time where it moves", {
+    .M <- .conModel(
+      "alag(central) = exp(-1 + 0.4*eka)",
+      f = c(central = "-exp(tcl - tv)*central*(WT/70)"),
+      eta = "eka",
+      ref = FALSE
+    )
+    .ev <- .conEv(time = 0, amt = 100, cmt = "central", n = 1L, obs = list(c(0.5, 2, 3)))
+    .run <- function(wt, ...) {
+      .ev$WT <- wt
+      .conSweep(.M, .ev, ...)
+    }
+    # constant on the records (and a step covariate, which is constant between them): served
+    for (.r in list(.run(70), .run(c(70, 70, 75, 80), covsInterpolation = "locf"))) {
+      expect_identical(.r$warn, character(0))
+      expect_true(all(is.finite(.r$pair[[3]])))
+    }
+    .r <- .run(c(70, 70, 75, 80), covsInterpolation = "linear")
+    expect_true(any(grepl("a right-hand side reads the time", .r$warn)))
+    expect_true(all(is.na(.r$pair[[3]])))
+  })
+
+  test_that("a contracted set: a later pass with another number of sets forms no contracted term", {
+    .M <- .conModel("rate(central) = exp(3 + 0.4*eka + 0.2*th)", theta = "th", ref = FALSE)
+    .ev <- .conEv(time = 0, amt = 100, rate = -1, cmt = "central")
+    .cc <- .conSeed(.M, .ev)
+    .at <- c(
+      lapply(.M$eta, function(.e) .conSn(.M$st, .e)),
+      list(.M$st, .conSg(.M$st), .conSn(.M$st, .M$theta))
+    )
+    .cover <- lapply(.at, function(.a) {
+      lapply(unname(.cc), function(.m) {
+        .z <- matrix(0, nrow(.m), length(.M$state))
+        .z[, match(.a, .M$state)] <- .m
+        .z
+      })
+    })
+    .w <- t(vapply(.conW, function(.w) .w[c(1, 3, 4)], numeric(3)))
+    colnames(.w) <- c("w11", "w12", "w22")
+    .sweep <- function(passes) {
+      .args <- list(
+        .M$m,
+        cbind(.conP, .w),
+        .ev,
+        NULL,
+        0L,
+        method = "liblsodaadj",
+        allBase = TRUE,
+        cores = 1L,
+        passes = passes,
+        jac = .M$jac,
+        pairs = list(tan = .M$tan, par = seq_along(.M$dirs) - 1L, all = TRUE, contract = .conA(.M))
+      )
+      utils::capture.output(.r <- do.call(.rxAdjointSeeded, c(.args, .conCtl(1e-11))))
+      .r
+    }
+    .r <- .sweep(list(.cover))
+    .two <- .sweep(list(.cover, .cover[-length(.cover)]))
+    expect_identical(.two$pairK[[1]], .r$pairK[[1]])
+    expect_true(all(is.na(unlist(.two$pairK[[2]]))))
+  })
+
+  test_that("a contracted set: fourth derivatives that have no row numbers are refused", {
+    # the second state's rows start at the square of the number of directions, past the next kind of row
+    .p <- paste0("p", seq_len(520))
+    .txt <- paste(
+      c(sprintf("param(%s)", paste(.p, collapse = ", ")), "d/dt(s1) = -s1", "d/dt(s2) = -s2", "f(s2) = exp(p1)"),
+      collapse = "\n"
+    )
+    expect_error(
+      .rxAdjointExpand(
+        rxModelVars(.txt),
+        character(0),
+        slots = FALSE,
+        jac = FALSE,
+        hvp = .p,
+        outputs = c(o1 = "0"),
+        hess = TRUE,
+        contract = list(sum = character(0), skip = character(0), over = c("s1", "s2"))
+      ),
+      "have no row numbers"
+    )
+  })
 })
