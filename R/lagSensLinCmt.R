@@ -67,6 +67,57 @@
   any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs)
 }
 
+# The expression `e` with the ifelse() calls of condition `cond` replaced by their branch `yes`; sums lose a 0, and parentheses go
+# (deparse() writes the ones that are needed).
+.rxIfelsePick <- function(e, cond, yes) {
+  if (!is.call(e)) {
+    return(e)
+  }
+  if (identical(e[[1L]], quote(ifelse)) && identical(e[[2L]], cond)) {
+    return(.rxIfelsePick(e[[if (yes) 3L else 4L]], cond, yes))
+  }
+  e[-1L] <- lapply(as.list(e)[-1L], .rxIfelsePick, cond = cond, yes = yes)
+  if (identical(e[[1L]], quote(`(`))) {
+    return(e[[2L]])
+  }
+  if (identical(e[[1L]], quote(`+`)) && length(e) == 3L) {
+    if (identical(e[[2L]], 0)) {
+      return(e[[3L]])
+    }
+    if (identical(e[[3L]], 0)) {
+      return(e[[2L]])
+    }
+  }
+  e
+}
+
+#' Drop the conditions that do not change a derivative
+#'
+#' `if (wt > 80) cl <- cl + 1` gives `ifelse(wt>80,x,0)+ifelse(wt>80,0,x)`, which is `x` at every record.
+#'
+#' @param txt rxode2 expression
+#' @return rxode2 expression, `txt` when no condition can be dropped
+#' @noRd
+.rxIfelseFold <- function(txt) {
+  .e <- str2lang(txt)
+  repeat {
+    .done <- TRUE
+    for (.c in unique(lapply(.rxFindNamedCalls(.e, "ifelse"), `[[`, 2L))) {
+      .yes <- .rxIfelsePick(.e, .c, TRUE)
+      if (identical(.yes, .rxIfelsePick(.e, .c, FALSE))) {
+        .e <- .yes
+        .done <- FALSE
+        break
+      }
+    }
+    if (.done) {
+      break
+    }
+    txt <- deparse1(.e, collapse = " ")
+  }
+  txt
+}
+
 # Calls that can change between the records of a subject whose covariates do not: the dose and the record history.
 .rxLinSlopeMoves <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum|tteTime|tteCount|lag|lead|diff)0?\\("
 
@@ -93,7 +144,7 @@
     for (.p in colnames(info$nz)[colSums(info$nz[.w, , drop = FALSE]) > 0]) {
       if (.rxSEres(.p) %in% .fs) {
         .d <- symengine::D(.e, symengine::Symbol(.rxSEres(.p)))
-        .ret <- c(.ret, rxFromSE(.d))
+        .ret <- c(.ret, .rxIfelseFold(rxFromSE(.d)))
       }
     }
   }

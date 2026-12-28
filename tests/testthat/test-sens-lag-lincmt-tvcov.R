@@ -71,6 +71,8 @@ rxTest({
     expect_error(.solve(rxode2(.dep, calcSens = "tka")), .stop)
     .dn <- .mod("exp(tcl) + 0.1*dosenum()")
     .check(rxode2(.dn, calcSens = "tcl"), rxode2(.dn), "tcl", info = "additive dosenum()")
+    .if <- .mod("exp(tcl)\nif (wt > 80) {\ncl <- cl + 1\n} else if (wt > 60) {\ncl <- cl + 2\n}")
+    .check(rxode2(.if, calcSens = "tcl"), rxode2(.if), "tcl", info = "additive branches")
     .pd <- sub("0.3*eff", "0.3*eff*wt/70", .mod("exp(tcl)"), fixed = TRUE)
     .check(rxode2(.pd, calcSens = "tcl"), rxode2(.pd), "tcl", info = "wt in d/dt()")
     # different between the subjects, the same within each
@@ -117,6 +119,14 @@ rxTest({
     .one <- .solve(.g, .q, .dot(80))$rx__sens_eff_BY_eta.cl__
     expect_equal(.one, .solve(rxode2(.m, calcSens = "tcl"), .q, .dot(80))$rx__sens_eff_BY_tcl__, tolerance = 1e-8)
     expect_true(any(.one != 0))
+  })
+
+  test_that("only conditions that do not change the value are dropped", {
+    expect_equal(.rxIfelseFold("ifelse((a>1),x*y,0)+ifelse((a>1),0,x*y)"), "x * y")
+    expect_equal(.rxIfelseFold("z*(ifelse((a>1),(x+y),0)+ifelse((a>1),0,(x+y)))"), "z * (x + y)")
+    for (.t in c("x", "ifelse((a>1),2*x,0)+ifelse((a>1),0,x)", "ifelse((a>1),x,0)+ifelse((b>1),0,x)")) {
+      expect_equal(.rxIfelseFold(.t), .t)
+    }
   })
 
   test_that("linToOde() gives the sensitivities with a time-varying covariate", {
