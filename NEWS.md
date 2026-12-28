@@ -14,6 +14,14 @@
 
 ## New features
 
+- `rxSolve()` spends much less time before the solve starts.  `rxControl()`
+  returns the control it built last when a call repeats its arguments, the
+  per-solve `rxMemoryEstimate()` is skipped for a solve too small to be
+  refused on a machine with memory to spare, and `rxModelVars()` is read once
+  instead of fourteen times.  A 1-subject, 2-observation solve costs 1.9 ms a
+  call instead of 3.3 ms; larger solves, where the time is in the solver, are
+  unchanged.  Results are identical.
+
 - Each subject's solver counters (`rc`, and the counts of solver steps, right-hand side
   calls and Jacobian evaluations) sit one cache line apart instead of in four arrays
   indexed by subject, so threads solving neighbouring subjects no longer share a cache
