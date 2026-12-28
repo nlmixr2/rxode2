@@ -18,25 +18,44 @@
   Filter(Negate(is.null), sapply(.amt, .rxToSEtoLinCmt, simplify = FALSE))
 }
 
+#' The parameters of the linCmt() calls that expressions read
+#'
+#' They are taken from the `linCmtB()` calls: `cl` may be assigned again below the linCmt() line.
+#'
+#' @param val list of symengine expressions
+#' @return list of symengine expressions: p1, v1, p2, p3, p4, p5 and ka, or only ka for a read of the depot amount
+#' @noRd
+.rxLinCallPars <- function(val) {
+  .call <- lapply(val, function(.v) {
+    .rxFindNamedCalls(str2lang(gsub("**", "^", as.character(.v), fixed = TRUE)), "linCmtB")
+  })
+  .par <- lapply(unlist(.call, recursive = FALSE), function(.c) {
+    # rx__PTR__, t, linCmt, ncmt, oral0, which1, which2, trans, p1, v1, p2, p3, p4, p5, ka
+    .a <- vapply(as.list(.c)[-1L], deparse1, "")
+    .depot <- identical(as.numeric(vapply(.a[5:7], function(.x) eval(str2lang(.x)), 0)), c(1, 0, -2))
+    if (.depot) .a[15L] else .a[9:15]
+  })
+  lapply(unique(unlist(.par)), function(.a) symengine::S(.a))
+}
+
 #' Do the linCmt() parameters read the time, a state or a history value?
 #'
 #' A covariate that changes looks like a parameter in the model text: rxSolve() finds it (.rxLinSlopeLines()).
 #'
 #' @param model symengine environment with a linCmt()
+#' @param val the values of the history variables
 #' @param hist names of the history values
 #' @return logical
 #' @noRd
-.rxLinArgsMove <- function(model, hist) {
-  .rxSErestoreLinCmt(model)
-  .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
-  .fs <- lapply(.arg, function(.a) .rxEventSensFreeSyms(symengine::S(eval(parse(text = .a), envir = model))))
+.rxLinArgsMove <- function(model, val, hist) {
+  .fs <- lapply(.rxLinCallPars(val), .rxEventSensFreeSyms)
   # a variable that is assigned again keeps its earlier value as rx_lagv<i>_<name>
   .fs <- sub("^rx_lagv[0-9]+_", "", unlist(.fs))
   any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs)
 }
 
 # Calls that can change between the records of a subject whose covariates do not: the dose and the record history.
-.rxLinSlopeMoves <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum|lag|lead|diff)0?\\("
+.rxLinSlopeMoves <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo|dosenum|tteTime|tteCount|lag|lead|diff)0?\\("
 
 # Start of the names of the lines of .rxLinSlopeLines(); src/rxData.cpp looks for it.
 .rxLinSlopePre <- "rx__linSlope"
@@ -47,28 +66,16 @@
 #' right only when `dcl/dp` is the same at every record, which depends on the data: rxSolve() stops for a covariate that
 #' changes within a subject and feeds one of these lines.  One that reads the dose or record history stops here.
 #'
-#' @param model symengine environment
 #' @param info `.rxHistSensInfo()`
 #' @return rxode2 lines with suppressed variables; empty when no history value reads a linCmt() amount
 #' @noRd
-.rxLinSlopeLines <- function(model, info) {
+.rxLinSlopeLines <- function(info) {
   .w <- vapply(info$val, function(.v) grepl("linCmtB(", as.character(.v), fixed = TRUE), NA)
   if (!any(.w)) {
     return(character(0))
   }
-  .rxSErestoreLinCmt(model)
-  # the depot amount (compartment 0 of an oral model) depends on ka only
-  .reads <- gsub(" ", "", vapply(info$val[.w], as.character, ""), fixed = TRUE)
-  .reads <- unlist(regmatches(.reads, gregexpr("linCmtB\\((?:[^,()]*,){7}", .reads, perl = TRUE)))
-  .slot <- if (length(.reads) > 0L && all(grepl(",1([.]0)?,0([.]0)?,-2([.]0)?,$", .reads))) {
-    "ka"
-  } else {
-    c("p1", "v1", "p2", "p3", "p4", "p5", "ka")
-  }
-  .arg <- unlist(mget(.slot, envir = .rxToSElinCmt))
   .ret <- character(0)
-  for (.a in .arg) {
-    .e <- symengine::S(eval(parse(text = .a), envir = model))
+  for (.e in .rxLinCallPars(info$val[.w])) {
     .fs <- .rxEventSensFreeSyms(.e)
     for (.p in colnames(info$nz)[colSums(info$nz[.w, , drop = FALSE]) > 0]) {
       if (.rxSEres(.p) %in% .fs) {

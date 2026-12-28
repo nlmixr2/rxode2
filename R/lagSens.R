@@ -176,7 +176,7 @@
   }
   # first() or last() of a covariate is the same at every record
   .move <- .h$name[.own | !grepl("^(first|last)", .h$fn)]
-  if (any(grepl("linCmtB(", vapply(.val[.w], as.character, ""), fixed = TRUE)) && .rxLinArgsMove(model, .move)) {
+  if (.rxLinArgsMove(model, .val[.w], .move)) {
     .rxHistStop(.h$var[.w][1L], .rxLinMoveWhat, .rxLinToOdeHint)
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])
@@ -369,5 +369,5 @@
       .pre <- c(.pre, paste0(.hs, "=lag0(", .vs, ",1)"))
     }
   }
-  list(pre = .pre, post = c(unname(.post), .rxLinSlopeLines(model, info)))
+  list(pre = .pre, post = c(unname(.post), .rxLinSlopeLines(info)))
 }

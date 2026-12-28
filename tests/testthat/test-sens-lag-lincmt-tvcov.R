@@ -86,6 +86,23 @@ rxTest({
     expect_error(rxode2(.again, calcSens = "tcl"), "change with time", info = "assigned again")
   })
 
+  test_that("the parameters are those that linCmt() read, not a later assignment", {
+    .below <- function(cl, after) {
+      paste0(
+        "cl <- ",
+        cl,
+        "\nv <- exp(tv)\nka <- exp(tka)\ncp <- linCmt(cl, v, ka)\ncc <- cp\nprev <- lag0(cc, 1)\n",
+        "d/dt(eff) <- 1 - 0.3*eff*(1 + prev)\ncl <- ",
+        after,
+        "\n"
+      )
+    }
+    expect_error(.solve(rxode2(.below("exp(tcl)*(wt/70)^0.75", "exp(tcl)"), calcSens = "tcl")), .stop)
+    expect_error(rxode2(.below("exp(tcl)*(1 + 0.1*t)", "exp(tcl)"), calcSens = "tcl"), "change with time")
+    .m <- .below("exp(tcl)", "cl*wt/70")
+    .check(rxode2(.m, calcSens = "tcl"), rxode2(.m), "tcl")
+  })
+
   test_that("linToOde() gives the sensitivities with a time-varying covariate", {
     .f <- function() {
       ini({
