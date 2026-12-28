@@ -69,4 +69,49 @@ rxTest({
       )
     }
   })
+
+  test_that("an mtime() set inside if/else is pruned, also for sensitivities and adjoints (#3092)", {
+    .p <- c(lka = 0.3, lcl = -2)
+    .ode <- "d/dt(d) <- -exp(lka)*d\nd/dt(c) <- exp(lka)*d*(1 + (t > m1)) - exp(lcl)*c"
+    # (two mtime() statements give a plain solve one more record, at time 0)
+    .c0 <- function(m, p, e) {
+      .r <- as.data.frame(rxSolve(rxode2(m), p, e, method = "dop853", atol = 1e-10, rtol = 1e-10))
+      .r$c[.r$time > 0]
+    }
+    for (.mt in c(
+      "if (WT > 30) {\n  mtime(m1) <- 2\n} else {\n  mtime(m1) <- 5\n}",
+      "mtime(m1) <- 5\nif (WT > 30) {\n  mtime(m1) <- 2\n}"
+    )) {
+      .m <- paste(.mt, .ode, sep = "\n")
+      for (.wt in c(20, 40)) {
+        .e <- data.frame(time = c(0, 1, 3, 6), amt = c(100, 0, 0, 0), evid = c(1, 0, 0, 0), cmt = c("d", "c", "c", "c"))
+        .e$WT <- .wt
+        .c <- .c0(.m, .p, .e)
+        .s <- rxSolve(rxode2(.m, calcSens = names(.p)), .p, .e, method = "dop853", atol = 1e-10, rtol = 1e-10)
+        expect_equal(.c0(rxPrune(.m), .p, .e), .c, tolerance = 1e-7)
+        expect_equal(.s$c, .c, tolerance = 1e-7)
+        .a <- rxSolveAdjointRk4(.m, .e, params = .p, calcSens = names(.p), method = "ros4s", atol = 1e-9, rtol = 1e-9)
+        expect_equal(.a$c, .c, tolerance = 1e-6)
+        expect_equal(.a$rx__sens_c_BY_lcl__, .s$rx__sens_c_BY_lcl__, tolerance = 1e-6)
+      }
+    }
+  })
+
+  test_that("a pruned mtime() keeps its `~`, and a.b and a_b are two model times", {
+    .h <- "if (WT > 30) {\n mtime(m1) ~ 2\n} else {\n mtime(m1) ~ 5\n}\nd/dt(x) = -k*x*(1 + (t > m1))"
+    expect_equal(rxModelVars(rxPrune(.h))$lhs, rxModelVars(.h)$lhs)
+    .m <- paste(
+      "mtime(a.b) = 2\nmtime(a_b) = 5\nif (WT > 30) {\n mtime(a.b) = 3\n mtime(a_b) = 7\n}",
+      "d/dt(x) = -k*x*(1 + (t > a.b) + (t > a_b))",
+      sep = "\n"
+    )
+    for (.wt in c(20, 40)) {
+      .e <- data.frame(time = c(0, 1, 4, 8), amt = c(1, 0, 0, 0), evid = c(1, 0, 0, 0), cmt = "x", WT = .wt)
+      .x <- lapply(c(.m, rxPrune(.m)), function(.z) {
+        .r <- as.data.frame(rxSolve(rxode2(.z), c(k = 0.1), .e, method = "dop853"))
+        .r$x[.r$time %in% c(1, 4, 8)]
+      })
+      expect_equal(.x[[2]], .x[[1]], tolerance = 1e-6, info = .wt)
+    }
+  })
 })
