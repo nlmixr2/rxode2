@@ -160,7 +160,8 @@ template <class Rule, class E> struct lsAdjConJump {
       }
     }
     own(y);
-    if (etas && timeInEquations(S.H)) R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
+    if (etas && timeInEquations(S.H))
+      R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
     inputs(post);
     if (etas) third(y, post);
   }
