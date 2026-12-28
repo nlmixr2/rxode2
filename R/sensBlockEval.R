@@ -15,7 +15,7 @@
   prod = function(...) Reduce(`*`, list(...)),
   `&&` = function(e1, e2) e1 & e2,
   `||` = function(e1, e2) e1 | e2,
-  # away from its switch, like the smoothed steps of .rxEvalDdt()'s tanh()
+  # of variables only: no state is read here (.rxSensBlockReads())
   abs1 = function(x) abs(x),
   dabs = function(x) sign(x),
   dabs1 = function(x) sign(x),
@@ -24,41 +24,6 @@
   dt = function(...) stop("not evaluated"),
   `while` = function(...) stop("not evaluated")
 )
-
-#' Is this the argument of the `tanh()` that smooths a step?
-#'
-#' The derivatives of comparisons are written with `tanh(k*(a - b))`
-#' (`.rxD$rxGt` and the like, `k` is `.rxD$..k`); any other `tanh()` is the
-#' model's own.
-#'
-#' @param e expression
-#' @param def environment with the expressions of the `rx_expr_` temporaries
-#' @param depth temporaries that may still be followed
-#' @return logical; `TRUE` when every term but the constants has the factor `k`
-#' @noRd
-.rxIsStepArg <- function(e, def, depth = 20L) {
-  if (is.numeric(e)) {
-    return(isTRUE(e == .rxD$..k))
-  }
-  if (is.name(e)) {
-    .e <- def[[as.character(e)]]
-    return(depth > 0L && !is.null(.e) && .rxIsStepArg(.e, def, depth - 1L))
-  }
-  .op <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
-  if (length(e) == 2L) {
-    return(.op %in% c("(", "-", "+") && .rxIsStepArg(e[[2L]], def, depth))
-  }
-  switch(
-    .op,
-    `*` = .rxIsStepArg(e[[2L]], def, depth) || .rxIsStepArg(e[[3L]], def, depth),
-    `+` = ,
-    `-` = {
-      .term <- Filter(Negate(is.numeric), as.list(e)[-1L])
-      length(.term) > 0L && all(vapply(.term, .rxIsStepArg, logical(1), def = def, depth = depth))
-    },
-    FALSE
-  )
-}
 
 #' A comparison that can be taken the other way round
 #'
@@ -102,12 +67,6 @@
   .fun$ifelse <- function(test, yes, no) if (side$branch[test]) yes else no
   for (.f in .rxCompareOps) {
     assign(.f, .rxCompareFun(.f, side), envir = .fun)
-  }
-  # a smoothed step is taken away from its switch, where both sides of an identity mean the same (sign() has the
-  # derivative 1 - tanh(x)^2 = 0 too); it never reads a sensitivity
-  .def <- new.env(parent = emptyenv())
-  .fun$tanh <- function(x) {
-    if (.rxIsStepArg(substitute(x), .def) && (length(x) < 2L || isTRUE(x[1L] == x[2L]))) sign(x) else base::tanh(x)
   }
   .const <- new.env(parent = emptyenv())
   # functions whose value does not follow the current state: a number of their own while the states move
@@ -157,9 +116,6 @@
       stop("not evaluated")
     } else if (.op %in% c("=", "<-", "~") && length(s) == 3L) {
       if (is.name(s[[2L]])) {
-        if (startsWith(as.character(s[[2L]]), "rx_expr_")) {
-          assign(as.character(s[[2L]]), s[[3L]], envir = .def)
-        }
         # one that cannot be evaluated matters only to an equation that reads it, which then is not finite
         assign(as.character(s[[2L]]), tryCatch(eval(s[[3L]], .env), error = function(e) NULL), envir = .env)
       } else if (.rxIsDdtLhs(s[[2L]])) {

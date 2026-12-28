@@ -18,7 +18,8 @@
   `liblsoda` (#3134), and models with hundreds of sensitivity states now work.  The symbolic Jacobian of a model with
   sensitivities has the lines of the model's own states only; every sensitivity block has that same diagonal block, so
   one small factorization per step solves them all, and the couplings between the blocks come from differences of the
-  right-hand side.  A model with sensitivity states whose equations do not have this form keeps the whole Jacobian.
+  right-hand side.  A model with sensitivity states whose equations do not have this form, or
+  with a state in a comparison, `if`, `abs()`, `max()` or the like, keeps the whole Jacobian.
   `rxModelVars()$trans["jac"]` is `"plain"` for a model with the lines of its own states only.  Models without sensitivities solve as before, bit for bit.
 - Shorter C compile of generated models: the subject-level constants function tests its lines' parameters in one loop over
   a table instead of one written-out condition per line.  The values are the same.
