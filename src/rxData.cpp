@@ -6617,10 +6617,10 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           ind->BadDose = &_globals.gBadDose[op->neq*cid];
           // Hmax defined above.
           ind->sim = simNum+1;
-          ind->rc = &_globals.grc[cid];
-          ind->slvr_counter = &_globals.slvr_counter[cid];
-          ind->dadt_counter = &_globals.dadt_counter[cid];
-          ind->jac_counter = &_globals.jac_counter[cid];
+          ind->rc = &_globals.grc[(int64_t)cid*RX_CTR_LINE];
+          ind->slvr_counter = &_globals.slvr_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->dadt_counter = &_globals.dadt_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->jac_counter = &_globals.jac_counter[(int64_t)cid*RX_CTR_LINE];
           if (simNum){
             // Assign the pointers to the shared data
             indS = rx->subjects[id];
@@ -6919,9 +6919,13 @@ static inline Environment rxSolve_genenv(const RObject &object,
   CharacterVector timeUnits = asCv(rxControl[Rxc_timeUnits], "timeUnits");
   CharacterVector amountUnits = asCv(rxControl[Rxc_amountUnits], "amountUnits");
 
-  std::copy(&_globals.slvr_counter[0], &_globals.slvr_counter[0] + rxSolveDat->nSize, slvr_counterIv.begin());
-  std::copy(&_globals.dadt_counter[0], &_globals.dadt_counter[0] + rxSolveDat->nSize, dadt_counterIv.begin());
-  std::copy(&_globals.jac_counter[0], &_globals.jac_counter[0] + rxSolveDat->nSize, jac_counterIv.begin());
+  // the counters are one cache line apart per subject (rxMemoryCalc.h)
+  for (int _ci = 0; _ci < rxSolveDat->nSize; ++_ci) {
+    int64_t _co = (int64_t)_ci*RX_CTR_LINE;
+    slvr_counterIv[_ci] = _globals.slvr_counter[_co];
+    dadt_counterIv[_ci] = _globals.dadt_counter[_co];
+    jac_counterIv[_ci]  = _globals.jac_counter[_co];
+  }
   Function newEnv("new.env", R_BaseNamespace);
   Environment e = newEnv(_["size"] = 29, _["parent"] = rxode2env());
   getRxModels();
@@ -8987,11 +8991,14 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSubjConstParKinds(rx, op, _scHead);
     _globals.gSubjConstI = (rx->nSubjConst > 0) ? _scHead : NULL;
     _globals.gBadDose    = _globals.gon          + _mem.n3a_c;
-    _globals.grc         = _globals.gBadDose     + _mem.n3;
-    _globals.slvr_counter = _globals.grc         + rxSolveDat->nSize;
-    _globals.dadt_counter = _globals.slvr_counter + rxSolveDat->nSize;
-    _globals.jac_counter  = _globals.dadt_counter + rxSolveDat->nSize;
-    _globals.gix          = _globals.jac_counter  + rxSolveDat->nSize;
+    // one cache line of counters per subject (rxMemoryCalc.h), so threads do
+    // not share a line through their subjects' dadt counters
+    int *_ctr = rxCtrBase(_globals.gBadDose + _mem.n3);
+    _globals.grc          = _ctr + RX_CTR_RC;
+    _globals.slvr_counter = _ctr + RX_CTR_SLVR;
+    _globals.dadt_counter = _ctr + RX_CTR_DADT;
+    _globals.jac_counter  = _ctr + RX_CTR_JAC;
+    _globals.gix          = _globals.gBadDose + _mem.n3 + RX_CTR_TOTAL(rxSolveDat->nSize);
 
 #ifdef rxSolveT
     RSprintf("Time13: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
