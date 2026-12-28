@@ -14,6 +14,16 @@
 
 ## New features
 
+- Each subject's solver counters (`rc`, and the counts of solver steps, right-hand side
+  calls and Jacobian evaluations) sit one cache line apart instead of in four arrays
+  indexed by subject, so threads solving neighbouring subjects no longer share a cache
+  line through the right-hand side counter that every `dydt()` call increments.  A
+  parallel solve of many small subjects is much faster: 20,000 one-compartment subjects
+  on 4 cores 1.69 s to 0.59 s, 1,000 TMDD subjects 0.39 s to 0.23 s, and a warm warfarin
+  `focei` fit 7.45 s to 5.96 s.  Results, the reported `$counts` and one-core times are
+  unchanged.  The counters cost 64 bytes a subject instead of 16, which
+  `rxMemoryEstimate()` counts.
+
 - The one-step adjoints (`dop853s`, ...) reverse a
   step on the model's own small Jacobian also when some eta tangents were left
   out of the model because they are zero; the blocks are declared with
