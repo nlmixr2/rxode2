@@ -14,6 +14,12 @@
 
 ## New features
 
+- liblsoda's integrator coefficients are now the precomputed tables that have been in the sources
+  unused (`CFODE_STATIC`), instead of being recomputed for every solver context.  `lsoda_common_t`
+  shrinks from 2328 to 472 bytes, so a solve of many subjects touches far less per-context memory;
+  a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
+  faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
+
 - The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
   record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
   fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
