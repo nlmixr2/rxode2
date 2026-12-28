@@ -2160,7 +2160,9 @@
     }
     ## the shift d below is differentiated with the history of the dose's own
     ## time, so an alag() that reads the history moves only t in f()
-    .lagHist <- nm %in% names(.fLag) && length(.rxTlCalls(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)))) > 0L
+    .lagHist <- nm %in%
+      names(.fLag) &&
+      length(.rxTlCalls(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)))) > 0L
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
     .tz <- if (!.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params, ownOf = if (!slots) nm)
     if (!is.null(.tz)) {
