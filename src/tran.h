@@ -518,7 +518,7 @@ extern int maxSumProdN, SumProdLD, foundF0, foundF, foundLag, foundRate, foundDu
 extern unsigned int found_jac, nmtime;
 // The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them is by such a state
 // (jac_sens: some line is): the block Jacobian (sensBlock.h), "coupled" with rows of sensitivity states
-// (jac_sensRow), else "plain".
+// (jac_sensRow, marked rx__jacBlock__), else "plain".
 #define rxJacGiven() (found_jac == 1 && good_jac == 1)
 #define rxJacPlainGiven() (rxJacGiven() && tb.sensi > 0 && !jac_sens)
 

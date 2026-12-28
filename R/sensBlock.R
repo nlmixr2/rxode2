@@ -40,10 +40,25 @@
 
 #' Text of a model without the Jacobian lines `.rxJacStateModel()` wrote
 #'
+#' The shared temporaries `rx_expr_rxJacShare...` go with the `df()/dy()` lines
+#' that read them; one that an equation of the model reads is the model's own.
+#'
 #' @param text normalized model text, one statement per line
-#' @return the text without `df()/dy()` lines and their shared temporaries
+#' @return the text without `df()/dy()` lines, their temporaries and the mark
 #' @noRd
 .rxJacDropLines <- function(text) {
   .line <- strsplit(text, "\n", fixed = TRUE)[[1]]
-  paste0(paste(.line[!grepl("^(df\\(|rx_expr_rxJacShareX*_)", .line)], collapse = "\n"), "\n")
+  .line <- .line[!grepl("^(df\\(|rx__jacBlock__)", .line)]
+  .tmp <- grepl("^rx_expr_rxJacShareX*_[^~=]*[~=]", .line)
+  .keep <- !.tmp
+  repeat {
+    .rhs <- sub("^[^~=]*[~=]", "", .line[.keep])
+    .read <- unlist(regmatches(.rhs, gregexpr("rx_expr_rxJacShare[A-Za-z0-9_.]*", .rhs)))
+    .more <- !.keep & sub("[~=].*", "", .line) %in% .read
+    if (!any(.more)) {
+      break
+    }
+    .keep <- .keep | .more
+  }
+  paste0(paste(.line[.keep], collapse = "\n"), "\n")
 }

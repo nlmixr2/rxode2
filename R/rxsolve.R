@@ -3957,11 +3957,16 @@ rxSolveCacheEnv$.order <- character()
 .rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
+  .plain <- !full && .rxJacPlainOnly(object)
+  # "plain": the model's own df()/dy() lines of the plain states.  A block model
+  # keeps them and gets the couplings only.
+  .own <- .plain && .mvCur$trans[["jac"]] == "plain"
+  .keptText <- .origText
   if (.mvCur$trans[["jac"]] %in% c("plain", "coupled")) {
     # its lines are not the ones wanted, or the caller would not ask
     .origText <- .rxJacDropLines(.origText)
+    if (!.own) .keptText <- .origText
   }
-  .plain <- !full && .rxJacPlainOnly(object)
   # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
   # but a solve integrates them: differentiate them under plain names
   .sens <- .mvCur$sens
@@ -3986,7 +3991,7 @@ rxSolveCacheEnv$.order <- character()
   .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
   .states <- .mvCur$state
   .by <- if (.plain) setdiff(.states, .sens) else .states
-  suppressMessages(.rxJacobian(.s, FALSE, by = if (.plain) .by))
+  suppressMessages(.rxJacobian(.s, FALSE, by = if (.plain) .by, sens = if (.plain) .tmp))
   .normCode <- .rxRestoreLiteralThetaEta(
     c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
     .mv$params
@@ -3995,7 +4000,7 @@ rxSolveCacheEnv$.order <- character()
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
-  .origCode <- strsplit(.origText, "\n")[[1]]
+  .origCode <- strsplit(.keptText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
   .df <- character(0)
@@ -4006,7 +4011,11 @@ rxSolveCacheEnv$.order <- character()
       if (length(.parts) == 3) {
         # (a zero in a sensitivity state's row is what the block system starts from)
         if (
-          .parts[2] %in% .states && .parts[3] %in% .by && !(.plain && .parts[2] %in% .sens && endsWith(.line, "=0"))
+          .parts[2] %in%
+            .states &&
+            .parts[3] %in% .by &&
+            !(.plain && .parts[2] %in% .sens && endsWith(.line, "=0")) &&
+            !(.own && !(.parts[2] %in% .sens))
         ) {
           if (grepl("linCmtB(", .line, fixed = TRUE)) {
             .line <- .rxJacLinCmtReads(.line)
@@ -4025,7 +4034,8 @@ rxSolveCacheEnv$.order <- character()
     # couplings that are all zero still make the block Jacobian
     .df <- c(.df, paste0("df(", .sens[1], ")/dy(", .by[1], ")=0"))
   }
-  .fc <- paste(c(.fc, .rxJacShare(unique(.df), .origText)), collapse = "\n")
+  # the mark of a block Jacobian with couplings (genModelVars.c)
+  .fc <- paste(c(.fc, if (.plain) "rx__jacBlock__~1;", .rxJacShare(unique(.df), .keptText)), collapse = "\n")
   .obj <- rxode2(.fc)
   # the caller binds it at once (a background build would read as not loaded)
   .rxCompileAsyncJoinModel(.obj)

@@ -176,7 +176,7 @@ static inline bool rxSensBlkSetup(rxSensBlk &blk, t_calc_jac &jac, int neqOde) {
   rxLsodaLay L;
   rxLsodaLayInst(&L);
   if (blk.setup(L, neqOde)) return true;
-  if (neqOde != L.n) jac = NULL;
+  jac = NULL;  // calc_jac() writes the rows of every state of the model: no dense buffer of neqOde holds it
   return false;
 }
 
@@ -201,7 +201,7 @@ struct rxode2_system_jac_second {
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
     if (blk != NULL) {
-      blk->eval(calc_jac, neq, t, const_cast<double*>(&x[0]), ind, true);
+      blk->eval(calc_jac, neq, t, const_cast<double*>(&x[0]), ind);
       blk->expand(&jacobi.data()[0]);
       return;
     }

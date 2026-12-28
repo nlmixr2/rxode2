@@ -90,7 +90,7 @@ protected:
         double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
             (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         if (blk_.n > 0) {
-            blk_.eval(calc_jac_, full_neq_, eval_time, solin, ind_, rosenbrock);
+            blk_.eval(calc_jac_, full_neq_, eval_time, solin, ind_);
             blk_.copyJ(Jout);
             return;
         }

@@ -4,6 +4,20 @@
 
 SEXP _rxode2parse_getUdf(void);
 extern void calcLinCmt(void);
+// trans["jac"]: who gives the Jacobian, and which part of it
+static const char *rxJacKind(void) {
+  // rows of sensitivity states without the mark .rxJacStateModel() writes are the user's own: the whole Jacobian
+  int mark = 0;
+  if (jac_sensRow) {
+    for (int i = 0; i < NV && !mark; i++) mark = !strcmp(tb.ss.line[i], "rx__jacBlock__");
+  }
+  if (rxJacPlainGiven() && (!jac_sensRow || mark)) {
+    // the columns of the plain states of a sensitivity model's, without or with the sensitivity states' rows
+    return jac_sensRow ? "coupled" : "plain";
+  }
+  return rxJacGiven() ? "fulluser" : "fullint"; // Full User Matrix, Full Internal Matrix
+}
+
 SEXP generateModelVars(void) {
   calcLinCmt();
   assertNoLinCmtDepotCentral();
@@ -249,15 +263,7 @@ SEXP generateModelVars(void) {
   SET_STRING_ELT(tran,0,Rf_mkChar(_bufw.s));
 
   SET_STRING_ELT(trann,1,Rf_mkChar("jac"));
-  if (rxJacPlainGiven()) {
-    // the columns of the plain states of a sensitivity model's, with or without the sensitivity states' rows
-    static const char *block[2] = {"plain", "coupled"}; // by jac_sensRow (0/1)
-    SET_STRING_ELT(tran,1,Rf_mkChar(block[jac_sensRow]));
-  } else if (rxJacGiven()) {
-    SET_STRING_ELT(tran,1,Rf_mkChar("fulluser")); // Full User Matrix
-  } else {
-    SET_STRING_ELT(tran,1,Rf_mkChar("fullint")); // Full Internal Matrix
-  }
+  SET_STRING_ELT(tran,1,Rf_mkChar(rxJacKind()));
 
   SET_STRING_ELT(trann,2,Rf_mkChar("prefix"));
   SET_STRING_ELT(tran,2,Rf_mkChar(_bufw.s));

@@ -14,12 +14,12 @@
 // which checks that the equations have this form before .rxJacStateModel() writes such a Jacobian).
 //
 // A Rosenbrock method keeps its order only with the exact Jacobian, so it takes C.  An implicit Runge-Kutta
-// method iterates to the solution of its stages, which does not depend on the matrix: it leaves C out.
+// method iterates to the solution of its stages, which does not depend on the matrix: its solveStages() does not
+// read C.
 //
 // A state that is zero for a parameter has no sensitivity state.  Its row in the block's system decouples
 // from the others, so a zero in its place gives the solution of the smaller system.
 #include <vector>
-#include <cmath>
 #include <algorithm>
 #include <utility>
 #include "../inst/include/rxMemAlloc.h"
@@ -70,20 +70,19 @@ public:
     return true;
   }
 
-  // f_y and, with `coupling`, C at (t, x)
+  // f_y and C at (t, x).  A switched-off compartment reads as 0 and stands still, and so do its sensitivities (the
+  // _ON factors of dydt()): its column, and the rows of the state and of its sensitivities, are 0.  A coupling that
+  // is not finite here is one the model has (calc_jac() already gives 0 for a term with a zero sensitivity): it
+  // stays, and the step fails.
   template <class CalcJac>
-  void eval(CalcJac jac, int *neq, double t, double *x, rx_solving_options_ind *ind, bool coupling) {
+  void eval(CalcJac jac, int *neq, double t, double *x, rx_solving_options_ind *ind) {
     std::fill(J.begin(), J.end(), 0.0);
     jac(neq, t, x, J.data(), (unsigned int)n);
-    if (!coupling) return;
-    for (int r = n; r < N; r++) {
-      double *c = &J[(size_t)r * n];
-      // a switched-off compartment and its sensitivities stand still (as in dydt())
-      const bool off = !ind->on[r] || !ind->on[lay.row[r]];
-      // a derivative that is not finite (x^1.5 at 0, times a sensitivity that is 0 there) counts as 0
-      for (int j = 0; j < n; j++)
-        if (off || !std::isfinite(c[j])) c[j] = 0.0;
-    }
+    for (int r = 0; r < N; r++)
+      if (!ind->on[r] || !ind->on[lay.row[r]]) std::fill_n(&J[(size_t)r * n], n, 0.0);
+    for (int j = 0; j < n; j++)
+      if (!ind->on[j])
+        for (int r = 0; r < N; r++) J[(size_t)r * n + j] = 0.0;
   }
 
   // f_y into the rows of libode's Jacobian
