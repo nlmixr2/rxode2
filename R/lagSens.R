@@ -174,7 +174,9 @@
   if (any(.rxSEres(setdiff(rxState(model), .state)) %in% unlist(.fs[.w]))) {
     .rxHistStop(.h$var[.w][1L], "when it reads the sensitivity of a linCmt() compartment")
   }
-  if (any(grepl("linCmtB(", vapply(.val[.w], as.character, ""), fixed = TRUE)) && .rxLinArgsMove(model, .h$name)) {
+  # first() or last() of a covariate is the same at every record
+  .move <- .h$name[.own | !grepl("^(first|last)", .h$fn)]
+  if (any(grepl("linCmtB(", vapply(.val[.w], as.character, ""), fixed = TRUE)) && .rxLinArgsMove(model, .move)) {
     .rxHistStop(.h$var[.w][1L], .rxLinMoveWhat, .rxLinToOdeHint)
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])

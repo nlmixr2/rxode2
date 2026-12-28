@@ -55,7 +55,15 @@
     return(character(0))
   }
   .rxSErestoreLinCmt(model)
-  .arg <- unlist(mget(c("p1", "v1", "p2", "p3", "p4", "p5", "ka"), envir = .rxToSElinCmt))
+  # the depot amount (compartment 0 of an oral model) depends on ka only
+  .reads <- gsub(" ", "", vapply(info$val[.w], as.character, ""), fixed = TRUE)
+  .reads <- unlist(regmatches(.reads, gregexpr("linCmtB\\((?:[^,()]*,){7}", .reads, perl = TRUE)))
+  .slot <- if (length(.reads) > 0L && all(grepl(",1([.]0)?,0([.]0)?,-2([.]0)?,$", .reads))) {
+    "ka"
+  } else {
+    c("p1", "v1", "p2", "p3", "p4", "p5", "ka")
+  }
+  .arg <- unlist(mget(.slot, envir = .rxToSElinCmt))
   .ret <- character(0)
   for (.a in .arg) {
     .e <- symengine::S(eval(parse(text = .a), envir = model))
