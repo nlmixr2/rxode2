@@ -3907,8 +3907,23 @@ rxSolveCacheEnv$.order <- character()
   while (grepl(.base, code, fixed = TRUE)) {
     .base <- paste0(.base, "X")
   }
-  .text <- paste0(.base, "Line", seq_along(df), "=", sub("^[^=]*=", "", df), collapse = "\n")
-  .opt <- strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]]
+  .rhs <- sub("^[^=]*=", "", df)
+  # delay(state, ), tad(state) and the like parse only beside the state's d/dt(): plain names stand for them
+  .re <- paste0(
+    "(?<![A-Za-z0-9_.])(?:delay|",
+    paste(.rxToSEDualVarFunction, collapse = "|"),
+    ")(\\((?:[^()]|(?1))*\\))"
+  )
+  .m <- gregexpr(.re, .rhs, perl = TRUE)
+  .call <- unique(unlist(regmatches(.rhs, .m)))
+  regmatches(.rhs, .m) <- lapply(regmatches(.rhs, .m), function(x) {
+    paste0(.base, "Call", match(x, .call), recycle0 = TRUE)
+  })
+  .text <- paste0(.base, "Line", seq_along(df), "=", .rhs, collapse = "\n")
+  .opt <- tryCatch(strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]], error = function(e) NULL)
+  if (is.null(.opt)) {
+    return(df)
+  }
   # only the temporaries rxOptExpr() wrote: the model can have such names too
   .tmp <- unique(sub("^(rx_expr_[^~=]*)[~=].*", "\\1", grep("^rx_expr_[^~=]*[~=]", .opt, value = TRUE)))
   .m <- gregexpr("(?<![A-Za-z0-9_.])rx_expr_[A-Za-z0-9_.]*", .opt, perl = TRUE)
@@ -3918,6 +3933,8 @@ rxSolveCacheEnv$.order <- character()
   .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
   .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
   .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
+  .m <- gregexpr(paste0("\\b", .base, "Call[0-9]+\\b"), .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) .call[as.integer(sub("^.*Call", "", x))])
   # rxOptExpr() ends its lines with ";" only for some texts
   paste0(sub(";$", "", .opt), ";")
 }

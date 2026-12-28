@@ -93,6 +93,10 @@
   for (.v in intersect(c("THETA", "ETA"), ls(.env))) {
     assign(.v, .rxSensBlockNum(nrow(x) * 5 + match(.v, c("THETA", "ETA")) * 1e4 + seq_len(5000), range), envir = .env)
   }
+  for (.v in intersect(c("pi", names(.rxSEcnt)), ls(.env))) {
+    .num <- if (.v == "pi") "pi" else .rxSEcnt[[.v]]
+    assign(.v, eval(str2lang(.num), list(E = exp(1)), baseenv()), envir = .env)
+  }
   for (.k in seq_along(state)) {
     assign(state[.k], x[.k, ], envir = .env)
   }

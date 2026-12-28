@@ -67,13 +67,17 @@ rxTest({
     }
     expect_true(.is(.a, .s, "w = exp(rx__sens_a_BY_k__)", "z = abs(w) + (rx__sens_a_BY_k__ > 0)"))
     # a state in a condition, a comparison or a function with a jump, also through a variable
-    for (.f in c("(a > c0)", "abs(a)", "max(a, 1)", "ifelse(a > 1, 1, 2)", "w")) {
+    for (.f in c("(a > c0)", "abs(a)", "max(a, 1)", "ifelse(a > 1, 1, 2)", "ReLU(a)", "w")) {
       .m <- paste0("w = 1 + (a > 1)\nd/dt(a) = -k*a*", .f)
       expect_false(.is(.m, paste0("d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__*", .f, " - a*", .f)))
     }
     # another derivative at negative states; equations without a value there are no matter
     expect_false(.is("d/dt(a) = -k*(a^2)^0.5", "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - (a^2)^0.5"))
     expect_true(.is(rxNorm(rxode2("d/dt(x) = -k*x*log(x)", calcSens = "k"))))
+    # a delayed sensitivity, and derivatives with the constants of C
+    for (.f in c("d/dt(x) = r - k*delay(x, 1)", "d/dt(x) = -k*erf(x)", "d/dt(x) = -k*phi(x)")) {
+      expect_true(.rxJacPlainOnly(rxode2(.f, calcSens = "k")))
+    }
     # the same comparison written in three ways
     expect_true(.is(
       "d/dt(a) = -k*a*(t > 50)",

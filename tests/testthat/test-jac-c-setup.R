@@ -164,4 +164,16 @@ rxTest({
     }
     expect_equal(.f("ros4"), .f("dop853"), tolerance = 1e-7)
   })
+
+  test_that("Jacobian lines with delay() or tad() of a state", {
+    .f <- function(m, p, ev, ...) as.data.frame(rxSolve(m, p, ev, atol = 1e-10, rtol = 1e-10, ...))
+    .m <- rxode2("d/dt(x) = r*x*(1 - delay(x, 1)); x(0) = 0.1")
+    expect_no_warning(.r <- .f(.m, c(r = 1), et(0:20), method = "ros4"))
+    expect_equal(.r$x, .f(.m, c(r = 1), et(0:20), method = "dop853", stiff2 = 0)$x, tolerance = 1e-6)
+    .m <- rxode2("d/dt(depot) = -ka*depot; d/dt(c) = ka*depot - k*c*exp(-a*tad(depot))")
+    .p <- c(ka = 1, k = 0.3, a = 0.1)
+    .ev <- et(amt = 10) |> et(0:10)
+    expect_no_warning(.r <- .f(.m, .p, .ev, method = "ros4"))
+    expect_equal(.r$c, .f(.m, .p, .ev, method = "dop853")$c, tolerance = 1e-6)
+  })
 })

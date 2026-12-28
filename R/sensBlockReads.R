@@ -16,7 +16,8 @@
 .rxSensPolyArgs <- function(e, op) {
   if (op %in% c("+", "-", "*", "(", "{", "sum", "prod")) {
     seq_along(e)[-1L]
-  } else if (op == "/") {
+  } else if (op %in% c("/", "delay")) {
+    # the delayed state is no value of now
     2L
   } else if (op %in% c("^", "**", "Rx_pow", "Rx_pow_di", "R_pow", "R_pow_di", "pow")) {
     if (is.numeric(e[[3L]]) && e[[3L]] >= 0 && e[[3L]] == round(e[[3L]])) 2L else integer(0)
@@ -54,7 +55,23 @@
   "rxNeq",
   "rxAnd",
   "rxOr",
-  "rxNot"
+  "rxNot",
+  "ReLU",
+  "dReLU",
+  "lReLU",
+  "dlReLU",
+  "PReLU",
+  "dPReLU",
+  "dPReLUa",
+  "dPReLUa1",
+  "SELU",
+  "dSELU",
+  "ELU",
+  "dELU",
+  "d2ELU",
+  "d2aELU",
+  "dELUa",
+  "d2ELUa"
 )
 
 #' Variables that a condition, a comparison or a function with a jump reads
@@ -70,7 +87,11 @@
   if (.op %in% c(.rxCompareOps, .rxHardFun)) {
     return(all.vars(e))
   }
-  c(if (.op == "ifelse") all.vars(e[[2L]]), unlist(lapply(as.list(e)[-1L], .rxHardVars)))
+  c(
+    if (.op == "ifelse") all.vars(e[[2L]]),
+    if (.op == "delay") all.vars(e[[3L]]),
+    unlist(lapply(as.list(e)[-1L], .rxHardVars))
+  )
 }
 
 #' Do the equations read a state where the block system does not allow it?
