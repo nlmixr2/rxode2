@@ -3595,7 +3595,12 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         int vN = 0; std::vector<int> vA; };   // the model-state vectors of sets 0 .. vN - 1 are combinations of the vectors vA (rxode2AdjXComb)
       lsAdjTlsT &Tx = lsAdjTls;
       con.begin(nSet, lsPc.row != NULL, Tx.xcN, Tx.xcCoef, sp.sums, spBad);
-      if (!lsConWeigh(con, prj, eng, ssBuild)) return;
+      if (!lsConWeigh(con, prj, eng, ssBuild)) {   // (refused with its reason: no zeros in place of a result)
+        std::fill_n(g, (size_t)nSet * np, NA_REAL);
+        if (pr.on && lsPc.row != NULL) std::fill_n(lsPc.row, (size_t)nSet * pr.npr, NA_REAL);
+        Tx.xcN = 0;
+        return;
+      }
       // (the jump of the tangents at a lagged dose adds to the model states' vectors of every set: no combinations; nor
       // with a matrix that is no inverse of weights)
       const bool xcOk = con.sets(Tx.xcN) > 0 && !(tanL.on() && op->adjDlagOff >= 0);
