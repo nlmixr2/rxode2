@@ -1311,77 +1311,31 @@ rxTest({
     chk("geng5s", 0.05) # Geng5 3-stage 5th order (same b/c as Radau5, different A)
   })
 
-  test_that("stiff ros4s (Rosenbrock) adjoint is exact for a linear model (dJ/dp term)", {
+  test_that("stiff ros4s (Rosenbrock) adjoint is exact: linear (dJ/dp) and Michaelis-Menten (f'')", {
     skip_on_cran()
-    # a finite difference of the fixed-step solve: with .rxOneStepCtl() the steps are error controlled and move with the parameter
-    if (exists(".rxOneStepCtl")) {
-      .ctl0 <- rxode2::.rxOneStepCtl(0L)
-      on.exit(rxode2::.rxOneStepCtl(.ctl0), add = TRUE)
-    }
-    ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
-    ex <- rxode2::.rxAdjointExpand(mText, cs, stiff = TRUE)
-    expect_true(ex$stiff)
-    expect_gt(ex$jpOff, 0)
-    madj <- rxode2::rxode2(ex$text)
-    sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = p, method = "ros4s", hmin = 0.01, cores = 1))
-    solveB <- function(pp) {
-      as.matrix(as.data.frame(rxode2::rxSolve(
-        madj,
-        ev,
-        params = pp,
+    # ros4s reverses ros4's error-controlled steps, which move with the parameters: compared with the differences of a
+    # tight solve
+    .ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
+    .mm <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot - vmax*center/(km+center)"
+    for (.c in list(list(mText, p[cs]), list(.mm, c(ka = 1.0, vmax = 8, km = 15)))) {
+      .ex <- rxode2::.rxAdjointExpand(.c[[1]], names(.c[[2]]), stiff = TRUE)
+      expect_true(.ex$stiff)
+      expect_gt(.ex$jpOff, 0)
+      expect_gt(.ex$jyOff, .ex$jpOff)
+      .sd <- as.data.frame(rxode2::rxSolve(
+        rxode2::rxode2(.ex$text),
+        .ev,
+        params = .c[[2]],
         method = "ros4s",
-        hmin = 0.01,
+        atol = 1e-11,
+        rtol = 1e-11,
         cores = 1
-      ))[, c("depot", "center")])
-    }
-    fdmax <- 0
-    for (pn in cs) {
-      hh <- p[[pn]] * 1e-6
-      pp <- p
-      pm <- p
-      pp[pn] <- pp[pn] + hh
-      pm[pn] <- pm[pn] - hh
-      fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-      for (k in seq_along(ex$st)) {
-        fdmax <- max(fdmax, max(abs(sd[[sprintf("rx__sens_%s_BY_%s__", ex$st[k], pn)]] - fd[, k])))
+      ))
+      .fd <- .adjFd(.c[[1]], .ev, .c[[2]])
+      for (.n in names(.fd)) {
+        expect_lt(max(abs(.sd[[.n]] - .fd[[.n]])), 1e-5, label = .n)
       }
     }
-    expect_lt(fdmax, 1e-5)
-  })
-
-  test_that("stiff ros4s adjoint is exact for a NONLINEAR (Michaelis-Menten) model (f'' term)", {
-    skip_on_cran()
-    nlText <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot - vmax*center/(km+center)"
-    ncs <- c("ka", "vmax", "km")
-    np9 <- c(ka = 1.0, vmax = 8, km = 15)
-    ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
-    ex <- rxode2::.rxAdjointExpand(nlText, ncs, stiff = TRUE)
-    expect_gt(ex$jyOff, ex$jpOff)
-    madj <- rxode2::rxode2(ex$text)
-    sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = np9, method = "ros4s", hmin = 0.005, cores = 1))
-    solveB <- function(pp) {
-      as.matrix(as.data.frame(rxode2::rxSolve(
-        madj,
-        ev,
-        params = pp,
-        method = "ros4s",
-        hmin = 0.005,
-        cores = 1
-      ))[, c("depot", "center")])
-    }
-    fdmax <- 0
-    for (pn in ncs) {
-      hh <- np9[[pn]] * 1e-6
-      pp <- np9
-      pm <- np9
-      pp[pn] <- pp[pn] + hh
-      pm[pn] <- pm[pn] - hh
-      fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-      for (k in seq_along(ex$st)) {
-        fdmax <- max(fdmax, max(abs(sd[[sprintf("rx__sens_%s_BY_%s__", ex$st[k], pn)]] - fd[, k])))
-      }
-    }
-    expect_lt(fdmax, 1e-5)
   })
 
   test_that("stiff ros43s (GRK4A) + ros6s (ROW6A) adjoints are exact (linear + nonlinear)", {
@@ -1915,34 +1869,22 @@ rxTest({
     pC <- c(ka = 80, ke = 0.3)
     exC <- rxode2::.rxAdjointExpand(mTextC, csC, stiff = TRUE)
     madjC <- rxode2::rxode2(exC$text)
+    # (ros4s takes ros4's error-controlled steps: compared with the differences of a tight solve)
     chk <- function(times) {
       ev <- et(amt = 100, cmt = "depot") %>% et(times)
-      sc <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "dop853s+ros4s", hmin = 0.002, cores = 1))
+      sc <- as.data.frame(rxode2::rxSolve(
+        madjC,
+        ev,
+        params = pC,
+        method = "dop853s+ros4s",
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = 1
+      ))
       sl <- as.data.frame(rxode2::rxSolve(madjC, ev, params = pC, method = "liblsoda", cores = 1))
       expect_lt(max(abs(sc$center - sl$center), abs(sc$depot - sl$depot)), 1e-3) # primal
-      solveB <- function(pp) {
-        as.matrix(as.data.frame(rxode2::rxSolve(
-          madjC,
-          ev,
-          params = pp,
-          method = "dop853s+ros4s",
-          hmin = 0.002,
-          cores = 1
-        ))[, c("depot", "center")])
-      }
-      fdmax <- 0
-      for (pn in csC) {
-        hh <- pC[[pn]] * 1e-6
-        pp <- pC
-        pm <- pC
-        pp[pn] <- pp[pn] + hh
-        pm[pn] <- pm[pn] - hh
-        fd <- (solveB(pp) - solveB(pm)) / (2 * hh)
-        for (k in seq_along(exC$st)) {
-          fdmax <- max(fdmax, max(abs(sc[[sprintf("rx__sens_%s_BY_%s__", exC$st[k], pn)]] - fd[, k])))
-        }
-      }
-      expect_lt(fdmax, 1e-4)
+      fd <- .adjFd(mTextC, ev, pC)
+      expect_lt(max(vapply(names(fd), function(.n) max(abs(sc[[.n]] - fd[[.n]])), 0)), 1e-4)
     }
     chk(seq(3, 24, length.out = 6)) # all intervals stiff  -> all ros4s steps
     chk(c(0.02, 0.04, 0.06)) # all intervals nonstiff -> all dop853s steps
@@ -2656,13 +2598,11 @@ rxTest({
     }
   })
 
-  # A fast absorption (ka = 2000): the depot falls below atol and liblsoda keeps taking Adams steps with
-  # h ka ~ 10, outside the Adams stability interval (its error and stiffness tests weigh the depot by
-  # atol).  Their exact transpose amplifies the depot's costate without bound (d central / d lka 21.65
-  # instead of -0.0136 at tol 1e-8), so liblsodaadj solves that subject with dop853s; the sensitivities
-  # then match finite differences (at 1e-6 the growth stays small and liblsodaadj is kept and right).
-  # At ka = 1.2 the subject keeps liblsodaadj (not dop853s's numbers).
-  test_that("liblsodaadj: Adams steps outside their stability interval fall back to dop853s", {
+  # A fast absorption (ka = 2000): the depot falls below atol.  After the second dose liblsoda used to keep the stiff
+  # method's corrector with the Adams method and took Adams steps with h ka ~ 10, outside the stability interval; their
+  # exact transpose amplifies the depot's costate without bound, so the subject was solved with dop853s instead.  The
+  # recorded solve now restarts with the method's own corrector, and liblsodaadj reverses its own steps.
+  test_that("liblsodaadj: a fast absorption with a second dose is reversed on its own steps, not solved with dop853s", {
     skip_on_cran()
     .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
     .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
@@ -2674,18 +2614,7 @@ rxTest({
         .solve <- function(m) {
           as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
         }
-        # (ka = 2000 at 1e-6 is near the threshold: kept here, but a build with other floating-point
-        # rounding (covr's) falls back; either way the sensitivities must be right)
-        .fb <- .lka > 1 && .tol < 1e-7
-        .edge <- .lka > 1 && !.fb
-        # the fallback is reported, and only when it happens
-        if (.fb) {
-          expect_warning(.a <- .solve("liblsodaadj"), "liblsodaadj solved 1 subject\\(s\\) with dop853s")
-        } else if (.edge) {
-          .a <- suppressWarnings(.solve("liblsodaadj"), classes = "warning")
-        } else {
-          expect_no_warning(.a <- .solve("liblsodaadj"), message = "dop853s")
-        }
+        expect_no_warning(.a <- .solve("liblsodaadj"), message = "dop853s")
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
           # depot by lcl or lv is exactly 0 and the adjoint gives 0, but the finite-difference
@@ -2698,20 +2627,16 @@ rxTest({
           )
         }
         .sens <- grep("rx__sens", names(.a), value = TRUE)
-        if (.fb) {
-          expect_identical(.a[, .sens], .d[, .sens])
-        } else if (!.edge) {
-          expect_false(identical(.a[, .sens], .d[, .sens]))
-        }
+        expect_false(identical(.a[, .sens], .d[, .sens]))
       }
     }
-    # a population where only some subjects fall back, solved on 2 threads: each subject
+    # a population with both absorptions, solved on 2 threads: each subject
     # matches its own single-subject solve
     .evP <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) |>
       et(c(0.5, 1, 2, 4, 6, 8, 12, 24)) |>
       et(id = 1:4)
     .pP <- data.frame(id = 1:4, lka = log(c(2000, 1.2, 2000, 1.2)), lcl = log(3), lv = log(30))
-    expect_warning(
+    expect_no_warning(
       .aP <- as.data.frame(rxode2::rxSolve(
         .madj,
         .evP,
@@ -2721,7 +2646,7 @@ rxTest({
         atol = 1e-8,
         rtol = 1e-8
       )),
-      "liblsodaadj solved 2 subject\\(s\\) with dop853s"
+      message = "dop853s"
     )
     for (.id in 1:2) {
       .p1 <- unlist(.pP[.id, -1])
@@ -2738,20 +2663,42 @@ rxTest({
         expect_equal(.aP[.aP$id == .idP, .sens], .a1[, .sens], ignore_attr = TRUE, tolerance = 1e-12)
       }
     }
-    # a fallback that fails (dop853s exceeds maxsteps) fails the solve, not NA rows
-    expect_error(
-      suppressWarnings(rxode2::rxSolve(
-        .madj,
+  })
+
+  # The depot is exactly 0 until its dose at 24 while central is smooth: neither the error test nor the method switch sees
+  # the depot, so the Adams steps go far past its stability limit (ka = 2000) at a high order and dop853s takes over.
+  test_that("liblsodaadj: Adams steps outside their stability interval fall back to dop853s", {
+    skip_on_cran()
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
+    .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
+    .ev <- et(amt = 320, cmt = "central", time = 0) |>
+      et(amt = 320, cmt = "depot", time = 24) |>
+      et(c(1, 2, 4, 8, 12, 23, 24.5, 26, 30, 36))
+    .p <- c(lka = log(2000), lcl = log(3), lv = log(30))
+    .solve <- function(object, method, ...) {
+      as.data.frame(rxode2::rxSolve(
+        object,
         .ev,
-        params = c(lka = log(2000), lcl = log(3), lv = log(30)),
-        method = "liblsodaadj",
+        params = .p,
+        method = method,
         cores = 1,
         atol = 1e-8,
         rtol = 1e-8,
-        maxsteps = 500
-      )),
-      "could not solve"
-    )
+        ...
+      ))
+    }
+    # the fallback is reported, and gives the numbers of dop853s
+    expect_warning(.a <- .solve(.madj, "liblsodaadj"), "liblsodaadj solved 1 subject\\(s\\) with dop853s")
+    .d <- .solve(.madj, "dop853s")
+    .sens <- grep("rx__sens", names(.a), value = TRUE)
+    expect_identical(.a[, .sens], .d[, .sens])
+    .fd <- .adjFd(.txt, .ev, .p)
+    for (.cn in names(.fd)) {
+      expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-3), 1e-5, label = .cn)
+    }
+    # a fallback that fails (dop853s exceeds maxsteps, liblsoda does not) fails the solve, not NA rows
+    expect_no_error(.solve(rxode2::rxode2(.txt), "liblsoda", maxsteps = 500))
+    expect_error(suppressWarnings(.solve(.madj, "liblsodaadj", maxsteps = 500)), "could not solve")
   })
 
   test_that("in-engine dop54s / dp54s / vern98s (explicit-RK tableau additions)", {
