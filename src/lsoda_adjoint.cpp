@@ -73,12 +73,12 @@ struct lsAdjStep {
 };
 static const size_t lsMeta = 13;   // tn, h, nq, nqNext, hNext, meth, seg, nIt, pIdx, chord, rh, rInc, rec
 // P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild (a row of the
-// record's J; pIdx: where the row starts)
+// record's J; pIdx: which row)
 struct lsAdjP { double t, hl0; lsAdjSpan y; };
 struct lsAdjRec {
   const rxStepRec &R; const size_t nb; const lsAdjElcoT &E;
   size_t nP() const { return R.J.size() / (nb + 2); }
-  lsAdjP P(int i) const { const double *p = R.J.data() + i; return {p[0], p[1], {p + 2}}; }
+  lsAdjP P(int i) const { const double *p = R.J.data() + (size_t)i * (nb + 2); return {p[0], p[1], {p + 2}}; }
   size_t size() const { return R.nStep(); }
   const double *meta(size_t n) const { return R.k.data() + R.kEnd[n] - lsMeta; }
   double tn(size_t n) const { return meta(n)[0]; }
@@ -196,7 +196,8 @@ struct lsAux : rxStepAux {
     preOn.clear(); preH.clear(); amtI.clear(); amtV.clear(); tan.i.clear(); tan.y.clear(); }
   size_t bytes() const override {
     size_t b = (preT.capacity() + solve.capacity() + words.capacity() + infRate.capacity() + dose.capacity()) * 8 +
-      (preI.capacity() + on.capacity()) * sizeof(int) + segs.capacity() * sizeof(lsAdjSeg);
+      (preI.capacity() + on.capacity()) * sizeof(int) + segs.capacity() * sizeof(lsAdjSeg) +
+      (preY.capacity() + preR.capacity()) * sizeof(std::vector<double>);
     for (const std::vector<double> &y : preY) b += y.capacity() * 8;
     for (const std::vector<double> &y : preR) b += y.capacity() * 8;
     for (const std::vector<double> &y : preH) b += y.capacity() * 8;
@@ -503,7 +504,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   const int nq = _rxC(nqu), nqNext = _rxC(nq), meth = _rxC(mused);   // (order and method USED, order of the next step)
   m[0] = _rxC(tn); m[1] = _rxC(hu); m[2] = nq; m[3] = nqNext; m[4] = _rxC(h); m[5] = meth;
   m[6] = (double)R.seg.size();   // (the open segment: after the closed ones)
-  m[7] = T.curN; m[8] = (double)R.J.size() - (double)(nb + 2); m[9] = T.curMiter != 0;
+  m[7] = T.curN; m[8] = (double)(R.J.size() / (nb + 2)) - 1.0; m[9] = T.curMiter != 0;
   m[10] = m[4] / m[1];
   m[11] = nqNext - nq == 1 ? lsAdjElcoTab().c[meth == 2][nq][nq + 1] / (double)(nq + 1) : 0.0;
   m[12] = T.ind != NULL ? T.ind->idx : 0;
@@ -2163,7 +2164,10 @@ static bool lsKeepPut(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, 
   std::swap(T.A->log, T.log); T.A->lagLog.swap(T.lagLog);
   lsKeepKey(T, rx, op, ind, nBase);
   rxStepRecKey(T.R, RX_STEP_REC_LSODA, T.key.data(), (int)T.key.size());
-  rxMemResize(adjointSweep, T.R->k, lsKPos(*T.R));   // (a dropped corrector's rows)
+  std::vector<double, rxNoInit<double>> &k = T.R->k;
+  rxMemResize(adjointSweep, k, lsKPos(*T.R));   // (a dropped corrector's rows)
+  // (one long solve raises kHint for the ones after it: a kept record holds at most about twice what it uses)
+  if (k.capacity() > 2 * k.size() + 1024) rxMemTag(adjointSweep, k.shrink_to_fit());
   return true;
 }
 // the recording of one forward solve; it ends with it, also when the solve throws (RX_PAR_SUBJECT catches that)
