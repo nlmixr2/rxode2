@@ -898,6 +898,9 @@ rxSymEngineCacheReset <- function() {
 #'
 #' @param parent is the parent environment to look for R-based user functions
 #'
+#' @param memo is for internal use: `FALSE` translates a `linCmtB()` call without
+#'   looking it up in the translation cache
+#'
 #' @return An rxode2 symengine environment
 #' @author Matthew L. Fidler
 #' @export
