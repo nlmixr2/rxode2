@@ -153,4 +153,15 @@ rxTest({
       }
     }
   })
+
+  test_that("a model's own rx_expr_ names are kept in the Jacobian lines", {
+    .m <- rxode2("d/dt(x) = -rx_expr_k*x*exp(rx_expr_k)/(1 + x*exp(rx_expr_k)); x(0) = 2")
+    .j <- .rxJacStateModel(.m)
+    expect_identical(rxModelVars(.j$obj)$params, "rx_expr_k")
+    expect_true(any(grepl("^rx_expr_rxJacShare_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
+    .f <- function(method) {
+      rxSolve(.m, c(rx_expr_k = 0.3), et(0:4), method = method, atol = 1e-10, rtol = 1e-10)$x
+    }
+    expect_equal(.f("ros4"), .f("dop853"), tolerance = 1e-7)
+  })
 })

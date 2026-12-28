@@ -155,6 +155,27 @@ rxTest({
     }
     expect_true(.if("k"))
     expect_false(.if("3"))
+    # wrong only in the inner else of the outer if, also among more conditions than are combined
+    .nest <- function(x, n = 0L) {
+      .is(
+        paste(sprintf("z%d = ifelse(t > %d, 1, 2)", seq_len(n), seq_len(n)), collapse = "\n"),
+        .a,
+        "if (t > 3) {",
+        "if (t > 5) {",
+        "g = k",
+        "} else {",
+        paste0("g = ", x),
+        "}",
+        "} else {",
+        "g = k",
+        "}",
+        "d/dt(rx__sens_a_BY_k__) = -g*rx__sens_a_BY_k__ - a"
+      )
+    }
+    for (.n in c(0L, 5L)) {
+      expect_true(.nest("k", .n))
+      expect_false(.nest("3", .n))
+    }
     expect_true(.is(.m2))
     expect_true(.is(.m3))
   })

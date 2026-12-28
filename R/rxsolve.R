@@ -3909,7 +3909,12 @@ rxSolveCacheEnv$.order <- character()
   }
   .text <- paste0(.base, "Line", seq_along(df), "=", sub("^[^=]*=", "", df), collapse = "\n")
   .opt <- strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]]
-  .opt <- gsub("\\brx_expr_", paste0("rx_expr_", .base, "_"), .opt)
+  # only the temporaries rxOptExpr() wrote: the model can have such names too
+  .tmp <- unique(sub("^(rx_expr_[^~=]*)[~=].*", "\\1", grep("^rx_expr_[^~=]*[~=]", .opt, value = TRUE)))
+  .m <- gregexpr("(?<![A-Za-z0-9_.])rx_expr_[A-Za-z0-9_.]*", .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) {
+    ifelse(x %in% .tmp, sub("^rx_expr_", paste0("rx_expr_", .base, "_"), x), x)
+  })
   .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
   .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
   .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))

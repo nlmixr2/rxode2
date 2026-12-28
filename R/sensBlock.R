@@ -74,7 +74,7 @@
 #' point without special values, along one direction without special values
 #' per block, by central differences.  All the points are one evaluation of the
 #' model's statements on vectors.  With `if` or `ifelse()` in the
-#' model, both branches are taken in turn.
+#' model, this is done for each set of branches of `.rxSensBlockBranches()`.
 #'
 #' @param mv model variables
 #' @param lay layout of the states, from `_rxode2_rxSensBlockLay`
@@ -82,8 +82,9 @@
 #' @noRd
 .rxSensBlockForm <- function(mv, lay) {
   .st <- .rxNormStatements(mv)
-  .branch <- if (any(all.names(as.call(c(quote(`{`), .st))) %in% c("if", "ifelse"))) c(TRUE, FALSE) else TRUE
-  for (.b in .branch) {
+  .br <- .rxSensBlockBranches(.st)
+  .st <- .br$st
+  for (.b in .br$branch) {
     # another range for equations with a limited domain
     .ok <- NA
     for (.range in list(c(0.5, 1.5), c(0.1, 0.4), c(1.5, 4))) {
@@ -99,6 +100,71 @@
   TRUE
 }
 
+#' The sets of branches the block form is checked in
+#'
+#' Every combination for up to 4 conditions; with more, sets that together
+#' reach both branches of every condition, nested ones included.
+#'
+#' @param st statements of the model
+#' @return list with the statements `st`, where the number of the condition
+#'   replaces the test of every `if` and `ifelse()`, and the sets `branch`, one
+#'   logical per condition each
+#' @noRd
+.rxSensBlockBranches <- function(st) {
+  .path <- list() # the branches that lead to each side of each condition
+  .n <- 0L
+  .walk <- function(e, path) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    if (is.name(e[[1L]]) && as.character(e[[1L]]) %in% c("if", "ifelse")) {
+      .n <<- .n + 1L
+      .i <- .n
+      e[[2L]] <- .i
+      for (.k in seq_along(e)[-(1:2)]) {
+        e[[.k]] <- .walk(e[[.k]], c(path, setNames(.k == 3L, .i)))
+      }
+      for (.v in c(TRUE, FALSE)) {
+        .path[[length(.path) + 1L]] <<- c(path, setNames(.v, .i))
+      }
+      return(e)
+    }
+    for (.k in seq_along(e)[-1L]) {
+      if (is.call(e[[.k]])) {
+        e[[.k]] <- .walk(e[[.k]], path)
+      }
+    }
+    e
+  }
+  st <- lapply(st, .walk, path = logical(0))
+  if (.n == 0L) {
+    return(list(st = st, branch = list(logical(0))))
+  }
+  if (.n <= 4L) {
+    .all <- as.matrix(expand.grid(rep(list(c(TRUE, FALSE)), .n)))
+    return(list(st = st, branch = lapply(seq_len(nrow(.all)), function(i) unname(.all[i, ]))))
+  }
+  .set <- list(rep(TRUE, .n), rep(FALSE, .n))
+  for (.p in .path) {
+    .at <- as.integer(names(.p))
+    .fit <- FALSE
+    for (.j in seq_along(.set)) {
+      .cur <- .set[[.j]][.at]
+      if (all(is.na(.cur) | .cur == .p)) {
+        .set[[.j]][.at] <- .p
+        .fit <- TRUE
+        break
+      }
+    }
+    if (!.fit) {
+      .new <- rep(NA, .n)
+      .new[.at] <- .p
+      .set[[length(.set) + 1L]] <- .new
+    }
+  }
+  list(st = st, branch = lapply(.set, function(x) ifelse(is.na(x), TRUE, x)))
+}
+
 #' Numbers without special values, the same in every session
 #' @noRd
 .rxSensBlockNum <- function(i, range) {
@@ -107,10 +173,10 @@
 
 #' `.rxSensBlockForm()` at one point
 #'
-#' @param st statements of the model
+#' @param st statements of the model, from `.rxSensBlockBranches()`
 #' @param state state names
 #' @param lay layout of the states
-#' @param branch the branch every `if` and `ifelse()` takes
+#' @param branch the branch each `if` and `ifelse()` takes, by its number
 #' @param range range of the values
 #' @return logical; `NA` when an equation has no finite value there
 #' @noRd
@@ -199,16 +265,16 @@
 
 #' Right-hand sides of the d/dt() lines on vectors of states
 #'
-#' @param st statements of the model
+#' @param st statements of the model, from `.rxSensBlockBranches()`
 #' @param state state names
 #' @param x matrix of the states' values, one row per state
-#' @param branch the branch every `if` and `ifelse()` takes
+#' @param branch the branch each `if` and `ifelse()` takes, by its number
 #' @param range range of the values the parameters, covariates and times take
 #' @return matrix like `x`, or `NULL` when a state has no equation
 #' @noRd
 .rxEvalDdt <- function(st, state, x, branch, range) {
   .fun <- list2env(.rxEvalVecFun, parent = asNamespace("rxode2"))
-  .fun$ifelse <- function(test, yes, no) if (branch) yes else no
+  .fun$ifelse <- function(test, yes, no) if (branch[test]) yes else no
   .const <- new.env(parent = emptyenv())
   # functions whose value does not follow the current state: a number of their own while the states move
   for (.f in c(.rxToSEDualVarFunction, "delay", "crossTime", "crossDot", "crossBefore")) {
@@ -248,7 +314,7 @@
         .run(.s)
       }
     } else if (.op == "if") {
-      if (branch) {
+      if (branch[s[[2L]]]) {
         .run(s[[3L]])
       } else if (length(s) == 4L) {
         .run(s[[4L]])
