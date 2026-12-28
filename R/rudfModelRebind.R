@@ -66,12 +66,6 @@
     is.function(.f) && !is.primitive(.f)
   }
   .nms <- Filter(function(.n) .isFun(.n, .meta) && .isFun(.n, envir), ls(.meta, all.names = TRUE))
-  # an object that has no source was written as NULL
-  for (.v in unique(unlist(lapply(.nms, function(.n) .udfModelFreeVars(envir[[.n]]))))) {
-    if (exists(.v, envir = envir, inherits = FALSE) && is.null(envir[[.v]]) && !is.null(.meta[[.v]])) {
-      assign(.v, .meta[[.v]], envir = envir)
-    }
-  }
   .nms <- Filter(function(.n) .udfModelLost(envir[[.n]], .meta[[.n]], envir), .nms)
   # one environment for each defining environment
   .new <- list()

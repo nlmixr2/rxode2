@@ -118,6 +118,34 @@ rxTest({
     .expectWritten(suppressMessages(f$fun()), 6)
   })
 
+  test_that("a variable set to NULL in a written model function stays NULL (#3163)", {
+    mk <- function() {
+      k <- 5
+      function() {
+        off <- 7
+        udfNull3163 <- function(a) {
+          if (is.null(off)) {
+            return(a + k)
+          }
+          a + k + off
+        }
+        ini({
+          t1 <- 2
+        })
+        model({
+          y <- udfNull3163(t1)
+        })
+      }
+    }
+    f <- suppressMessages(mk()())
+    .expectWritten(f, 14)
+    .fun <- f$fun
+    .w <- which(vapply(as.list(body(.fun)), function(l) identical(l, quote(off <- 7)), logical(1)))
+    expect_length(.w, 1L)
+    body(.fun)[[.w]] <- quote(off <- NULL)
+    expect_equal(.y(suppressMessages(.fun())), rep(7, 2))
+  })
+
   test_that("edits to a written model function count (#3163)", {
     mk <- function() {
       k <- 5
