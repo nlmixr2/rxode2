@@ -360,9 +360,10 @@ refSolve <- function(
     .ii <- rec$ii
     .u <- rep(0, .ns)
     .u[rec$cmt] <- 1
+    .on <- as.numeric(!.off)
     if (.ii == 0) {
       # constant infusion: stationary point of the system
-      .g <- function(x) .m$rhs(t, x, .covAt(t), Re(t)) + .u * .d$rate
+      .g <- function(x) (.m$rhs(t, x, .covAt(t), Re(t)) + .u * .d$rate) * .on
       .x <- start
       # approach it in time first so the reachable stationary point is found
       .x <- .int(function(s, z) .g(z), .x, 0, 2000, 1e-8, 1e-10)
@@ -394,16 +395,27 @@ refSolve <- function(
         }
         if (Re(.b) > Re(.a) || .b != .a) {
           .r <- .u * (.d$rate * .cnt((Re(.a) + Re(.b)) / 2))
-          x <- .int(function(s, z) .m$rhs(t, z, .covAt(t), Re(t)) + .r, x, .a, .b, rtol, atol)
+          x <- .int(function(s, z) (.m$rhs(t, z, .covAt(t), Re(t)) + .r) * .on, x, .a, .b, rtol, atol)
         }
       }
       x
     }
     .x <- start
-    for (.i in 1:3) {
-      .x <- .map(.x)
+    .ok <- FALSE
+    # Newton can land on an unreachable (negative) fixed point of a nonlinear
+    # model: give more doses first until it does not
+    for (.i in c(3, 30, 300, 3000)) {
+      for (.j in seq_len(.i)) {
+        .x <- .map(.x)
+      }
+      .z <- try(.refNewton(function(x) .map(x) - x, .x), silent = TRUE)
+      .ok <- !inherits(.z, "try-error") && all(Re(.z) >= -1e-9 * max(1, abs(Re(.z))) | Re(.x) < 0)
+      if (.ok) break
     }
-    .x <- .refNewton(function(x) .map(x) - x, .x)
+    if (!.ok) {
+      stop("reference: steady state did not converge")
+    }
+    .x <- .z
     .tails <- list()
     if (.D != 0) {
       .k <- 1L
@@ -524,7 +536,8 @@ refSolve <- function(
       .lag <- if (.rec$evid %in% c(1, 4) || modAsDose) .prop("alag", .rec$cmt, .rec$lagT, 0) else 0
       if (.rec$ss > 0) {
         .start <- if (.rec$ss == 2 || (.rec$ss == 1 && ssReset)) .y0 else y
-        .off[] <- FALSE
+        # a dose turns on only the compartment it goes into
+        .off[.rec$cmt] <- FALSE
         .s <- .steady(.rec, .now, .lag, .start)
         y <- if (.rec$ss == 2) y + .s$y else .s$y
         .inf <- .s$tails
@@ -566,6 +579,9 @@ refSolve <- function(
         .J[, .j] <- Re(g(.u) - g(.l)) / (2 * .h)
       }
     }
+    # a compartment that is off keeps its value
+    .z <- which(rowSums(abs(.J)) == 0)
+    .J[cbind(.z, .z)] <- 1
     .dx <- solve(.J, -.g0)
     x <- x + .dx
     .e <- .refNorm(.dx, x, 1e-11, 1e-12)
