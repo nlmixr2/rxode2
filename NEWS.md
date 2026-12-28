@@ -1356,6 +1356,9 @@
   when the model uses an R function that cannot be converted to C and is defined inside another function.  `rxToSE()`
   and `rxFromSE()` now look up the model's own functions first, as the parser does (#3163).
 
+- A model rebuilt from `ui$fun` (as nlmixr2 does before fitting) keeps the variables its own R functions read from outside
+  the model function.  Solving or fitting it failed with "object '...' not found" (#3163).
+
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
