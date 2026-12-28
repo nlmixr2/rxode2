@@ -6963,7 +6963,14 @@ void handleSS(int *neq,
         rateOff = -getDose(ind, ind->idose[infEixds]);
       } else if (isModeled) {
         // its sensitivities read this state too, before the reset below
-        if (_esOn()) rxMemAssign(fixed, ssRateY, yp, yp + neq[0]);
+        if (_esOn()) {
+          rxMemAssign(fixed, ssRateY, yp, yp + neq[0]);
+          // alag() moves the time rate() reads the state at (#2779)
+          if (_rxEsNParam > 0 && ind->cmt < _rxEsNState && _esDense(neq[0])) {
+            _esOnYTotal(id, xout, getAllTimes(ind, ind->idose[ind->ixds]), ssRateY.data(),
+                        ind->InfusionRate, ind->cmt, neq[0], ind->on[ind->cmt], ind);
+          }
+        }
         rateOn =getRate(ind, ind->id, ind->cmt, 0.0,
                         getAllTimes(ind, ind->idose[ind->ixds]), yp);
         rateOff = -rateOn;
