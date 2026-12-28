@@ -200,9 +200,8 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
               int ixds = ind->ixds;
               int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
               ind->idx  = -1 - trueIdx;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                          neq[1], ind);
+              _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                            ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
               istate    = 1;
               ind->ixds = ixds;
               ind->idx  = idx;

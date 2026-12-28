@@ -87,4 +87,37 @@ indLin(central) <- -vm*central/(km + central/v)/v
       )
     }
   })
+  test_that("indLin takes the model's own Jacobian while another compartment is off", {
+    # (a difference step of 6e-6 leaves the domain of sqrt(a))
+    .m <- rxode2(
+      "matExp()
+cmt(a)
+cmt(b)
+k_b_0 <- k
+indLin(a) <- -vm*sqrt(a)
+df(a)/dy(a) = -0.5*vm/sqrt(a)
+df(a)/dy(b) = 0
+df(b)/dy(a) = 0
+df(b)/dy(b) = -k"
+    )
+    .z <- 1e-6
+    .e <- data.frame(
+      time = c(0, 0, 0.05, 0.1, 0.15),
+      evid = c(1, 1, 2, 0, 0),
+      amt = c(.z, 1, 0, 0, 0),
+      cmt = c("a", "b", "-b", "a", "a")
+    )
+    for (.i in c("exprb", "exprb32")) {
+      .s <- rxSolve(
+        .m,
+        c(vm = 2 * sqrt(.z), k = 0.3),
+        .e,
+        method = "indLin",
+        indLinIteration = .i,
+        atol = 1e-12,
+        rtol = 1e-10
+      )
+      expect_equal(.s$a / .z, (1 - .s$time)^2, tolerance = 1e-8, info = .i)
+    }
+  })
 })

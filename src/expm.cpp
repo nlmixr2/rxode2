@@ -1158,7 +1158,12 @@ static inline void indLinCalcJac(int cSub, double tEval, const double *y,
 // converges to the same fixed point under any J) while exprb -- whose order
 // conditions assume J is exact -- lost four orders of accuracy and took sixty
 // times the steps.
-static void indLinForcingJacSym(int cSub, rx_solving_options *op, int neq,
+//
+// A switched-off compartment's row is zero in calc_jac (codegen.c cgJacOffRows),
+// ME() and IndF().  ME() also zeroes its column, calc_jac does not, and IndF()
+// reads the compartment as 0: its column of f' is zero.
+static void indLinForcingJacSym(int cSub, rx_solving_options *op,
+                                const rx_solving_options_ind *ind, int neq,
                                 double tcov, double tEval,
                                 const double *y, t_ME ME, arma::mat &Jf,
                                 arma::mat &Jfull, arma::mat &Amat) {
@@ -1167,6 +1172,8 @@ static void indLinForcingJacSym(int cSub, rx_solving_options *op, int neq,
   indLinCalcJac(cSub, tEval, y, Jfull.memptr(), neq, op);
   indLinME(ME, cSub, tcov, tEval, Amat.memptr(), y, neq, op);
   Jf = Jfull.t() - Amat;
+  if (ind == NULL || ind->on == NULL) return;
+  for (int j = 0; j < neq; ++j) if (ind->on[j] == 0) Jf.col(j).zeros();
 }
 
 static void indLinForcingJacFd(int cSub, rx_solving_options *op,
@@ -1192,15 +1199,6 @@ static void indLinForcingJacFd(int cSub, rx_solving_options *op,
   }
 }
 
-// Whether a state is switched off: calc_jac (codegen.c cgJacOffRows), ME() and
-// IndF() then zero its row, and ME() also its column, which calc_jac does not,
-// so calc_jac - A is not f'
-static inline bool indLinAnyOff(const rx_solving_options_ind *ind, int neq) {
-  if (ind == NULL || ind->on == NULL) return false;
-  for (int i = 0; i < neq; ++i) if (ind->on[i] == 0) return true;
-  return false;
-}
-
 // One entry point for the forcing Jacobian, so the source is chosen in exactly
 // one place.  Callers pass their own scratch; the symbolic path needs two extra
 // n-by-n matrices and the finite-difference path three n-vectors, and neither
@@ -1212,8 +1210,8 @@ static void indLinForcingJac(int cSub, rx_solving_options *op, rx_solving_option
                              arma::vec &fPlus, arma::vec &fMinus,
                              arma::mat &Jfull, arma::mat &Amat) {
   if (IndF == NULL) { Jf.zeros(neq, neq); return; }
-  if (indLinUseSymJac(op) && !indLinAnyOff(ind, neq)) {
-    indLinForcingJacSym(cSub, op, neq, tcov, tEval, y, ME, Jf, Jfull, Amat);
+  if (indLinUseSymJac(op)) {
+    indLinForcingJacSym(cSub, op, ind, neq, tcov, tEval, y, ME, Jf, Jfull, Amat);
     return;
   }
   indLinForcingJacFd(cSub, op, neq, tcov, tEval, y, IndF, Jf, yPert, fPlus, fMinus);
