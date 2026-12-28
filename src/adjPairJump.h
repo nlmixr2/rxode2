@@ -36,9 +36,9 @@ struct rxAdjJet {
     for (const std::vector<double> *x : {&g, &H, &T, &C}) for (double d : *x) if (d != 0.0) return false;
     return true;
   }
-  bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T; }
+  bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T && C == A.C; }
   bool finite() const {
-    for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (!R_FINITE(d)) return false;
+    for (const std::vector<double> *x : {&g, &H, &T, &C}) for (double d : *x) if (!R_FINITE(d)) return false;
     return R_FINITE(v);
   }
   rxAdjJet &add(double sc, const rxAdjJet &A) {
@@ -228,7 +228,14 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       if (A.g[pm(l)] != 0.0 || A.h(pm(l), a) != 0.0) return true;
       for (int b = 0; b < n; ++b) if (A.t(pm(l), a, b) != 0.0) return true;
     }
-    return false;
+    // (the fourth ones are summed over two contracted places)
+    return std::any_of(A.C.begin(), A.C.end(), [](double d) { return d != 0.0; });
+  }
+  // whether f() of c (eq: its equation) reads the time, by the model and the data, not by a value at a time: the
+  // flags row holds 8 for each way f() does, 1024 for each way the equation does (contracted expansions)
+  bool readsTime(int c, const double *H, bool eq) const {
+    const int v = (int)mod(7, c, H, 0.0).v;
+    return eq ? v >= 1024 : (v & 1023) >= 8;
   }
   // alag() of c as read for record i (own: for this one, if it was)
   template <class E> rxAdjJet lagOf(E &eng, int i, int c, int own = -1) {
@@ -248,8 +255,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if ((int)mod(7, c, H, 0.0).v & 2) bad = "an f() whose derivative in time is not written";
     if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
     const rxAdjJet r[3] = {mod(4, c, H, 0.0), mod(5, c, H, 0.0), mod(6, c, H, 0.0)};
-    if (rxAdjJet::weights() != NULL && !(r[0].v == 0.0 && r[0].flat()) && (etas(F) || etas(L) || etas(r[0])))
-      bad = contractedTime;
+    if (rxAdjJet::weights() != NULL && readsTime(c, H, false) &&
+        (etas(F) || etas(L) || etas(r[0]) || etas(r[1]) || etas(r[2]))) bad = contractedTime;
     return along(F, r, L);
   }
   // F + r_1 D + r_2 D^2 / 2 + r_3 D^3 / 6, D = L - L(now)
@@ -393,6 +400,11 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   template <class E> void read(E &eng) {
     rows(eng);
     none = bad;
+  }
+  // what weigh() left is of the pass before
+  void unweigh() {
+    for (rxAdjJet &A : W) A.C.clear();
+    noneCon = NULL;
   }
   // the modifiers once more, with the weights w of a contracted set (n x n over the parameters), known with the seeds
   template <class E> void weigh(E &eng, const double *w) {

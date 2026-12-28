@@ -140,6 +140,7 @@ struct lsAdjCon {
   // states as the companion is to read them.  bad: they are not this one's sets
   void begin(int nSet, bool rows, int nA, const std::vector<double> &A, std::vector<lsAdjSp::Sum> &sums, bool &bad) {
     sums.clear(); none = NULL;
+    std::fill(W.begin(), W.end(), 0.0); std::fill(Wp.begin(), Wp.end(), 0.0);
     on = rk4sAdj().pairCon > 0 && rows;
     if (!on) return;
     if (nSet != q + 2 + p) { on = false; bad = true; return; }

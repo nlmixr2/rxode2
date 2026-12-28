@@ -1335,7 +1335,7 @@
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
                 .rhs <- stats::setNames(mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)), .st)
-                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens))))
+                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens)), contract$over))
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
@@ -1954,7 +1954,13 @@
             for (m2 in m:.nh) {
               .G2 <- symengine::D(.G, .sym[[.ns + m2]])
               if (!.rxSEisZero(.G2)) {
-                .r4 <- .rxAdjModRow + (kd + 11L) * .rxAdjModStep + (i - 1L) * .nh^2L + (m - 1L) * .nh + m2 - 1L
+                .o4 <- (i - 1L) * .nh^2L + (m - 1L) * .nh + m2 - 1L
+                # (a larger one would be read as a row of the next kind)
+                if (.o4 >= .rxAdjModStep) {
+                  stop("a contracted second-order set: the fourth derivatives of the dosing modifier of '",
+                    st[i], "' have no row numbers with ", .nh, " directions", call. = FALSE)
+                }
+                .r4 <- .rxAdjModRow + (kd + 11L) * .rxAdjModStep + .o4
                 .second(.G2, "", .row = .r4, .us = .ns + m2:.nh)
               }
             }

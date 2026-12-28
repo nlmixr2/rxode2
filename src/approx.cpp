@@ -1734,12 +1734,32 @@ extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind
   return interp == 4 || rxCovSmooth(t, k, interp, rx, ind);
 }
 
+// 1 when parameter p is a covariate that changes in time for this subject: interpolated on a line or a spline (one
+// that is constant between records has no time derivative) and not the same on every record
+static double rxCovMoves(rx_solve *rx, rx_solving_options_ind *ind, int p) {
+  rx_solving_options *op = rx->op;
+  for (int k = 0; op->do_par_cov && ind->cov_ptr != NULL && k < op->ncov; ++k) {
+    if (op->par_cov[k] - 1 != p) continue;
+    const int interp = rxCovInterp(op, k), n = ind->n_all_times_orig;
+    if (interp != 0 && !rxIsSplineInterp(interp)) continue;
+    const double *y = ind->cov_ptr + (size_t)n * k;
+    double first = NA_REAL;
+    for (int i = 0; i < n; ++i) {
+      if (rxIsNA(y[i])) continue;
+      if (rxIsNA(first)) first = y[i];
+      else if (y[i] != first) return 1.0;
+    }
+  }
+  return 0.0;
+}
+
 // The covariate that is parameter p, for the time rows of an adjoint expansion (rxCovSlope(cov, n) in a model): order
 // 0:
 // whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f()
 // reads
 // it (a dose that keeps the covariates of its record does not see them move)
 static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
+  if (order >= 30) return order == 30 && rx->addlKeepsCov ? 0.0 : rxCovMoves(rx, &(rx->subjects[id]), p);
   if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;
   if (order > 10) return _rxCovSlopeP(tt, id, rx, idxIn, p, order - 10);
   for (int k = 0; k < rx->op->ncov; ++k)

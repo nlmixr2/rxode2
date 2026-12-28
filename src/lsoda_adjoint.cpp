@@ -898,7 +898,7 @@ struct lsAdjSp {
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
     const int kind = j / RXADJ_MSTEP;
-    if (kind > 11) return kind > 15 || j % RXADJ_MSTEP >= nB * As.h2Nh * As.h2Nh || q[1] < nB || q[2] < q[1] ||
+    if (kind > 11) return kind > 15 || j % RXADJ_MSTEP >= (int64_t)nB * As.h2Nh * As.h2Nh || q[1] < nB || q[2] < q[1] ||
       q[2] >= nB + As.h2Nh || q[3] < 0;
     return j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < (kind == 9 ? 0 : nB) || q[2] < q[1] ||
       q[2] >= nB + As.h2Nh || q[3] < 0;

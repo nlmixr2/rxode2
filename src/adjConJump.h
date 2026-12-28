@@ -160,7 +160,7 @@ template <class Rule, class E> struct lsAdjConJump {
       }
     }
     own(y);
-    if (etas && std::any_of(ft.begin(), ft.end(), [](double d) { return d != 0.0; }))
+    for (int s = 0; etas && s < n; ++s) if (!off[s] && R.readsTime(C.st[s], S.H.data(), true))
       R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
     inputs(post);
     if (etas) third(y, post);
@@ -349,6 +349,7 @@ template <class Rule, class E> struct lsAdjConJump {
 // states once more, which were read with the solve's own contracted states.  false: that refused the subject
 template <class Rule, class E, class F>
 static bool lsConWeigh(const lsAdjCon &con, Rule &prj, E &eng, F &&again) {
+  prj.unweigh();
   if (!con.on || con.none != NULL || prj.jl.R.empty() || prj.jl.bad != NULL) return true;
   prj.weigh(eng, con.Wp.data());
   return prj.jl.P.empty() || !prj.etaMoves() || again();
@@ -370,6 +371,6 @@ static void lsConFinish(const lsAdjCon &con, Rule &prj, const std::vector<double
     prj.finish(to[k]);
     if ((int)k >= con.nRow((int)to.size())) std::fill_n(to[k], npr, NA_REAL);
   }
-  if (con.on) prj.fail(con.none, to[con.q + 1]);
+  if (con.on) prj.fail(con.none != NULL ? con.none : prj.noneCon, to[con.q + 1]);
 }
 #endif
