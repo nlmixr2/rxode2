@@ -79,10 +79,18 @@
 
 #' The variables that the derivatives of the linCmt() parameters depend on
 #'
+#' `first(wt)` and `last(wt)` are the same at every record, so they are no dependency on `wt`.
+#'
 #' @param mv model variables
 #' @return as `.rxLinCmtDepends()`
 #' @noRd
 .rxLinSlopeDepends <- function(mv) {
+  mv$model["normModel"] <- gsub(
+    "(?<![A-Za-z0-9_.])(first|last)0?\\([A-Za-z0-9_.]+\\)",
+    "1",
+    mv$model["normModel"],
+    perl = TRUE
+  )
   .rxLinCmtDepends(mv, grep(paste0("^", .rxLinSlopePre), mv$slhs, value = TRUE))
 }
 
