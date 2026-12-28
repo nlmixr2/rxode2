@@ -67,8 +67,8 @@
   any(c("t", "rx_time_pk", .rxSEres(rxState(model)), hist) %in% .fs)
 }
 
-# The expression `e` with the ifelse() calls of condition `cond` replaced by their branch `yes`; sums lose a 0, and parentheses go
-# (deparse() writes the ones that are needed).
+# The expression `e` with the ifelse() calls of condition `cond` replaced by their branch `yes`.  Sums lose a 0, and
+# parentheses go: deparse() writes the ones that are needed.
 .rxIfelsePick <- function(e, cond, yes) {
   if (!is.call(e)) {
     return(e)
