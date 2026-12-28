@@ -321,7 +321,8 @@ static inline void scCgWriteFn(void) {
           "  if (_ch == NULL) {\n");
   _ckBodyAt = sbOut.o - (int)strlen("  if (_ch == NULL) {\n");
   for (int j = 0; j < _scNKey; ++j) {
-    sAppend(&sbOut, "    _kind = (_pk == NULL) ? 2 : _pk[%d];\n", _scKeyPar[j]);
+    // (a caller's private parameters, past those of the solve, have no kind)
+    sAppend(&sbOut, "    _kind = (_pk == NULL || %d >= _solveData->npars) ? 2 : _pk[%d];\n", _scKeyPar[j], _scKeyPar[j]);
     if (!scCovKeyEnabled()) sAppend(&sbOut, "    if (_kind == 1) _kind = 2;\n");
     sAppend(&sbOut, "    _sc[%d] = (_kind == 1) ? 1.0 : (_kind == 2) ? -1.0 : 0.0;\n"
             "    if (_kind == 1) _nKey++;\n", _scNKey + j);
