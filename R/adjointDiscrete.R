@@ -2958,7 +2958,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`,
 #'   with a warning that says why.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
-#'   Hessian (one call per stage).
+#'   Hessian (one call per stage).  `contract` (`"liblsodaadj"`, with `all` and `jac$blk`, whose last block is the
+#'   state of `.rxAdjointExpand(contract = )`): the rows of a contracted second-order set; per subject (a column) the
+#'   q x q matrix that its weights are half the inverse of.  The sets are then those of `src/adjContract.h`.
 #' @param passes optional K-set route: a list of backward passes over ONE
 #'   forward solve, each a list of cover sets (each as `cover`);
 #'   `pairs$set = c(pass, set)` (0-based, default `c(0, 0)`) runs the pairs on
@@ -3231,8 +3233,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   if (!is.null(jac$blk)) {
     .blk <- as.matrix(jac$blk)
     storage.mode(.blk) <- "integer"
-    .Call(`_rxode2_rxAdjBlkSet`, .blk, PACKAGE = "rxode2")
-    on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, PACKAGE = "rxode2"), add = TRUE)
+    .con <- pairs$contract
+    if (!is.null(.con)) {
+      .con <- as.matrix(.con)
+      storage.mode(.con) <- "double"
+    }
+    .Call(`_rxode2_rxAdjBlkSet`, .blk, .con, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
   }
   .flat <- function(l) as.double(unlist(lapply(l, function(m) as.vector(t(m)))))
   if (!is.null(passes)) {

@@ -515,7 +515,11 @@
 # separate from the first-order one?
 .rxSensMap2After <- function(m2, states, sensParams) {
   .q <- unique(m2$q)
-  .key <- vapply(split(m2, seq_len(nrow(m2))), function(.x) paste(.x$state, paste(sort(c(.x$p, .x$q)), collapse = " ")), "")
+  .key <- vapply(
+    split(m2, seq_len(nrow(m2))),
+    function(.x) paste(.x$state, paste(sort(c(.x$p, .x$q)), collapse = " ")),
+    ""
+  )
   min(m2$sensCmt) > length(states) * (1L + length(sensParams)) + 1L &&
     all(.q %in% sensParams) &&
     !anyDuplicated(.key) &&

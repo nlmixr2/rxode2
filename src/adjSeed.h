@@ -1229,6 +1229,10 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
   }
   return 0;
 }
+// a contracted second-order set of the fixed covers (pairs$contract): per subject the q x q matrix that its weights are
+// half the inverse of
+static std::vector<double> _rxAdjKFixCon; static int _rxAdjKFixQ = 0;
+extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1247,6 +1251,11 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
   rxAdjKFixCopyCovers(pass, K, off, nObs, nBase, tot, cover);
   *pairSet = _rxAdjKFixPairSet[pass];
+  const size_t q = _rxAdjKFixQ;
+  if (q > 0) {
+    if (_rxAdjKFixCon.size() != q * q * nsub) return -1;
+    rxode2AdjXComb((int)q, (int)q + 1, (int)q, &_rxAdjKFixCon[q * q * cSub]);
+  }
   if (outSeed && *pairSet == -2) return rxAdjKFixCopyAllSeeds(pass, K, off, nObs, tot, outSeed) < 0 ? -1 : K;
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
@@ -1366,13 +1375,20 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   return R_NilValue;
 }
 // the declared blocks of the base states (nBlk x nBase, -1: no copy) for .rxAdjointSeeded(jac = list(blk = )), after its
-// pairs; NULL clears them
-extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS) {
+// pairs; NULL clears them.  conS: NULL, or the matrices of a contracted second-order set (q q x subjects)
+extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS, SEXP conS) {
+  _rxAdjKFixCon.clear(); _rxAdjKFixQ = 0;
   if (Rf_isNull(blkS)) { rxode2AdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 3); return R_NilValue; }
   const int nBlk = Rf_nrows(blkS), nBase = Rf_ncols(blkS), *t = INTEGER(blkS);
   std::vector<int> tan((size_t)nBlk * nBase);
   for (int b = 0; b < nBlk; ++b) for (int c = 0; c < nBase; ++c) tan[(size_t)b * nBase + c] = t[b + c * nBlk];
   rxode2AdjPairSet(tan.data(), NULL, NULL, nBlk, nBase, nBase, 0, 0, 3);
+  if (Rf_isNull(conS)) return R_NilValue;
+  const int q = (int)(sqrt((double)Rf_nrows(conS)) + 0.5);
+  if (q < 1 || q * q != Rf_nrows(conS)) Rf_error("bad matrices of a contracted set");
+  rxMemAssign(adjointSweep, _rxAdjKFixCon, REAL(conS), REAL(conS) + Rf_xlength(conS));
+  _rxAdjKFixQ = q;
+  rxode2AdjPairSet(NULL, NULL, NULL, q, nBase, 0, 0, 0, 4);
   return R_NilValue;
 }
 // The R-level pair hook asks for output seeds only (no pair directions, hess = 2, outputs present)

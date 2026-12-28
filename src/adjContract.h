@@ -27,7 +27,7 @@ struct lsAdjCon {
   std::vector<Ent> ex, es, eg;       // second derivatives of the rows of x, of S_l (row l n + i), of s
   std::vector<Ent> jg, hg, ig;       // first derivatives of s' (over base states; over the parameters), of s(0)
   std::vector<double> W;             // q x q
-  std::vector<double> m0, al, a4, XS, YS, G, N, U, F, X4, X;
+  std::vector<double> m0, al, a4, XS, YS, G, N, U, F, X4, X, cs;
   int nSet() const { return q + 2 + p; }
   int xAt(int i) const { return st[i]; }
   int tanAt(int l, int i) const { return st[(size_t)(1 + l) * n + i]; }
@@ -50,7 +50,7 @@ struct lsAdjCon {
     rxMemAssign(adjointSweep, G, nr, 0.0); rxMemAssign(adjointSweep, N, nr, 0.0);
     rxMemAssign(adjointSweep, U, (size_t)n * nd, 0.0); rxMemAssign(adjointSweep, F, (size_t)n * nd, 0.0);
     rxMemAssign(adjointSweep, X4, nd * nd, 0.0); rxMemAssign(adjointSweep, X, nd * nd, 0.0);
-    rxMemAssign(adjointSweep, W, (size_t)q * q, 0.0);
+    rxMemAssign(adjointSweep, W, (size_t)q * q, 0.0); rxMemAssign(adjointSweep, cs, (size_t)(2 * q + 2) * n, 0.0);
     return on = true;
   }
   // the entries by kind.  Those of S_l over another tangent repeat f'' (they are formed from M)
@@ -122,9 +122,10 @@ struct lsAdjCon {
   // G = A Z, A by its cells
   template <int ND> void timesZ(const std::vector<double> &A) {
     const int nd = ND > 0 ? ND : pr->ndp;
-    std::fill(G.begin(), G.end(), 0.0);
+    double *G0 = G.data();
+    std::fill_n(G0, G.size(), 0.0);
     auto one = [&](int u, int r, double m) {
-      double *g = &G[(size_t)u * nd];
+      double *g = G0 + (size_t)u * nd;
       if (r < n) add(g, m, Z(r), nd); else pr->addSparse(g, m, varOf(r), nd);
     };
     for (size_t c = 0; c < cell.size(); ++c) {
@@ -156,15 +157,13 @@ struct lsAdjCon {
       for (int k = 0; k < q; ++k) add(&YS[((size_t)k * n + i) * nd], W[(size_t)k * q + l], x, nd);
     }
   }
-  static void cellsAdd(std::vector<double> &A, const std::vector<Ent> &E, const double *H, const std::vector<double> &w,
-                       size_t w0 = 0) {
-    for (const Ent &e : E) A[e.c] += w[w0 + e.i] * H[e.k];
+  static void cellsAdd(std::vector<double> &A, const std::vector<Ent> &E, const double *H, const double *w) {
+    for (const Ent &e : E) A[e.c] += w[e.i] * H[e.k];
   }
-  // val(k, c): the costate of set k on the base state c (0 for c < 0)
-  template <class Vf> std::vector<double> costate(Vf &&val, int k, int b) const {
-    std::vector<double> v(n, 0.0);
-    for (int i = 0; i < n; ++i) if (st[(size_t)b * n + i] >= 0) v[i] = val(k, st[(size_t)b * n + i]);
-    return v;
+  // the costates of set k on the blocks [b0, b1), one after another; val(k, c): that on the base state c
+  template <class Vf> const double *costate(Vf &&val, int k, int b0, int b1) {
+    for (int i = b0 * n; i < b1 * n; ++i) cs[i - b0 * n] = st[i] >= 0 ? val(k, st[i]) : 0.0;
+    return cs.data();
   }
   int setOf(int a) const { return a < q ? a : a + 2; }
   // C_a'F_b: C the costates of x in the directions' sets
@@ -185,20 +184,17 @@ struct lsAdjCon {
     const int nd = ND > 0 ? ND : pr->ndp;
     second<ND>();
     std::fill(m0.begin(), m0.end(), 0.0); std::fill(a4.begin(), a4.end(), 0.0); std::fill(X4.begin(), X4.end(), 0.0);
-    cellsAdd(m0, ex, H, costate(val, q, 0));
-    cellsAdd(a4, ex, H, costate(val, q + 1, 0));
-    cellsAdd(a4, eg, H, costate(val, q + 1, 1 + q + p));
-    std::vector<double> w((size_t)q * n, 0.0), wr(w);
-    for (int l = 0; l < q; ++l) {
-      const std::vector<double> a = costate(val, l, 1 + l), b = costate(val, q + 1, 1 + l);
-      std::copy(a.begin(), a.end(), w.begin() + (size_t)l * n); std::copy(b.begin(), b.end(), wr.begin() + (size_t)l * n);
-    }
-    cellsAdd(a4, es, H, wr);
+    cellsAdd(m0, ex, H, costate(val, q, 0, 1));
+    const double *w = costate(val, q + 1, 0, 1 + q);
+    cellsAdd(a4, ex, H, w); cellsAdd(a4, es, H, w + n);
+    cellsAdd(a4, eg, H, costate(val, q + 1, 1 + q + p, 2 + q + p));
+    for (int u = 0; u < n; ++u) std::copy_n(Z(u), nd, &U[(size_t)u * nd]);
     size_t e = 0;
     for (int l = 0; l < q; ++l) {
       std::fill(al.begin(), al.end(), 0.0);
-      cellsAdd(al, ex, H, costate(val, l, 0));
-      for (; e < es.size() && es[e].i < (l + 1) * n; ++e) al[es[e].c] += w[es[e].i] * H[es[e].k];
+      cellsAdd(al, ex, H, costate(val, l, 0, 1));
+      const double *wl = costate(val, l, 1 + l, 2 + l);
+      for (; e < es.size() && es[e].i < (l + 1) * n; ++e) al[es[e].c] += wl[es[e].i - l * n] * H[es[e].k];
       timesZ<ND>(al);
       timesX<ND>(&XS[(size_t)l * n * nd]);
       std::fill(X.begin(), X.end(), 0.0);
@@ -220,8 +216,6 @@ struct lsAdjCon {
   }
   // O += Z'(G / 2 + h N)
   template <int ND> void outerZ(double *O, double h) {
-    const int nd = ND > 0 ? ND : pr->ndp;
-    for (int u = 0; u < n; ++u) std::copy_n(Z(u), nd, &U[(size_t)u * nd]);
     outer<ND>(O, U.data(), 0.5, h);
     outerPar<ND>(O, h);
   }
