@@ -22,24 +22,49 @@
 #include <cmath>
 #include <cfloat>
 #include <algorithm>
+#include <utility>
 #include "../inst/include/rxMemAlloc.h"
+#include "../inst/include/rxTls.h"
 #include "../inst/include/rxode2.h"
 #include "rxLsodaLay.h"
 #include "cross.h"
 
-class rxSensBlk {
+// The vectors of one block system
+struct rxSensBlkBuf {
+  std::vector<double> J;      // f_y, n x n by row
+  std::vector<double> C;      // N x n, the rows of the sensitivity states
+  std::vector<double> stage;  // the stepper's right-hand sides of one block
+  std::vector<double> work, unit;
+};
+
+// This thread's vectors that no block system uses now.  A stepper lives for one interval, so its vectors are kept
+// for the next; one that starts while another lives (a steady state) gets others.
+inline std::vector<rxSensBlkBuf> &rxSensBlkFree(void) {
+  RX_TLS_OBJ(static, std::vector<rxSensBlkBuf>, pool);
+  return pool;
+}
+
+class rxSensBlk : public rxSensBlkBuf {
 public:
   int n;                   // the plain states; 0: not a block system
   int N;                   // all states of the solve
-  std::vector<double> J;   // f_y, n x n by row
-  std::vector<double> C;   // N x n, the rows of the sensitivity states
 
   rxSensBlk() : n(0), N(0) {}
+  ~rxSensBlk() {
+    if (N > 0) rxSensBlkFree().push_back(std::move(buf()));
+  }
+  rxSensBlk(const rxSensBlk &) = delete;
+  rxSensBlk &operator=(const rxSensBlk &) = delete;
 
   // L: the model's layout, neq the states solved (they can stop before the model's last block)
   bool setup(const rxLsodaLay &L, int neq) {
     n = 0;
     if (L.npair < 0 || L.n <= 0 || neq <= L.n || neq > L.off[L.nb]) return false;
+    std::vector<rxSensBlkBuf> &pool = rxSensBlkFree();
+    if (N == 0 && !pool.empty()) {
+      buf() = std::move(pool.back());
+      pool.pop_back();
+    }
     lay = L;
     n = L.n;
     N = neq;
@@ -114,7 +139,7 @@ public:
 
 private:
   rxLsodaLay lay;
-  std::vector<double> work, unit;
+  rxSensBlkBuf &buf() { return *this; }
   bool haveF0 = false;  // dydt() at x is in work (diff())
 
   // row r (of block b, whose pairs start at p) of the couplings times z

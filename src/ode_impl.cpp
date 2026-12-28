@@ -1188,7 +1188,7 @@ void OdeRosenbrock::solve_stage (double **LU, int *p, double *b, int n, double d
         return;
     }
     const int m = rosBlk_->n;
-    std::vector<double> &w = wBlk_;
+    std::vector<double> &w = rosBlk_->stage;
     rxMemResize(sensBlkWork, w, m);
     std::copy(b, b + n, out);
     rosBlk_->solve(out, gam*dt, [&](double *v) {
@@ -1335,10 +1335,11 @@ void OdeNewton::solve_LU_(double **LU, int *p, double *b, int n, double *out) {
         return;
     }
     const int m = blk_->n*nkBlk_;
-    rxMemResize(sensBlkWork, vBlk_, 2*m);
-    double *w = &vBlk_[m];
+    std::vector<double> &vw = blk_->stage;
+    rxMemResize(sensBlkWork, vw, 2*m);
+    double *w = &vw[m];
     std::copy(b, b + n, out);
-    blk_->solveStages(out, nkBlk_, vBlk_.data(), [&](double *v) {
+    blk_->solveStages(out, nkBlk_, vw.data(), [&](double *v) {
         std::copy(v, v + m, w);
         ode_solve_LU(LU, p, w, m, v);
     });

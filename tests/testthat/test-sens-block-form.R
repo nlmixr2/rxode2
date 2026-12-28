@@ -66,6 +66,9 @@ rxTest({
       expect_false(.is("w = max(rx__sens_a_BY_k__, 0)", .a, sprintf("d/dt(rx__sens_a_BY_k__) = -k*%s - a", .x)))
     }
     expect_true(.is(.a, .s, "w = exp(rx__sens_a_BY_k__)", "z = abs(w) + (rx__sens_a_BY_k__ > 0)"))
+    # another derivative at negative states; equations without a value there are no matter
+    expect_false(.is("d/dt(a) = -k*abs(a)", "d/dt(rx__sens_a_BY_k__) = -k*rx__sens_a_BY_k__ - abs(a)"))
+    expect_true(.is(rxNorm(rxode2("d/dt(x) = -k*abs(x)*log(x)", calcSens = "k"))))
     # the same comparison written in three ways
     expect_true(.is(
       "d/dt(a) = -k*a*(t > 50)",

@@ -7,8 +7,6 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include <vector>
-
 #include "ode_linalg.h"
 #include "../sensBlock.h"
 
@@ -77,7 +75,6 @@ class OdeNewton {
         //!forward-sensitivity system of the model, or NULL
         rxSensBlk *blk_ = NULL;
         int nkBlk_ = 1;
-        std::vector<double> vBlk_;
         //!evaluates the function being zeroed
         /*!
         \param[in] x current values of system

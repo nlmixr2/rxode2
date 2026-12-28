@@ -56,7 +56,6 @@ class OdeRosenbrock {
     private:
         //number of stages
         int nk_;
-        std::vector<double> wBlk_;
 };
 
 } // namespace ode

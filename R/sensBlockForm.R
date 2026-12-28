@@ -54,8 +54,14 @@
 #' @noRd
 .rxSensBlockFormSides <- function(st, state, lay, branch, range) {
   .seen <- new.env(parent = emptyenv())
-  .at <- function(flip) .rxSensBlockFormAt(st, state, lay, list(branch = branch, flip = flip, seen = .seen), range)
+  .at <- function(flip, sign = 1) {
+    .rxSensBlockFormAt(st, state, lay, list(branch = branch, flip = flip, seen = .seen, sign = sign), range)
+  }
   .ok <- .at(character(0))
+  # with negative states, unless the equations have no value there (log(x), x^1.5)
+  if (isTRUE(.ok) && isFALSE(.at(character(0), -1))) {
+    return(FALSE)
+  }
   .key <- sort(ls(.seen, all.names = TRUE))
   for (.flip in .rxSensBlockFlips(length(.key))) {
     if (!isTRUE(.ok)) {
@@ -79,7 +85,8 @@
 #' @param lay layout of the states
 #' @param side list: `branch`, the branch each `if` and `ifelse()` takes, by its
 #'   number; `flip`, the keys of the comparisons that are taken the other way
-#'   round; and `seen`, an environment that receives the keys of all of them
+#'   round; `seen`, an environment that receives the keys of all of them; and
+#'   `sign`, that of the states
 #' @param range range of the values
 #' @return logical; `NA` when an equation has no finite value there
 #' @noRd
@@ -90,13 +97,13 @@
   .block <- rep(seq_len(.nb), diff(lay$off))
   .row <- lay$row + 1L
   .d <- 1e-4
-  .y <- .rxSensBlockNum(seq_len(.ns), range)
+  .y <- side$sign * .rxSensBlockNum(seq_len(.ns), range)
   .u <- .rxSensBlockNum(.ns + seq_len(.n), c(0.5, 1.5))
   # columns: the point, the point with other sensitivities, and per sensitivity block +- along its states and
   # +- along the plain states it has a row for
   .x <- matrix(.y, .ns, 2L + 4L * (.nb - 1L))
   .sens <- seq_len(.ns) > .n
-  .x[.sens, 2L] <- .rxSensBlockNum(2L * .ns + which(.sens), range)
+  .x[.sens, 2L] <- side$sign * .rxSensBlockNum(2L * .ns + which(.sens), range)
   .col <- function(b, k) 2L + 4L * (b - 2L) + k
   for (.b in seq_len(.nb)[-1L]) {
     .r <- which(.block == .b)
