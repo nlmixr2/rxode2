@@ -571,6 +571,9 @@
 #'   * `"na"` -- no interpolation, simply put `NA` for the
 #'   interpolated `keep` covariates.
 #'
+#'   The rows a `tte()` simulation adds take a data value: the next one
+#'   with `"nocb"`, otherwise the last one at or before their time.
+#'
 #'
 #' @param addCov A boolean indicating if covariates should be added
 #'     to the output matrix or data frame. By default this is
@@ -3813,6 +3816,12 @@ rxSolve.nlmixr2FitData <- function(
   if (is.null(.lst$events)) {
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
+  }
+  # the ui keeps the tte() options the compiled simulation model lacks
+  .ui <- object$finalUi
+  if (.rxTteHas(.ui)) {
+    .lst <- .rxTtePrepareSolve(rxUiDecompress(.ui), .lst)
+    on.exit(.Call(`_rxode2_rxTteSetup`, NULL), add = TRUE)
   }
   do.call("rxSolve", .lst)
 }

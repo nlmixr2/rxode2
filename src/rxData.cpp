@@ -48,6 +48,7 @@
 #include "rxode2_df.h"
 #include "rxProtect.h"
 #include "rxLsodaLay.h"
+#include "tte.h"
 #include "../inst/include/rxMemoryCalc.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
@@ -3869,6 +3870,17 @@ extern "C" double get_fkeep(int col, int fid, rx_solving_options_ind *ind, int i
     return val;
   }
   return ind->par_ptr[idx-1];
+}
+
+// The keep value of sorted record i of a subject whose records start at `fid`
+extern "C" double get_fkeepRec(int col, rx_solving_options_ind *ind, int fid, int i) {
+  double val;
+  if (_keepCovIdx[col] == 0 &&
+      rxTteKeepValue(ind, _keepCovPtrs[col] + fid, i,
+                     getRxSolve_()->op->keep_interp == 0, &val)) {
+    return val;
+  }
+  return get_fkeep(col, fid, ind, i);
 }
 
 extern "C" int get_fkeepType(int col) {
