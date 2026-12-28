@@ -1783,6 +1783,16 @@
 
 ### Event tables
 
+- `etTrans()` accepts its own output for a model with `mtime()`.  It adds a record per model time (`EVID` 10-99 with a
+  missing `AMT`), and a plain data frame of its output was then refused with "'amt' value NA for dose event".  These
+  records are now replaced by those of the model being solved (nlmixr2/nlmixr2est#1066).
+
+- A table made by `etTrans(allTimeVar = TRUE)` kept no record of which infusion stop belongs to which start (and of the
+  other row links) when it was solved, so overlapping infusions of one rate could run for the wrong time with `f()`.
+
+- `etTrans()` keeps `CENS` and `LIMIT` of data without a `DV` column, such as its own output with `DV` dropped.  Every
+  `DV` was read as missing, so the censoring was discarded with a warning (nlmixr2/nlmixr2est#1908).
+
 - Overlapping infusions of one rate keep their own stops when translated data is translated again.  `etTrans()` says
   which stop belongs to which start in the `rxInfPair` attribute, which a plain data frame of its output (as a
   nlmixr2est fit solves) loses, so the stops were paired first-in-first-out: with `f()`, or a lagged steady state, the
@@ -1790,6 +1800,7 @@
   its own start is.  Counts that no longer fit, because infusions were removed or moved in the translated data, warn and
   pair as before.  The `etTrans()` golden snapshots of the 48 `nmtest` cases with recorded pairs changed in that `II`
   only (nlmixr2/nlmixr2est#2482).
+
 - `etTrans()` reads a `NaN` DV and a `NaN` AMT on an EVID 0 record as it reads
   them everywhere else, which is also how nlmixr2est 7.2.1's `.nmObsRows()` reads
   them: a `NaN` DV is a value, so a record with one and a nonzero AMT stays an
@@ -2663,6 +2674,10 @@
   reset no longer hands its rate to the stop of a later steady-state infusion
   into the same compartment; that stop removed the cancelled infusion's rate
   and left the compartment at a wrong, often negative, rate (#2753).
+- `rxSolve(ssMethod = "anderson")` (the default) now reaches the steady state of a
+  slowly eliminated model with forward-sensitivity states (`calcSens`, `calcSens2`,
+  `calcSens3`); the acceleration gave up there, so the sensitivities stopped short
+  of their steady state or ran into `maxSS` (#2684).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
