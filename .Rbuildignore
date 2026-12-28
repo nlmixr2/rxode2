@@ -173,3 +173,4 @@ tests/testthat/test-lincmt-parse.R
 ^tests/ci-core\.txt$
 ^tests/ci-timings\.csv$
 ^\.ccache$
+^tests/reference$
