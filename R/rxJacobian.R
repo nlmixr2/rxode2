@@ -165,7 +165,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .l <- eval(parse(text = .jac[.k, "line"]))
       rxTick()
       if (.jac[.k, 1L] %in% sens) {
-        .g <- .rxJacZeroTerms(.l, sens)
+        .g <- .rxJacZeroTerms(.l, sens, unique(.y))
         if (!is.null(.g)) .guard[[.k]] <<- .g
       }
       as.character(.l)
@@ -204,10 +204,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'
 #' @param e symengine expression
 #' @param sens names of the sensitivity states in `e`
+#' @param states names of the states of the model's own, as in `e`
 #' @return `NULL` when no term needs it; else a list with the `term`s (text) and
 #'   for each the condition `zero` under which it is 0 (`""`: none)
 #' @noRd
-.rxJacZeroTerms <- function(e, sens) {
+.rxJacZeroTerms <- function(e, sens, states) {
   .syms <- function(x) vapply(symengine::free_symbols(x), as.character, "")
   if (!inherits(e, "Basic") || !any(.syms(e) %in% sens)) {
     return(NULL)
@@ -230,6 +231,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     list(x)
   }
+  # an infinite derivative of a finite f: a fractional or symbolic power, a log
+  .canBlow <- function(x) {
+    .type <- symengine::get_type(x)
+    if (.type %in% c("Symbol", "Integer", "Rational", "RealDouble", "Constant")) {
+      return(FALSE)
+    }
+    .a <- as.list(symengine::get_args(x))
+    # a whole exponent, also written -2.0 (Rx_pow_di()), is a pole of f itself
+    .pow <- if (.type == "Pow") suppressWarnings(as.numeric(as.character(.a[[2L]]))) else 0
+    if ((is.na(.pow) || .pow != round(.pow)) && any(.syms(.a[[1L]]) %in% states)) {
+      return(TRUE)
+    }
+    (.type == "Log" && any(.syms(x) %in% states)) || any(vapply(.a, .canBlow, NA))
+  }
   .term <- .split(e)
   .zero <- vapply(
     .term,
@@ -245,8 +260,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
         },
         NA
       )
-      # a coefficient that reads no state cannot be infinite where dydt() is not
-      if (!any(.isSens) || all(.isSens) || length(unlist(lapply(.a[!.isSens], .syms))) == 0L) {
+      # other coefficients (rational in the states) are finite where dydt() is
+      if (!any(.isSens) || !any(vapply(.a[!.isSens], .canBlow, NA))) {
         return("")
       }
       .s <- vapply(.a[.isSens], function(a) .syms(a)[1L], "")

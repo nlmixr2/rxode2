@@ -61,7 +61,9 @@ rxTest({
 
   test_that("the solve takes the block model also where its lines branch on a zero sensitivity", {
     # the branches must not send the model back to the whole Jacobian
-    .m <- rxode2("d/dt(c) = -vm*c/(km + c); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
+    .rational <- rxode2("d/dt(c) = -vm*c/(km + c); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
+    expect_false(grepl("ifelse(", .rxJacStateModel(.rational)$code, fixed = TRUE))
+    .m <- rxode2("d/dt(c) = -vm*c^1.5/(km + c^1.5); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
     .j <- .rxJacStateModel(.m)
     expect_match(.j$code, "ifelse(", fixed = TRUE)
     expect_true(.rxJacPlainOnly(.j$obj))
