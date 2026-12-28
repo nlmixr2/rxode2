@@ -7,8 +7,8 @@
 #' have the form those names stand for is checked on the equations themselves
 #' (`.rxSensBlockForm()`), so adjoint quadratures, a user's states with such
 #' names, or plain states that read a sensitivity keep the whole Jacobian.
-#' This is the only place that decides: a model with the plain states'
-#' Jacobian says so in its own model variables (`trans["jac"]` is `"plain"`).
+#' This is the only place that decides: a model with the block Jacobian says so
+#' in its own model variables (`trans["jac"]` is `"coupled"`).
 #'
 #' @param object rxode2 model
 #' @return logical
@@ -35,20 +35,7 @@
 #' @return logical; `FALSE` when `.rxJacStateModel()` has to write them
 #' @noRd
 .rxJacReady <- function(object) {
-  switch(rxModelVars(object)$trans[["jac"]], fulluser = TRUE, plain = .rxJacPlainOnly(object), FALSE)
-}
-
-#' Text of a model without the lines that read or set a sensitivity state
-#'
-#' The plain states' equations do not depend on them.
-#'
-#' @param text normalized model text, one statement per line
-#' @return the text; the openings of `if` blocks stay
-#' @noRd
-.rxJacDropSens <- function(text) {
-  .line <- strsplit(text, "\n", fixed = TRUE)[[1]]
-  .drop <- grepl("rx__sens_", .line, fixed = TRUE) & !grepl("[{}]", .line)
-  paste0(paste(.line[!.drop], collapse = "\n"), "\n")
+  switch(rxModelVars(object)$trans[["jac"]], fulluser = TRUE, coupled = .rxJacPlainOnly(object), FALSE)
 }
 
 #' Text of a model without the Jacobian lines `.rxJacStateModel()` wrote

@@ -94,7 +94,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxJacobian <- function(model, vars = TRUE) {
+.rxJacobian <- function(model, vars = TRUE, by = NULL) {
   .rxInjectMatExpOdes(model)
   if (rxIs(vars, "logical")) {
     if (vars) {
@@ -123,6 +123,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
       c(rxStateOde(model), vars),
       1L
     )
+  }
+  if (!is.null(by)) {
+    .jac <- .jac[.jac[, 2L] %in% by, , drop = FALSE]
   }
   assign("..vars", .pars, envir = model)
   ## .malert("calculate jacobian")

@@ -385,7 +385,7 @@ NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
   const double N = (double) neq, n = (double) nPlain;
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("sensBlkWork") = nc * 2.0 * sizeof(double) *
-                               (n * n + N * n + 5.0 * N + 9.0 * n));
+                               (N * n + 1.0 * N + 10.0 * n));
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers

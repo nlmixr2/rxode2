@@ -164,7 +164,7 @@ private:
                time_type dt, size_t n) {
     deriv_func(x, m_dxdt, t);
     if (m_blk != NULL) {
-      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t,
+      m_blk->eval(jacobi_func.calc_jac, jacobi_func.neq, t,
                   const_cast<double*>(&x[0]), jacobi_func.ind, true);
       for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
     } else {

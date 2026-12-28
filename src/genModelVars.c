@@ -250,7 +250,8 @@ SEXP generateModelVars(void) {
 
   SET_STRING_ELT(trann,1,Rf_mkChar("jac"));
   if (rxJacPlainGiven()) {
-    SET_STRING_ELT(tran,1,Rf_mkChar("plain")); // the plain states' part of a sensitivity model's
+    // the columns of the plain states of a sensitivity model's, with or without the sensitivity states' rows
+    SET_STRING_ELT(tran,1,Rf_mkChar(jac_sensRow ? "coupled" : "plain"));
   } else if (rxJacGiven()) {
     SET_STRING_ELT(tran,1,Rf_mkChar("fulluser")); // Full User Matrix
   } else {

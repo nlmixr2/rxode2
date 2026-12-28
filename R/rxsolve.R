@@ -3944,9 +3944,10 @@ rxSolveCacheEnv$.order <- character()
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
 #' only the state-by-state entries, as every Rosenbrock/implicit method needs.
 #'
-#' For a forward-sensitivity model the solvers need only the rows and columns
-#' of the plain states (src/sensBlock.h): the other lines are left out, and the
-#' symbolic work and the compile no longer grow with the sensitivities.
+#' For a forward-sensitivity model the solvers need only the columns of the
+#' plain states (src/sensBlock.h): the rows of the plain states are the
+#' diagonal block of every sensitivity block, the rows of the sensitivity
+#' states its couplings to the plain ones.
 #'
 #' @param object rxode2 model
 #' @param full the lines of the sensitivity states too (device code)
@@ -3956,7 +3957,7 @@ rxSolveCacheEnv$.order <- character()
 .rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
-  if (.mvCur$trans[["jac"]] == "plain") {
+  if (.mvCur$trans[["jac"]] %in% c("plain", "coupled")) {
     # its lines are not the ones wanted, or the caller would not ask
     .origText <- .rxJacDropLines(.origText)
   }
@@ -3971,7 +3972,7 @@ rxSolveCacheEnv$.order <- character()
   }
   .tmp <- paste0(.base, seq_along(.sens))
   .ord <- order(-nchar(.sens))
-  .jacText <- if (.plain) .rxJacDropSens(.origText) else .origText
+  .jacText <- .origText
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
@@ -3983,11 +3984,9 @@ rxSolveCacheEnv$.order <- character()
   rxSetSilentErr(1L)
   .mv <- suppressMessages(rxModelVars(.jacText))
   .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
-  suppressMessages(.rxJacobian(.s, FALSE))
   .states <- .mvCur$state
-  if (.plain) {
-    .states <- setdiff(.states, .sens)
-  }
+  .by <- if (.plain) setdiff(.states, .sens) else .states
+  suppressMessages(.rxJacobian(.s, FALSE, by = if (.plain) .by))
   .normCode <- .rxRestoreLiteralThetaEta(
     c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
     .mv$params
@@ -4005,7 +4004,10 @@ rxSolveCacheEnv$.order <- character()
     if (grepl("^df\\(", .line)) {
       .parts <- regmatches(.line, regexec("^df\\(([^)]+)\\)/dy\\(([^)]+)\\)", .line))[[1]]
       if (length(.parts) == 3) {
-        if (.parts[2] %in% .states && .parts[3] %in% .states) {
+        # (a zero in a sensitivity state's row is what the block system starts from)
+        if (
+          .parts[2] %in% .states && .parts[3] %in% .by && !(.plain && .parts[2] %in% .sens && endsWith(.line, "=0"))
+        ) {
           if (grepl("linCmtB(", .line, fixed = TRUE)) {
             .line <- .rxJacLinCmtReads(.line)
             if (is.null(.line)) {
@@ -4018,6 +4020,10 @@ rxSolveCacheEnv$.order <- character()
         }
       }
     }
+  }
+  if (.plain && !any(startsWith(.df, "df(rx__sens_"))) {
+    # couplings that are all zero still make the block Jacobian
+    .df <- c(.df, paste0("df(", .sens[1], ")/dy(", .by[1], ")=0"))
   }
   .fc <- paste(c(.fc, .rxJacShare(unique(.df), .origText)), collapse = "\n")
   .obj <- rxode2(.fc)

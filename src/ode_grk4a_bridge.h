@@ -47,7 +47,7 @@ protected:
 
     void ode_jac(double *solin, double **Jout) override {
         if (blk_.n > 0) {
-            blk_.eval(calc_jac_, dydt_, full_neq_, t_cur_, solin, ind_, true);
+            blk_.eval(calc_jac_, full_neq_, t_cur_, solin, ind_, true);
             blk_.copyJ(Jout);
             return;
         }

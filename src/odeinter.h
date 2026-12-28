@@ -167,12 +167,12 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
 }
 
 // The block system of a solve of neqOde states with the Jacobian `jac` (rxJacFor(), which gives the installed
-// model's only); false: solve it dense.  A Jacobian of the plain states is one of a sensitivity model only through
-// this function: `jac` becomes NULL (differences) where it is not the whole one and there is no block system.
-extern "C" int rxJacIsPlain(void);
+// model's only); false: solve it dense.  A block Jacobian is one of a sensitivity model only through this function:
+// `jac` becomes NULL (differences) where it is not the whole one and there is no block system.
+extern "C" int rxJacIsBlock(void);
 extern "C" void rxLsodaLayInst(rxLsodaLay *L);
 static inline bool rxSensBlkSetup(rxSensBlk &blk, t_calc_jac &jac, int neqOde) {
-  if (jac == NULL || !rxJacIsPlain()) return false;
+  if (jac == NULL || !rxJacIsBlock()) return false;
   rxLsodaLay L;
   rxLsodaLayInst(&L);
   if (blk.setup(L, neqOde)) return true;
@@ -201,7 +201,7 @@ struct rxode2_system_jac_second {
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
     if (blk != NULL) {
-      blk->eval(calc_jac, dydt, neq, t, const_cast<double*>(&x[0]), ind, true);
+      blk->eval(calc_jac, neq, t, const_cast<double*>(&x[0]), ind, true);
       blk->expand(&jacobi.data()[0]);
       return;
     }
