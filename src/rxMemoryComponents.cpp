@@ -12,7 +12,7 @@
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 #include "crossState.h"                 /* rxCrossState                                */
-extern "C" double rxAdjKeptBytes(void);          /* kept forward records (lsoda_adjoint.cpp) */
+#include "rxStepRec.h"   // rxStepKeptBytes()
 
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay);
@@ -292,8 +292,8 @@ NumericVector rxMemoryComponents_(
 //' them on and they do not scale with the solve; a companion-only expansion's stand-in lhs,
 //' \code{sweepDoubles} per thread, is counted), and \code{adjointKeep}, the
 //' bytes the kept forward records hold now (\code{rxode2AdjKeepCtl()}: one per
-//' subject, each as long as its solve's steps, so measured, not predicted; 0
-//' before a solve has kept one).
+//' subject, each as long as its solve's steps, and the records each thread works
+//' on, so measured, not predicted; 0 before a liblsoda adjoint solve).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -312,7 +312,7 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
                                Named("adjointSweep") = nc * sweepDoubles * sizeof(double),
-                               Named("adjointKeep") = rxAdjKeptBytes());
+                               Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
