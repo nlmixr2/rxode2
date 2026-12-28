@@ -900,6 +900,33 @@
   solve set-up, so a fit (nlmixr2est) could fail from then on.  Each subject is now sorted by its own times.
 - Third-order event sensitivities are correct where a `nonmem = TRUE` infusion
   starts at the time of another compartment's lagged dose.
+- `method = "liblsoda"` with `dense = TRUE` on a `delay()` model: the solver stops at every dose it has scheduled
+  itself (steady state with a lag time), not only the first.  The record index macros had no parentheses around their
+  arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
+  system".
+
+- `method = "liblsodaadj"` on a stiff model with more than one dose: the gradient is no longer `NA` or inaccurate.  At
+  a dose `"liblsoda"` restarts with the Adams method but keeps the corrector of the stiff method, which gives steps far
+  past the stability limit of the Adams formula that cannot be reversed.  The forward solve that `"liblsodaadj"` records
+  now restarts with the method and corrector that belong together: Adams with functional iteration, or, once the method
+  switch has found the subject's problem stiff, BDF with chord iteration (#1611).  Its states can differ from
+  `"liblsoda"`: by the order of the solver tolerance, but at loose tolerances (`1e-3`, rarely `1e-4`) on a very stiff
+  model by much more and without a message; use `1e-5` or less there.  Ordinary `"liblsoda"` solves are unchanged.  A
+  user-set `hmin` can be too large for such a restart in BDF ("could not solve the system"); use the default `hmin = 0`.
+- `method = "t54s"` (the adjoint of `t54`) took steps in proportion to the tolerance and failed at 1e-12: the last
+  stage of its error estimate was evaluated at the start of the step.
+- `method = "ros6"`, `"ros43"` and `"ros54p"` are no longer off (by percents) after a model time: a
+  Rosenbrock step that starts on an `mtime()` switch evaluates its start just
+  inside the step, not on the branch before the switch (#3090).
+- `rxPrune()` (and so `calcSens` and nlmixr2 estimation) no longer takes the `else` branch too when a branch of an
+  `if` assigns a variable that its condition reads; the value of the condition is then kept in a hidden variable
+  before the first branch (#3144).
+- `mtime()` inside `if`/`else` works in models with sensitivities (`calcSens`, the adjoints), which stopped with a
+  syntax error (#3092).
+- The one-step adjoint methods (`dop853s`, `radauiia5s`, ...; not the fixed-step explicit ones, which keep the times
+  of `rk4`, ...) read the stages at the two ends of a step inside the step. With a right-hand side that switches on a
+  data record or an `mtime()` (`(t > m1)`) the step next to the switch mixed both sides, and the error was of first
+  order in the step.
 
 * Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
   depends on a parameter only through `delay()` and `f()` reads the dose times;
