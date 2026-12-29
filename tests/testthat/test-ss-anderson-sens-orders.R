@@ -54,4 +54,45 @@ rxTest({
       }
     }
   })
+
+  test_that("a steady state that depends on the way there keeps its sensitivities", {
+    .ev1 <- et(amt = 1, cmt = "x", ii = 1, ss = 1) |> et(1)
+    # y only collects what q gives off: y = p/kq, whatever the accelerator skips
+    .m <- rxode2("d/dt(x) = -x\nd/dt(q) = -kq*q\nq(0) = 1\nd/dt(y) = p*q", calcSens = "p")
+    for (.kq in c(0.1, 0.02)) {
+      .aa <- as.data.frame(rxSolve(.m, c(kq = .kq, p = 1), .ev1, ssMethod = "anderson"))
+      expect_equal(.aa$y, 1 / .kq, tolerance = 1e-5)
+      expect_equal(.aa$rx__sens_y_BY_p__, 1 / .kq, tolerance = 1e-5)
+    }
+    # all of aa and cc ends in bb
+    .m <- rxode2(
+      paste(
+        "d/dt(x) = -x",
+        "d/dt(aa) = -ka*aa",
+        "d/dt(bb) = ka*aa + kc*cc",
+        "d/dt(cc) = -kc*cc",
+        "aa(0) = 1",
+        "cc(0) = 1",
+        sep = "\n"
+      ),
+      calcSens = c("ka", "kc")
+    )
+    .aa <- as.data.frame(rxSolve(.m, c(ka = 0.1, kc = 0.1), .ev1, ssMethod = "anderson"))
+    expect_equal(.aa$bb, 2, tolerance = 1e-5)
+    expect_lt(max(abs(c(.aa$rx__sens_bb_BY_ka__, .aa$rx__sens_bb_BY_kc__))), 1e-5)
+    # the derivative keeps growing: there is no steady state to report
+    .m <- rxode2("d/dt(x) = -x\nd/dt(y) = p - k*z\nd/dt(z) = p - b*z", calcSens = "p")
+    expect_warning(
+      rxSolve(
+        .m,
+        c(p = 0, b = 1e-5, k = 9.99e-6),
+        .ev1,
+        atol = 1e-12,
+        rtol = 1e-12,
+        maxSS = 2000L,
+        ssMethod = "anderson"
+      ),
+      "maxSS"
+    )
+  })
 })

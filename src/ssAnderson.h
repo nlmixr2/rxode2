@@ -296,8 +296,8 @@ private:
   // eigenvalue to resolve, which round-off does not allow for a slow
   // elimination.  The orders are therefore solved in turn: top is the lowest
   // order that is not within the tolerance, a step is fitted to the states up
-  // to it (the higher ones take the plain step), and the returned residual is
-  // theirs
+  // to it (the higher ones follow with the same combination), and the returned
+  // residual is theirs
   double solveLevel() {
     top = 0;
     if (!hasSens) return rc[0];
@@ -371,7 +371,9 @@ private:
   }
 
   // weighted least squares min ||W(f - dF gamma)||, then xn = g - dG gamma for
-  // the orders in the fit; the ones above keep g, as gamma can send them far off;
+  // every state, also for the orders that are not in the fit: a sum that a cycle
+  // keeps, or a state that only collects what another one gives off, stays right
+  // only when all states take the same combination of the earlier cycles;
   // false when no column is left (take the plain step)
   bool extrapolate(const std::vector<double> &f, const std::vector<double> &g,
                    std::vector<double> &xn) const {
@@ -394,9 +396,7 @@ private:
     xn = g;
     for (int p = 0; p < nc; p++) {
       const double *dg = &dG[(size_t)col[p]*na];
-      for (int j = 0; j < na; j++) {
-        if (cls[j] <= top) xn[j] -= gam[p]*dg[j];
-      }
+      for (int j = 0; j < na; j++) xn[j] -= gam[p]*dg[j];
     }
     return true;
   }
