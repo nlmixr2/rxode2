@@ -551,7 +551,7 @@ extern "C" SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow) {
       for (int j = 0; j < curLen; j++){
         SET_STRING_ELT(lvl, j,Rf_mkChar(rx->factors.line[base+j]));
       }
-      IntegerVector val(nrow);
+      IntegerVector val(Rcpp::no_init(nrow));
       Rf_setAttrib(val, R_LevelsSymbol, lvl);
       CharacterVector cls(1);
       SET_STRING_ELT(cls, 0, Rf_mkChar("factor"));
@@ -560,7 +560,7 @@ extern "C" SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow) {
     }
     base += curLen;
   }
-  NumericVector val(nrow);
+  NumericVector val(Rcpp::no_init(nrow));
   return wrap(val);
 }
 
@@ -653,10 +653,10 @@ extern "C" int rxDfSolveRefused(rx_solve *rx) {
 // integer, with the data's attributes)
 static SEXP rxDfKeepAlloc(int j, R_xlen_t n) {
   int curType = get_fkeepType(j);
-  if (curType == 4) return assign_fkeepAttr(j, NumericVector(n));
+  if (curType == 4) return assign_fkeepAttr(j, NumericVector(Rcpp::no_init(n)));
   if (curType == 1) return StringVector(n);
-  if (curType == 5) return assign_fkeepAttr(j, LogicalVector(n));
-  IntegerVector cur(n);
+  if (curType == 5) return assign_fkeepAttr(j, LogicalVector(Rcpp::no_init(n)));
+  IntegerVector cur(Rcpp::no_init(n));
   if (curType == 2) cur.attr("levels") = get_fkeepLevels(j);
   return assign_fkeepAttr(j, cur);
 }
@@ -676,7 +676,7 @@ static inline int rxDfKeepStrIdx(double fv, int nLev) {
 // The keep values of record position i of a subject whose records start at
 // internal row `fid`
 static inline double rxDfKeepValue(int j, rx_solving_options_ind *ind, int fid, int i) {
-  return get_fkeep(j, fid + ind->ix[i], ind, fid);
+  return get_fkeepRec(j, ind, fid, i);
 }
 
 // Set up the keep store for reading; returns the number of keep columns
@@ -1012,33 +1012,70 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   R_xlen_t doseTimeNrow = doseTimeShrunk ? (R_xlen_t)rowsPerSimUniform : (R_xlen_t)rx->nr;
   R_xlen_t covKeepNrow  = covKeepShrunk  ? (R_xlen_t)rowsPerSimUniform : (R_xlen_t)rx->nr;
 
+  // Which id/sim.id slots the ALTREP block below replaces.  Decided once here,
+  // from subRowStart (final above), and used both by the allocation loop and by
+  // that block, so the two cannot disagree: a slot an ALTREP fills needs no
+  // vector allocated for it at all.  nidCols is md + sm + ms, and only the
+  // leading sim.id/id slots are ever replaced.
+  bool altrepIdUniform = false;
+  int altrepIdRows0 = 0;
+  bool altrepIdSlot[3] = {false, false, false};
+  if (nsolve_df > 1 && (md || sm)) {
+    altrepIdRows0 = subRowStart[1] - subRowStart[0];
+    if (altrepIdRows0 > 0) {
+      altrepIdUniform = true;
+      for (int _sid = 1; _sid < nsolve_df && altrepIdUniform; _sid++) {
+        if (subRowStart[_sid + 1] - subRowStart[_sid] != altrepIdRows0) {
+          altrepIdUniform = false;
+        }
+      }
+    }
+  }
+  // the id column gets an ALTREP for integer ids that are 1:nsub, and for other
+  // integer ids over more than one simulation; a character id keeps its vector
+  bool altrepIdMd = altrepIdUniform && md && !lvlI.empty() &&
+    (isIdentity || nsim > 1);
+  if (altrepIdUniform) {
+    int _slot = 0;
+    if (sm) {
+      altrepIdSlot[_slot] = true;
+      _slot++;
+    }
+    if (altrepIdMd) altrepIdSlot[_slot] = true;
+  }
+
   int ncol = ncols+ncols2+nidCols+doseCols+doTBS*4+5*nmevid*doDose+nevid2col;
   List df = List(ncol);
+  // Allocate only the id/sim.id slots an ALTREP does not replace below.
+  // Every column the fill loop writes in full is allocated with Rcpp::no_init:
+  // Rcpp's default constructor zero-fills the whole vector serially, and the
+  // parallel fill then overwrites every element of it.
   for (i = nidCols; i--;){
-    df[i] = IntegerVector((R_xlen_t)rx->nr);
+    if (i < 3 && altrepIdSlot[i]) continue;
+    df[i] = IntegerVector(Rcpp::no_init((R_xlen_t)rx->nr));
   }
   i = nidCols;
   double *par_ptr;
   double *errs = rxGetErrs();
   if (doDose){
     //evid
-    df[i++] = IntegerVector(doseTimeNrow);
+    df[i++] = IntegerVector(Rcpp::no_init(doseTimeNrow));
     if (nmevid){
       // cmt
-      df[i++] = IntegerVector(doseTimeNrow);
+      df[i++] = IntegerVector(Rcpp::no_init(doseTimeNrow));
       // ss
-      df[i++] = IntegerVector(doseTimeNrow);
+      df[i++] = IntegerVector(Rcpp::no_init(doseTimeNrow));
     }
     // amt
-    df[i++] = NumericVector(doseTimeNrow);
+    df[i++] = NumericVector(Rcpp::no_init(doseTimeNrow));
     if (nmevid) {
       // rate, dur, ii: the fill writes them right after amt, before time
-      df[i++] = NumericVector(doseTimeNrow);
-      df[i++] = NumericVector(doseTimeNrow);
-      df[i++] = NumericVector(doseTimeNrow);
+      df[i++] = NumericVector(Rcpp::no_init(doseTimeNrow));
+      df[i++] = NumericVector(Rcpp::no_init(doseTimeNrow));
+      df[i++] = NumericVector(Rcpp::no_init(doseTimeNrow));
     }
   } else if (nevid2col) {
-    df[i++] = IntegerVector((R_xlen_t)rx->nr);
+    df[i++] = IntegerVector(Rcpp::no_init((R_xlen_t)rx->nr));
   }
   doseCols += nevid2col;
   CharacterVector paramNames = rxParamNames(op->modNamePtr);
@@ -1046,7 +1083,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   CharacterVector lhsNames = rxLhsNames(op->modNamePtr);
   // time, after the dose columns (cmt, ss, rate, dur and ii under nmevid)
   int i0 = md + sm + ms + doseCols + 5*nmevid;
-  df[i0] = NumericVector(doseTimeNrow);
+  df[i0] = NumericVector(Rcpp::no_init(doseTimeNrow));
   i0++;
 
   // nlhs
@@ -1058,14 +1095,14 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       // NumericVector; assigning it directly avoids a malformed factor.
       df[i] = getDfLevels(CHAR(STRING_ELT(lhsNames, i-i0)), rx, (R_xlen_t)rx->nr);
     } else {
-      df[i] = NumericVector((R_xlen_t)rx->nr);
+      df[i] = NumericVector(Rcpp::no_init((R_xlen_t)rx->nr));
     }
   }
   i0+=nlhs;
 
   // Rest is numeric
   for (i = i0; i < ncols + doseCols + nidCols + 5*nmevid; i++){
-    df[i] = NumericVector((R_xlen_t)rx->nr);
+    df[i] = NumericVector(Rcpp::no_init((R_xlen_t)rx->nr));
   }
   // These could be factors
   j = ncols + doseCols + nidCols + 5*nmevid;
@@ -1081,9 +1118,11 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     charItem =CHAR(STRING_ELT(paramNames, par_cov[i]));
     df[j++] = getDfLevels(charItem, rx, covKeepNrow);
   }
+  // The keep slots are allocated by rxDfKeepAlloc() just below, which knows
+  // each keep item's real type; leave them empty here rather than allocating a
+  // column that is replaced before anything reads it.
   for (i = 0; i < nkeep; i++){
-    charItem = CHAR(STRING_ELT(fkeepNames, i));
-    df[j++] = getDfLevels(charItem, rx, covKeepNrow);
+    df[j++] = R_NilValue;
   }
   ncols += ncols2;
   // keep items (the same positions as the keep allocated by getDfLevels above;
@@ -1099,11 +1138,14 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   for (i = ncols + doseCols + nidCols + nmevid*5;
        i < ncols + doseCols + nidCols + nmevid*5 + doTBS*4;
        i++) {
-    df[i] = NumericVector(doseTimeNrow);
+    df[i] = NumericVector(Rcpp::no_init(doseTimeNrow));
   }
   // Now create the data frame
   // Pre-extract raw column data pointers -- safe as long as no R API calls
   // occur inside the parallel fill region below.
+  // Note: strIdx below (a character keep's level indices) is R_alloc'd without
+  // being initialised, as it was before the columns were: its rows are covered
+  // by the same guard and writeLimit as the character keep column itself.
   std::vector<double*> colR(ncol, nullptr);
   std::vector<int*>    colI(ncol, nullptr);
   std::vector<int>     colType(ncol, 0);
@@ -1163,17 +1205,9 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // the same number of rows.  This avoids allocating and filling large integer
   // vectors for bookkeeping columns that are fully predictable.
   // Condition: nsolve_df > 0 and all per-solveid row counts are equal.
-  bool useAltrepId = false;
-  if (nsolve_df > 1 && (md || sm)) {
-    int rows0 = subRowStart[1] - subRowStart[0];
-    if (rows0 > 0) {
-      useAltrepId = true;
-      for (int _sid = 1; _sid < nsolve_df && useAltrepId; _sid++) {
-        if (subRowStart[_sid + 1] - subRowStart[_sid] != rows0) {
-          useAltrepId = false;
-        }
-      }
-    }
+  bool useAltrepId = altrepIdUniform;
+  {
+    int rows0 = altrepIdRows0;
     if (useAltrepId) {
       bool mdFilled = false;
       int jj_alt = 0;
@@ -1183,12 +1217,12 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         jj_alt++;
       }
       if (md) {
-        if (!lvlI.empty() && isIdentity) {
+        if (altrepIdMd && isIdentity) {
           // Sequential integer IDs (1:nsub): seqrep or repint(seqrep, nsim).
           df[jj_alt] = rxode2_make_seqrep(nsub, rows0, (R_xlen_t)rx->nr);
           jj_alt++;
           mdFilled = true;
-        } else if (!lvlI.empty() && !isIdentity && nsim > 1) {
+        } else if (altrepIdMd) {
           // Non-sequential integer IDs, multi-sim: build rep_int(base, nsim)
           // directly from lvlI.  Allocates only nsub*rows0 (one sim block) --
           // avoids the O(nr) fill + uniformity scan in the old rxData.cpp re-wrap.
