@@ -1101,6 +1101,9 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
     for (int i = 0; i < NV && !hist; i++) hist = tb.lag[i] != 0;
     tb.histRec = hist && rxDdtReadsHist();
   }
+  if (foundF && !rx_syntax_error && rxFReadsState()) {
+    needSort |= needSortFState;
+  }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
     rxUP(1);
