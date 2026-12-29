@@ -20,6 +20,32 @@
 
 ## New features
 
+- `rxSolve(..., returnType = "matrix")` fills the matrix from the solved
+  columns directly instead of converting each one into a vector first.  It no
+  longer zero-fills the matrix before writing every element of it, and no
+  longer allocates a whole extra column for each integer, logical or compact
+  column on the way.  A 2.4 million record matrix solve takes about 5% less
+  wall time on one core and about a tenth less on four.  The data frame it is
+  built from is unchanged, and so is every value in the matrix.
+
+- A solve's output columns are no longer zeroed before the solve fills them.
+  Every column of the returned data frame was allocated zero-filled, serially,
+  and then overwritten in full by the parallel fill, and the `id` column was
+  allocated and thrown away whenever a compact sequence replaced it.  A large
+  simulation spends less time building its output: 2000 subjects over 1200
+  times (2.4 million records) takes about 10% less wall time on four cores, and
+  about a third less when the output is wide (20-odd columns).  A single
+  threaded solve is unchanged, since the fill faults the same pages in either
+  way.  The returned object is unchanged.
+
+- `rxSolve()` spends much less time before the solve starts.  `rxControl()`
+  returns the control it built last when a call repeats its arguments, the
+  per-solve `rxMemoryEstimate()` is skipped for a solve too small to be
+  refused on a machine with memory to spare, and `rxModelVars()` is read once
+  instead of fourteen times.  A 1-subject, 2-observation solve costs 1.9 ms a
+  call instead of 3.3 ms; larger solves, where the time is in the solver, are
+  unchanged.  Results are identical.
+
 - Each subject's solver counters (`rc`, and the counts of solver steps, right-hand side
   calls and Jacobian evaluations) sit one cache line apart instead of in four arrays
   indexed by subject, so threads solving neighbouring subjects no longer share a cache
@@ -29,6 +55,12 @@
   `focei` fit 7.45 s to 5.96 s.  Results, the reported `$counts` and one-core times are
   unchanged.  The counters cost 64 bytes a subject instead of 16, which
   `rxMemoryEstimate()` counts.
+
+- liblsoda's integrator coefficients are now the precomputed tables that have been in the sources
+  unused (`CFODE_STATIC`), instead of being recomputed for every solver context.  `lsoda_common_t`
+  shrinks from 2328 to 472 bytes, so a solve of many subjects touches far less per-context memory;
+  a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
+  faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
 
 - The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
   record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
