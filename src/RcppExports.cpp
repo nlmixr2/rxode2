@@ -219,6 +219,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// rxGetIni0
+bool rxGetIni0();
+RcppExport SEXP _rxode2_rxGetIni0() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(rxGetIni0());
+    return rcpp_result_gen;
+END_RCPP
+}
 // etTransEvidIsObs
 RObject etTransEvidIsObs(SEXP isObsSexp);
 RcppExport SEXP _rxode2_etTransEvidIsObs(SEXP isObsSexpSEXP) {
@@ -227,6 +237,16 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type isObsSexp(isObsSexpSEXP);
     rcpp_result_gen = Rcpp::wrap(etTransEvidIsObs(isObsSexp));
+    return rcpp_result_gen;
+END_RCPP
+}
+// etTransGetEvidIsObs
+bool etTransGetEvidIsObs();
+RcppExport SEXP _rxode2_etTransGetEvidIsObs() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(etTransGetEvidIsObs());
     return rcpp_result_gen;
 END_RCPP
 }

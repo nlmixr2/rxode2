@@ -4506,7 +4506,9 @@ static inline void rxSolve_ev1Update(const RObject &obj,
                                      const RObject &inits,
                                      rxSolve_t* rxSolveDat){
   rx_solve* rx = getRxSolve_();
-  Function etTransR = getRxFn("etTrans");
+  // the cached translator (R/etTran.R), so every translation site below is
+  // served from the cache when the table, the model and the flags repeat
+  Function etTransR = getRxFn(".rxEtTransCached");
   if (rxIs(ev1, "rxEt")) {
     rxEv1UpdateRxEt(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }

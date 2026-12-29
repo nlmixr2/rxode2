@@ -736,6 +736,15 @@ bool rxSetIni0(bool ini0 = true) {
   return _ini0;
 }
 
+// rxSetIni0()'s current setting, which etTrans() reads; the translation cache
+// (.rxEtTransCached, R/etTran.R) keys on it, since rxSetIni0() changes what a
+// translation of the same table gives.  Not exported: rxSetIni0() both reads
+// and writes, so R has no way to read this without changing it.
+//[[Rcpp::export]]
+bool rxGetIni0() {
+  return _ini0;
+}
+
 IntegerVector convertMethod(RObject method) {
   IntegerVector oldEvid;
   if (rxIsChar(method)){
@@ -800,6 +809,15 @@ bool evid2isObs=true;
 RObject etTransEvidIsObs(SEXP isObsSexp) {
   evid2isObs=INTEGER(isObsSexp)[0];
   return R_NilValue;
+}
+
+// etTransEvidIsObs()'s current setting, read by etTrans() rather than given to
+// it, so the translation cache keys on it as it does on rxGetIni0().  Only
+// rxode2's own tests set it, and they call etTrans() directly, but a key that
+// leaves it out would serve them a stale translation if they ever stopped.
+//[[Rcpp::export]]
+bool etTransGetEvidIsObs() {
+  return evid2isObs;
 }
 
 // Test hook: run the shared single-event translator

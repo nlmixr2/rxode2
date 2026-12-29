@@ -396,3 +396,175 @@ rxSparseRich <- function(x, sparse = 4) {
     endpoint = .endpoint
   )
 }
+
+## ---------------------------------------------------------------------------
+## Translation cache
+##
+## rxSolve() translates its event table on every call, which is most of what a
+## small solve spends before it starts solving.  The translation is a pure
+## function of the table, the model and the flags it is called with, so a solve
+## that repeats them is served from here.
+##
+## What is NOT cached, and why:
+##
+## * an `rxEt` or an already translated table -- an `rxEt` carries an
+##   environment, so `identical()` on it compares that environment by
+##   reference and would not see the table change underneath it;
+## * a table of more than `.rxEtTransCacheMaxRow` rows -- the key comparison
+##   and the stored copy both scale with it, while the translation of a table
+##   that large is doing real work;
+## * a translation that warns -- a hit would not warn again;
+## * a solve with `options(rxode2.etTransCache = FALSE)`, which turns the cache
+##   off (a test that counts translator calls sets it);
+## * a solve with no `.Random.seed` yet.  `etTrans()` is an Rcpp export, so its
+##   wrapper does GetRNGstate/PutRNGstate; that round trip is the identity when
+##   `.Random.seed` exists and creates it when it does not, and a seeded solve's
+##   stream depends on it (see rxEv1UpdateDf in src/rxData.cpp).  Skipping the
+##   call once the seed exists changes nothing.
+## ---------------------------------------------------------------------------
+.rxEtTransCacheMaxRow <- 10000L
+.rxEtTransCacheMax <- 4L
+.rxEtTransCache <- new.env(parent = emptyenv())
+.rxEtTransCache$keys <- list()
+.rxEtTransCache$values <- list()
+
+#' Clear the event table translation cache
+#'
+#' @return `NULL`, called for the side effect of emptying the cache
+#' @keywords internal
+#' @noRd
+.rxEtTransCacheClear <- function() {
+  .rxEtTransCache$keys <- list()
+  .rxEtTransCache$values <- list()
+  invisible(NULL)
+}
+
+## A shallow copy, so an attribute written on what a hit handed back does not
+## reach the table the cache is holding
+.rxEtTransCacheCopy <- function(x) {
+  .out <- x
+  attributes(.out) <- attributes(x)
+  .out
+}
+
+.rxEtTransCacheable <- function(inData) {
+  isTRUE(getOption("rxode2.etTransCache", TRUE)) &&
+    is.data.frame(inData) &&
+    !inherits(inData, "rxEt") &&
+    !inherits(inData, "rxEtTran") &&
+    NROW(inData) <= .rxEtTransCacheMaxRow &&
+    exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+}
+
+## The key holds a deep copy of the table, never the caller's object: a
+## `data.table`, or a data frame reached through `data.table::set()`, can be
+## edited in place, and a key holding it by reference would compare the edited
+## table against itself and serve the translation of what it used to be.
+.rxEtTransCacheKeyData <- function(inData) {
+  data.table::copy(inData)
+}
+
+.rxEtTransCacheGet <- function(key) {
+  .k <- .rxEtTransCache$keys
+  for (.i in seq_along(.k)) {
+    if (identical(.k[[.i]], key)) {
+      return(list(value = .rxEtTransCache$values[[.i]]))
+    }
+  }
+  NULL
+}
+
+.rxEtTransCachePut <- function(key, value) {
+  .keys <- c(list(key), .rxEtTransCache$keys)
+  .values <- c(list(value), .rxEtTransCache$values)
+  if (length(.keys) > .rxEtTransCacheMax) {
+    .keys <- .keys[seq_len(.rxEtTransCacheMax)]
+    .values <- .values[seq_len(.rxEtTransCacheMax)]
+  }
+  .rxEtTransCache$keys <- .keys
+  .rxEtTransCache$values <- .values
+  invisible(NULL)
+}
+
+## etTrans() with the cache above; the solver calls this (src/rxData.cpp) so
+## every one of its translation sites goes through it.  The arguments are
+## etTrans()'s, and they are the key, together with the model and the table.
+.rxEtTransCached <- function(
+  inData,
+  obj,
+  addCmt = FALSE,
+  dropUnits = FALSE,
+  allTimeVar = FALSE,
+  keepDosingOnly = FALSE,
+  combineDvid = NULL,
+  keep = character(0),
+  addlKeepsCov = FALSE,
+  addlDropSs = TRUE,
+  ssAtDoseTime = TRUE,
+  iCov = NULL,
+  tieOrder = c("evid", "data"),
+  resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
+) {
+  .key <- NULL
+  if (.rxEtTransCacheable(inData)) {
+    ## rxSetIni0(), etTransEvidIsObs() and the combine.dvid option are read
+    ## inside etTrans() rather than passed to it, so they belong in the key as
+    ## much as the arguments do.
+    .key <- list(
+      .rxEtTransCacheKeyData(inData),
+      obj,
+      addCmt,
+      dropUnits,
+      allTimeVar,
+      keepDosingOnly,
+      combineDvid,
+      keep,
+      addlKeepsCov,
+      addlDropSs,
+      ssAtDoseTime,
+      iCov,
+      tieOrder,
+      resetCancelsPending,
+      checkModeledRateDur,
+      addlDropPastObs,
+      rxGetIni0(),
+      etTransGetEvidIsObs(),
+      getOption("rxode2.combine.dvid", TRUE)
+    )
+    .hit <- .rxEtTransCacheGet(.key)
+    if (!is.null(.hit)) {
+      return(.rxEtTransCacheCopy(.hit$value))
+    }
+  }
+  .warned <- FALSE
+  .ret <- withCallingHandlers(
+    etTrans(
+      inData,
+      obj,
+      addCmt,
+      dropUnits,
+      allTimeVar,
+      keepDosingOnly,
+      combineDvid,
+      keep,
+      addlKeepsCov,
+      addlDropSs,
+      ssAtDoseTime,
+      iCov,
+      tieOrder,
+      resetCancelsPending,
+      checkModeledRateDur,
+      addlDropPastObs
+    ),
+    warning = function(w) {
+      .warned <<- TRUE
+      NULL
+    }
+  )
+  if (!is.null(.key) && !.warned) {
+    .rxEtTransCachePut(.key, .rxEtTransCacheCopy(.ret))
+  }
+  .ret
+}
