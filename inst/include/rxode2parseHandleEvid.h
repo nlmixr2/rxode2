@@ -3628,10 +3628,12 @@ static inline int _esLagMoves(const double *L1, const double *L2, int cmt,
   return 0;
 }
 
-// Whether only the third derivatives of the lag of compartment cmt move it.
-static inline int _esLagMoves3(int id, double tR, double *y, int cmt, int neq) {
+// The same up to third order, alag() read at tR with state y.
+static inline int _esLagMoves3(const double *L1, const double *L2, int cmt, int np,
+                               int np2, int o2, int id, double tR, double *y, int neq) {
+  if (_esLagMoves(L1, L2, cmt, np, np2, o2)) return 1;
   _esEv3Tr tr;
-  if (!_esEv3Load(&tr, id, tR, y, neq)) return 0;
+  if (!o2 || !_esEv3Load(&tr, id, tR, y, neq)) return 0;
   int moves = 0;
   for (int s = 0; s < tr.n3 && tr.bufL != NULL && !moves; s++) {
     double tau[8];
@@ -3658,7 +3660,7 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   double *L2 = L1 + n1, *y0 = L2 + n2, *E0 = y0 + neq;
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
-  if (_esLagMoves(L1, L2, cmt, np, np2, o2) || (o2 && _esLagMoves3(id, tR, y, cmt, neq))) {
+  if (_esLagMoves3(L1, L2, cmt, np, np2, o2, id, tR, y, neq)) {
     memcpy(y0, y, (size_t)neq * sizeof(double));
     int onSave = ind->on[cmt];
     ind->on[cmt] = on;
