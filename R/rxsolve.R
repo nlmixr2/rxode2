@@ -571,6 +571,9 @@
 #'   * `"na"` -- no interpolation, simply put `NA` for the
 #'   interpolated `keep` covariates.
 #'
+#'   The rows a `tte()` simulation adds take a data value: the next one
+#'   with `"nocb"`, otherwise the last one at or before their time.
+#'
 #'
 #' @param addCov A boolean indicating if covariates should be added
 #'     to the output matrix or data frame. By default this is
@@ -1994,6 +1997,17 @@ rxSolve <- function(
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
   if (is.null(object)) {
     .xtra <- list(...)
+    ## The control this branch builds is a pure function of the arguments
+    ## supplied to it and of three options, so a solve that repeats a control
+    ## (a simulation loop, an optimizer calling rxSolve per iteration) returns
+    ## the control built last time instead of defaulting and re-validating
+    ## ~130 fields.  .rxControlMemoKey() returns NULL for a call whose result
+    ## depends on anything else, and only a build that returns is stored, so a
+    ## call that stops is never served from here.
+    .memoKey <- .rxControlMemoKey(match.call(expand.dots = FALSE), environment(), .xtra)
+    if (!is.null(.memoKey) && identical(.rxControlMemo$key, .memoKey)) {
+      return(.rxControlMemo$value)
+    }
     .nxtra <- names(.xtra)
     .w <- which(regexpr("^[Ss][0-9]+$", .nxtra) != -1)
     if (length(.w) > 0) {
@@ -2829,6 +2843,10 @@ rxSolve <- function(
       ssReset = ssReset
     )
     class(.ret) <- "rxControl"
+    if (!is.null(.memoKey)) {
+      .rxControlMemo$key <- .memoKey
+      .rxControlMemo$value <- .ret
+    }
     return(.ret)
   }
   ## event bus (see rxEvent.R): placed right before dispatch so the
@@ -2999,6 +3017,57 @@ rxSolve.function <- function(
     return(ctl)
   }
   ctl[!(names(ctl) %in% .drop)]
+}
+
+## The last control built by the rxSolve(NULL) branch, with the key it was
+## built from.  One slot: a solve repeats its own control, it does not cycle
+## through several.
+.rxControlMemo <- new.env(parent = emptyenv())
+.rxControlMemo$key <- NULL
+.rxControlMemo$value <- NULL
+
+## `keep` items the control build drops with a warning (the second set stops,
+## so that build never reaches the store)
+.rxControlKeepNoMemo <- c("id", "sim.id", "resetno", "time", "evid", "ss", "amt", "rate", "dur", "ii")
+
+## The key a built control is cached under: the names supplied to the build
+## (the build asks `missing(hmax)`, so the names matter as well as the
+## values), those arguments' values, the dots, and the options it reads.
+## NULL when the build must not be cached: a call that names an argument
+## positionally (which formal it fills cannot be read off the call), `nsim`
+## (the build reads the class of `params`/`events`), or a build that warns --
+## a hit would not warn again.
+.rxControlMemoKey <- function(mc, env, dots) {
+  .nms <- names(mc)
+  if (is.null(.nms)) {
+    return(NULL)
+  }
+  .nms <- .nms[-1]
+  if (length(.nms) > 0L && !all(nzchar(.nms))) {
+    return(NULL)
+  }
+  .sup <- .nms[!(.nms %in% c("object", "params", "events", "inits", "envir", "..."))]
+  if ("nsim" %in% .sup) {
+    return(NULL)
+  }
+  .vals <- mget(.sup, envir = env, ifnotfound = list(NULL))
+  if (isFALSE(.vals$istateReset) || isTRUE(.vals$dense)) {
+    return(NULL)
+  }
+  if (
+    !is.null(.vals$keep) &&
+      any(tolower(as.character(.vals$keep)) %in% .rxControlKeepNoMemo)
+  ) {
+    return(NULL)
+  }
+  list(
+    .sup,
+    .vals,
+    dots,
+    getOption("rxode2.useLinCmt", FALSE),
+    getOption("rxode2.naTimeHandle", NULL),
+    getOption("rxode2.zeroVarParamHandle", NULL)
+  )
 }
 
 ## Default rxControl object cached once; avoids rebuilding 125-field list each
@@ -3813,6 +3882,12 @@ rxSolve.nlmixr2FitData <- function(
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
   }
+  # the ui keeps the tte() options the compiled simulation model lacks
+  .ui <- object$finalUi
+  if (.rxTteHas(.ui)) {
+    .lst <- .rxTtePrepareSolve(rxUiDecompress(.ui), .lst)
+    on.exit(.Call(`_rxode2_rxTteSetup`, NULL), add = TRUE)
+  }
   do.call("rxSolve", .lst)
 }
 
@@ -4321,7 +4396,10 @@ rxSolve.default <- function(
     )
   }
   .ctl <- rxControl(..., indOwnAlloc = indOwnAlloc, events = events, params = params)
-  if (length(rxModelVars(object)$indLin) > 0L) {
+  ## rxModelVars() of the same object was fetched a dozen times down this
+  ## function; fetch it once here and again wherever `object` is replaced
+  .mvSolve <- rxModelVars(object)
+  if (length(.mvSolve$indLin) > 0L) {
     if (.ctl$method != 3L) {
       .ctl$method <- 3L
       .ctl <- do.call(rxControl, c(.ctl, list(events = events, params = params)))
@@ -4341,7 +4419,7 @@ rxSolve.default <- function(
     if (
       !inherits(object, "function") &&
         !inherits(object, "rxUi") &&
-        length(rxModelVars(object)$state) > 0L &&
+        length(.mvSolve$state) > 0L &&
         .rxHasOde(object)
     ) {
       .calcSens <- NULL
@@ -4383,10 +4461,11 @@ rxSolve.default <- function(
         }
       }
       object <- .converted
+      .mvSolve <- rxModelVars(object)
     }
   }
   if (.ctl$method == 3L && !inherits(object, c("function", "rxUi"))) {
-    .mvSink <- rxModelVars(object)
+    .mvSink <- .mvSolve
     .sink <- .rxIndLinSinkState(.mvSink)
     if (length(.sink) > 0L) {
       .ctl$ssAtol <- .rxIndLinSsAtol(.ctl$ssAtol, .mvSink$state, .sink)
@@ -4403,7 +4482,7 @@ rxSolve.default <- function(
   if (
     .ctl$method < 200L &&
       (is.null(.ctl$stiff2) || .ctl$stiff2 == 0L) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      any(.mvSolve$lhs == "rx__adjFX_0_0__")
   ) {
     .adjCodes <- c(
       200L,
@@ -4478,7 +4557,7 @@ rxSolve.default <- function(
   # abs (Adams-Bashforth) carries the f() and alag() duals of a bolus only, so
   # its sensitivities would leave out the rate()/dur() terms, and the f()/alag()
   # terms of an infusion, of a modifier that depends on a sensitivity parameter.
-  if (.ctl$method == 208L && any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")) {
+  if (.ctl$method == 208L && any(.mvSolve$lhs == "rx__adjFX_0_0__")) {
     .bad <- .rxAdjointDoseDuals(object)
     .evAbs <- tryCatch(as.data.frame(events), error = function(e) NULL)
     .absRate <- .rxEvCol(.evAbs, "rate")
@@ -4505,7 +4584,7 @@ rxSolve.default <- function(
   # cvodesadj and abs reverse the dose history of the event records, not one the
   # model changes itself (a dose it pushes, or an alag()).
   if (.ctl$method %in% c(208L, 221L)) {
-    .mvDh <- rxModelVars(object)
+    .mvDh <- .mvSolve
     .dh <- .rxAdjointDoseHist(.mvDh)
     if (any(.mvDh$lhs == "rx__adjFX_0_0__") && .dh$reads && .dh$moves) {
       stop(
@@ -4523,7 +4602,7 @@ rxSolve.default <- function(
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      any(.mvSolve$lhs == "rx__adjFX_0_0__") &&
       grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
       "alag()" %in% .rxAdjointDoseDuals(object)
   ) {
@@ -4539,8 +4618,8 @@ rxSolve.default <- function(
   # (#2386).  An event table given as params is swapped into events later.
   if (
     .ctl$method >= 200L &&
-      isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L) &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      isTRUE(.mvSolve$flags[["hasDelay"]] == 1L) &&
+      any(.mvSolve$lhs == "rx__adjFX_0_0__") &&
       .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
   ) {
     stop(
@@ -4562,7 +4641,7 @@ rxSolve.default <- function(
   # primal is exact and they carry no sensitivity columns.
   if (
     .ctl$method >= 200L &&
-      (any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") || any(startsWith(rxModelVars(object)$lhs, "rx__adjVjp_")))
+      (any(.mvSolve$lhs == "rx__adjFX_0_0__") || any(startsWith(.mvSolve$lhs, "rx__adjVjp_")))
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
@@ -4672,7 +4751,7 @@ rxSolve.default <- function(
   # solve re-reads at later records and that can change
   if (
     .ctl$method >= 200L &&
-      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+      any(.mvSolve$lhs == "rx__adjFX_0_0__")
   ) {
     .rxAdjointAssertReread(object, events, .ctl)
   }
@@ -4698,7 +4777,7 @@ rxSolve.default <- function(
       }
       # the default solver of the model
       .minfo(paste0("the GPU methods do not support ", .gpuWhy, "; solving with the default method"))
-      .hd <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
+      .hd <- isTRUE(.mvSolve$flags[["hasDelay"]] == 1L)
       .ctl$method <- if (.hd) 0L else 2L
       .ctl$stiff2 <- if (.hd) 13L else 0L
     } else if (!.rxGpuSafe(object) && .ctl$gpuBackend == "auto") {
@@ -4712,7 +4791,7 @@ rxSolve.default <- function(
   }
   if (isTRUE(.ctl$method %in% 110:114)) {
     .gpuModel <- .rxGpuSolveModel(object, .ctl$method)
-    if (rxModelVars(.gpuModel)$md5["parsed_md5"] != rxModelVars(object)$md5["parsed_md5"]) {
+    if (rxModelVars(.gpuModel)$md5["parsed_md5"] != .mvSolve$md5["parsed_md5"]) {
       object <- .gpuModel
       force(params)
       force(inits)
@@ -5423,7 +5502,34 @@ rxSolve.default <- function(
     # suggestion (chunking would not make an INT_MAX-overflowing solve fit).
     .dimOverflow <- (.nSub * .nStud > .Machine$integer.max) ||
       (.nStud * .nrowEv > .Machine$integer.max)
-    if (!.dimOverflow) {
+    ## A small solve on a machine with room to spare cannot be refused by the
+    ## estimate below, so do not spend a per-solve estimate deciding that: a
+    ## solve of at most 1000 individuals and 10000 records needs orders of
+    ## magnitude less than 90% of 2 GB.  nSub/nStud replace and replicate the
+    ## data's subjects, so the record bound is on their product with the event
+    ## rows (which over-counts, hence estimates more often, when the data
+    ## already carries the subjects).  Any larger solve, and any machine short
+    ## of memory (where the free figure is what the refusal turns on), is
+    ## estimated as before.  The record bound alone would let a many-state
+    ## model through on few records, so the subjects also carry a bound on the
+    ## square of the state count, which is how the per-subject work of the
+    ## matrix-exponential methods grows.
+    .neqSmall <- length(.mvSolve$state) + length(.mvSolve$stateExtra)
+    ## nSub/nStud alone do not count the subjects a `params` data frame or
+    ## matrix carries, so a 5000-row `params` with nSub = 1 would read as one
+    ## individual; count its rows too.
+    .nParRow <- if (is.data.frame(params) || is.matrix(params)) {
+      as.numeric(NROW(params))
+    } else {
+      1
+    }
+    .effSubSmall <- max(1, .nSub) * max(1, .nStud) * max(1, .nParRow)
+    .tooSmallToRefuse <- !.dimOverflow &&
+      .effSubSmall <= 1000 &&
+      .effSubSmall * .nrowEv <= 10000 &&
+      .effSubSmall * (.neqSmall * .neqSmall + 1) * 8 <= 2e7 &&
+      isTRUE(.getFreeRamBytes() > 2e9)
+    if (!.dimOverflow && !.tooSmallToRefuse) {
       .oomEst <- tryCatch(
         rxMemoryEstimate(.eventsForSolve, model = object, control = .ctl),
         error = function(e) NULL
