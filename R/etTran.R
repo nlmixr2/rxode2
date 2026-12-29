@@ -471,7 +471,8 @@ rxSparseRich <- function(x, sparse = 4) {
 .rxEtTransCacheGet <- function(key) {
   .k <- .rxEtTransCache$keys
   for (.i in seq_along(.k)) {
-    if (identical(.k[[.i]], key)) {
+    ## num.eq = FALSE: 0 and -0 are different covariate values
+    if (identical(.k[[.i]], key, num.eq = FALSE)) {
       return(list(value = .rxEtTransCache$values[[.i]]))
     }
   }
