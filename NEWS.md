@@ -25,6 +25,24 @@
   the life of the session (a few MB at the largest table it keeps), which
   `rxMemoryEstimate()` does not count.
 
+- `rxSolve(..., returnType = "matrix")` fills the matrix from the solved
+  columns directly instead of converting each one into a vector first.  It no
+  longer zero-fills the matrix before writing every element of it, and no
+  longer allocates a whole extra column for each integer, logical or compact
+  column on the way.  A 2.4 million record matrix solve takes about 5% less
+  wall time on one core and about a tenth less on four.  The data frame it is
+  built from is unchanged, and so is every value in the matrix.
+
+- A solve's output columns are no longer zeroed before the solve fills them.
+  Every column of the returned data frame was allocated zero-filled, serially,
+  and then overwritten in full by the parallel fill, and the `id` column was
+  allocated and thrown away whenever a compact sequence replaced it.  A large
+  simulation spends less time building its output: 2000 subjects over 1200
+  times (2.4 million records) takes about 10% less wall time on four cores, and
+  about a third less when the output is wide (20-odd columns).  A single
+  threaded solve is unchanged, since the fill faults the same pages in either
+  way.  The returned object is unchanged.
+
 - `rxSolve()` spends much less time before the solve starts.  `rxControl()`
   returns the control it built last when a call repeats its arguments, the
   per-solve `rxMemoryEstimate()` is skipped for a solve too small to be
