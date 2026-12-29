@@ -493,6 +493,7 @@ def <- unique(c(
     "_rxDelayD2",
     "_rxDelayD3",
     "_rxPast",
+    "_rxPastD",
     "_assignFuns0",
     "_assignFuns",
     "_getRxSolve_",
