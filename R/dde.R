@@ -401,7 +401,7 @@
 .rxResolveRootVarsSE <- function(exprText, model) {
   .seen <- character(0)
   .roots <- character(0)
-  .stack <- all.vars(parse(text = exprText))
+  .stack <- all.vars(parse(text = .rxSensNameSE(exprText)))
   while (length(.stack) > 0L) {
     .v <- .stack[[1L]]
     .stack <- .stack[-1L]
@@ -414,7 +414,7 @@
       .roots <- c(.roots, .v)
       next
     }
-    .fv <- tryCatch(all.vars(parse(text = rxFromSE(.def))), error = function(e) .v)
+    .fv <- tryCatch(all.vars(parse(text = .rxSensNameSE(rxFromSE(.def)))), error = function(e) .v)
     if (length(.fv) == 0L) {
       ## numeric constant: not a parameter root
     } else if (length(.fv) == 1L && .fv == .v) {
@@ -524,7 +524,7 @@
       .dtauByP <- stats::setNames(rep("0", length(params)), params)
       ## eval the duration text in the env to resolve intermediates (S() on a
       ## function expression is intercepted here)
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = model), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(model, .tau)
       if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
         for (.pp in params) {
           ## assign before rxFromSE, which captures its argument (NSE)
@@ -614,7 +614,7 @@
       # one delay term per state/param (per-cmt alag/f)
       .sensCmt <- paste0("rx__sens_", .si, "_BY_", .p, "__")
       .z <- .cand[[1L]]$z
-      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .z$tau, .z$djac, .cand[[1L]]$dt, .z$lagF))
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .z$tau, .z$djac, .cand[[1L]]$dt, .z$lagF, .states))
     }
   }
   assign("..sensDelayAlagF", if (length(.alagf)) .alagf else NULL, envir = model)
@@ -709,12 +709,35 @@
   if (length(cands) == 1L) cands else list()
 }
 
+## `e` as read `tau` earlier: each state from its history, and t shifted
+.rxDelayEarlier <- function(e, states, tau) {
+  if (is.name(e)) {
+    .nm <- as.character(e)
+    if (.nm %in% states) {
+      ## just before the dose: the history holds the value after it at the dose time
+      return(call("delay", e, call("+", call("(", tau), 1e-7)))
+    }
+    if (.nm %in% c("t", "time")) {
+      return(call("(", call("-", e, call("(", tau))))
+    }
+    return(e)
+  }
+  if (is.call(e)) {
+    for (.i in seq_along(e)[-1L]) {
+      e[[.i]] <- .rxDelayEarlier(e[[.i]], states, tau)
+    }
+  }
+  e
+}
+
 ## alag()/f() lines of the jump bolus on a 1st-order sensitivity compartment
-.rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF) {
+.rxDelayJumpAlagF <- function(sensCmt, tau, djac, dt, lagF, states) {
   .lag <- if (identical(lagF$lag, "0")) tau else paste0("(", tau, ")+(", lagF$lag, ")")
   .f <- sprintf("-(%s)*(%s)", djac, dt)
   if (!identical(lagF$f, "1")) {
-    .f <- paste0(.f, "*(", lagF$f, ")")
+    ## the bolus is given `tau` after the dose whose f() it repeats
+    .at <- .rxDelayEarlier(str2lang(lagF$f), states, str2lang(tau))
+    .f <- paste0(.f, "*(", paste(deparse(.at, width.cutoff = 500L), collapse = ""), ")")
   }
   c(sprintf("alag(%s)=%s", sensCmt, .lag), sprintf("f(%s)=%s", sensCmt, .f))
 }
@@ -800,11 +823,11 @@
       }
       .g <- "rx__gdlyJTMP__"
       .dj <- symengine::D(
-        symengine::S(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g))))),
+        symengine::S(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
         symengine::S(.g)
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .tau)[[1L]]), envir = .m), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(.m, .tau)
       .lagF <- .rxDelayDoseLagF(.m, .stateJ, calcSens)
       for (.p in calcSens) {
         .dtau <- "0"
@@ -847,7 +870,7 @@
       # jump [S_i] = -(F_Xd_ij) * [y_j] * d(alag_j + tau)/dp  ==  bolus [y_j]
       # with lag alag_j + tau, bioavailability -(F_Xd_ij)*d(alag_j + tau)/dp*F_j,
       # on the sensitivity compartment.
-      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF))
+      .alagf <- c(.alagf, .rxDelayJumpAlagF(.sensCmt, .c$tau, .c$djac, .c$dt, .c$lagF, .st))
       .jumpMap[[length(.jumpMap) + 1L]] <- list(sensCmt = .sensCmt, stateJ = .c$stateJ)
     }
   }
@@ -1354,6 +1377,49 @@
   invisible(TRUE)
 }
 
+#' Add the pre-history of the second- and third-order sensitivities
+#'
+#' `past(rx__sens_<s>_BY_<p>_BY_<q>__, tau) = d^2 expr/dp dq`, and likewise with
+#' three parameters, appended to `..pastLines`.
+#'
+#' @param model symengine environment from the model loader.
+#' @param sensVec the second- or third-order `..sens` vector.
+#' @param states ODE states of the model.
+#' @return nothing, called for its side effect on `model`.
+#' @noRd
+.rxDelayPastSens <- function(model, sensVec, states) {
+  .cmts <- sub("^d/dt\\((rx__sens_.+?__)\\)=.*$", "\\1", sub("\n.*$", "", sensVec), perl = TRUE)
+  .lines <- character(0)
+  for (.si in states) {
+    .pe <- .rxPastFromEnv(model, .si)
+    if (is.null(.pe) || is.null(.pe$rhsB)) {
+      next
+    }
+    .pre <- paste0("rx__sens_", .si, "_BY_")
+    for (.cmt in unique(.cmts[startsWith(.cmts, .pre)])) {
+      .d <- .pe$rhsB
+      for (.p in strsplit(sub("__$", "", substring(.cmt, nchar(.pre) + 1L)), "_BY_", fixed = TRUE)[[1L]]) {
+        .d <- tryCatch(symengine::D(.d, .rxSEres(.p)), error = function(e) NULL)
+        if (is.null(.d)) {
+          break
+        }
+      }
+      if (is.null(.d)) {
+        next
+      }
+      .txt <- rxFromSE(.d)
+      if (!identical(.txt, "0")) {
+        .lines <- c(.lines, sprintf("past(%s,%s)=%s", .cmt, .pe$tau, .txt))
+      }
+    }
+  }
+  if (length(.lines) > 0L) {
+    .prev <- base::mget("..pastLines", envir = model, ifnotfound = list(NULL))[[1L]]
+    assign("..pastLines", unique(c(.prev, .lines)), envir = model)
+  }
+  invisible()
+}
+
 #' Augment second-order forward-sensitivity equations with the delayed terms
 #'
 #' Second-order analogue of `.rxDelaySensAugment()`: treating each
@@ -1376,44 +1442,7 @@
     return(sensVec)
   }
   .states <- rxStateOde(model)
-  ## 2nd-order pre-history: past(rx__sens_s_BY_p_BY_q__, tau) = d^2 expr/dp dq
-  .pastLines2 <- character(0)
-  for (.si in .states) {
-    .pe <- .rxPastFromEnv(model, .si)
-    if (is.null(.pe)) {
-      next
-    }
-    .rhsB <- .pe$rhsB
-    if (is.null(.rhsB)) {
-      next
-    }
-    .cmts <- regmatches(sensVec, regexpr(paste0("rx__sens_", .si, "_BY_[^,)]+_BY_[^,)]+__"), sensVec))
-    for (.cmt in unique(.cmts[nzchar(.cmts)])) {
-      .mm <- regmatches(
-        .cmt,
-        regexec(
-          paste0("^rx__sens_", .si, "_BY_(.+)_BY_(.+)__$"),
-          .cmt
-        )
-      )[[1L]]
-      if (length(.mm) != 3L) {
-        next
-      }
-      .d2 <- tryCatch(symengine::D(symengine::D(.rhsB, .rxSEres(.mm[2L])), .rxSEres(.mm[3L])), error = function(e) NULL)
-      if (is.null(.d2)) {
-        next
-      }
-      .d2Txt <- rxFromSE(.d2)
-      if (identical(.d2Txt, "0")) {
-        next
-      }
-      .pastLines2 <- c(.pastLines2, sprintf("past(%s,%s)=%s", .cmt, .pe$tau, .d2Txt))
-    }
-  }
-  if (length(.pastLines2)) {
-    .prevPast <- base::mget("..pastLines", envir = model, ifnotfound = list(NULL))[[1L]]
-    assign("..pastLines", unique(c(.prevPast, .pastLines2)), envir = model)
-  }
+  .rxDelayPastSens(model, sensVec, .states)
   .delayJac <- lapply(.states, function(.si) {
     .f <- get0(paste0("rx__d_dt_", .si, "__"), envir = model, inherits = FALSE)
     if (is.null(.f)) {
@@ -1484,7 +1513,7 @@
       ## rxDelayD/rxDelayD2 corrections below ("0" for a constant delay)
       .dtau <- stats::setNames(rep("0", length(params)), params)
       .d2tau <- list()
-      .tauRes <- tryCatch(eval(.rxSEresLang(parse(text = .t$tau)[[1L]]), envir = model), error = function(e) NULL)
+      .tauRes <- .rxSeEvalTxt(model, .t$tau)
       if (!is.null(.tauRes) && inherits(.tauRes, "Basic")) {
         .dE <- list()
         for (.pp in params) {
@@ -1754,6 +1783,7 @@
     return(sensVec)
   }
   .states <- rxStateOde(model)
+  .rxDelayPastSens(model, sensVec, .states)
   .delayJac <- lapply(.states, function(.si) {
     .f <- get0(paste0("rx__d_dt_", .si, "__"), envir = model, inherits = FALSE)
     if (is.null(.f)) {
