@@ -24,8 +24,8 @@
 #' record (or the interval ends for `eventType="intervalCensored"`) and free
 #' event-slot records that the solver re-times to the simulated event times
 #' (unused slots are dropped from the output) are added.  The added records
-#' have no covariate values, so the solver takes the ones in effect at their
-#' (possibly re-timed) times.  Each record's role is encoded in its `dv` (see
+#' have no covariate or `keep` values, so the solver takes the ones in effect at
+#' their (possibly re-timed) times.  Each record's role is encoded in its `dv` (see
 #' `src/tte.h`).
 #'
 #' @param ui rxode2 ui
@@ -40,7 +40,8 @@
     stop("simulating a tte() endpoint requires an event table", call. = FALSE)
   }
   .d <- as.data.frame(events)
-  for (.i in seq_along(.d)) {
+  # only id and cmt are compared and ordered as text; other factors keep their levels
+  for (.i in c(.rxTteCol(.d, "id"), .rxTteCol(.d, "cmt"))) {
     if (is.factor(.d[[.i]])) .d[[.i]] <- as.character(.d[[.i]])
   }
   .time <- .rxTteCol(.d, "time")
