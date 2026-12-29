@@ -1092,7 +1092,8 @@ The interpolation methods you can choose are:</p><ul><li><p><code>"locf"</code> 
 <li><p><code>"nocb"</code> – next observation carried backward.</p></li>
 <li><p><code>"na"</code> – no interpolation, simply put <code>NA</code> for the
 interpolated <code>keep</code> covariates.</p></li>
-</ul></dd>
+</ul><p>The rows a <code>tte()</code> simulation adds take a data value: the next one
+with <code>"nocb"</code>, otherwise the last one at or before their time.</p></dd>
 
 
 <dt id="arg-addcov">addCov<a class="anchor" aria-label="anchor" href="#arg-addcov"></a></dt>
