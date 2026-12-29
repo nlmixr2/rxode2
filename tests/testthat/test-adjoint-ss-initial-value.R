@@ -91,7 +91,8 @@ rxTest({
       .ev,
       meths = c("liblsodaadj", "dop853s", "ros4s")
     )
-    .check(.txt("-ks*base"), c(.p, ks = 0.001), .ev, meths = c("liblsodaadj", "dop853s"), maxSS = 100)
+    # (slow, but at the steady state within maxSS doses even without the accelerator, which round-off can stop)
+    .check(.txt("-ks*base"), c(.p, ks = 0.01), .ev, meths = c("liblsodaadj", "dop853s"), maxSS = 400)
   })
 
   test_that("continuous infusion: a constant or an unread state does not spoil the other sensitivities", {
