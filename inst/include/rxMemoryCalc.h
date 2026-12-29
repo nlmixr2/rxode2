@@ -12,6 +12,28 @@
 #endif
 
 /* ---------------------------------------------------------------------------
+ * Per-subject solver counters (rc, slvr, dadt, jac)
+ *
+ * Every right-hand side call increments its subject's dadt counter, so with
+ * one counter per int the subjects a thread owns share cache lines with the
+ * subjects of other threads and the line bounces between cores.  Each subject
+ * gets its own 64-byte line instead: RX_CTR_LINE ints apart, the four counters
+ * of one subject together at the start of the line.  The block is aligned with
+ * rxCtrBase(), for which RX_CTR_TOTAL() reserves one line of slack.
+ * --------------------------------------------------------------------------- */
+#define RX_CTR_LINE 16 /* ints in a 64-byte cache line */
+#define RX_CTR_RC   0
+#define RX_CTR_SLVR 1
+#define RX_CTR_DADT 2
+#define RX_CTR_JAC  3
+#define RX_CTR_TOTAL(nSize) ((int64_t)RX_CTR_LINE * ((int64_t)(nSize) + 1))
+
+/* the first 64-byte boundary at or after p */
+static inline int *rxCtrBase(int *p) {
+  return (int*)(((uintptr_t)p + (uintptr_t)63) & ~(uintptr_t)63);
+}
+
+/* ---------------------------------------------------------------------------
  * rx_mem_layout
  *
  * Holds every intermediate element count produced by rxFillMemLayout().
@@ -47,7 +69,7 @@ typedef struct {
   /* --- gon components (all int) --- */
   int64_t nSize;       /* nsim * nsub                                          */
   int64_t n3;          /* neq * nSize               -- BadDose array            */
-  int64_t gon_total;   /* n3a_c + n3 + 4*nSize + nall*nsim                    */
+  int64_t gon_total;   /* n3a_c + n3 + RX_CTR_TOTAL(nSize) + nall*nsim (+ n12i) */
 } rx_mem_layout;
 
 /* ---------------------------------------------------------------------------
@@ -120,7 +142,7 @@ static inline void rxFillMemLayout(
   out->n12       = 0;
   out->n12i      = 0;
   out->n3        = (int64_t)neq * out->nSize;
-  out->gon_total = out->n3a_c + out->n3 + (int64_t)4 * out->nSize + nall * nsim;
+  out->gon_total = out->n3a_c + out->n3 + RX_CTR_TOTAL(out->nSize) + nall * nsim;
 }
 
 /* ---------------------------------------------------------------------------
