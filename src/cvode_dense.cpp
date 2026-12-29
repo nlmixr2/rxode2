@@ -190,9 +190,8 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               int ixds = ind->ixds;
               int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
               ind->idx  = -1 - trueIdx;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                          neq[1], ind);
+              _esHandleEvid(ind->extraDoseEvid[trueIdx], neq[0] + op->extraCmt, neq[0],
+                            ind->BadDose, ind->InfusionRate, yp, xout, neq[1], ind);
               istate    = 1;
               dense_initialized = false;
               ind->ixds = ixds;
