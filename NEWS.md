@@ -1697,6 +1697,9 @@
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
   `rate()` or `dur()`, were 0 for the parameters of those modifiers; they now
   match finite differences (#2884).
+- Third-order event sensitivities of a modeled `rate()` or `dur()` that reads a
+  state no longer miss the effect of an `alag()` whose first and second
+  derivatives are both 0 (for example `0.5 + tl^3` at `tl = 0`).
 - The event sensitivities of a modeled `rate()` or `dur()` that reads a state
   now read the state and its sensitivities at the infusion's stop where its
   start read them.  Before, the stop removed a different forcing than the start
