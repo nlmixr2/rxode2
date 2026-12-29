@@ -5,13 +5,13 @@
 #include <atomic>
 #include <mutex>
 // The kept records: one slot per subject, filled by est's inner solve (rxode2AdjKeepCtl what = 2 asks for it), taken by
-// the gradient's solve at the same point (what = 3 allows it); the controls are those of the liblsoda records.
+// the gradient's solve at the same point (what = 3 allows it).
 // A subject's inner solve is repeated many times (one per Newton step) and only the last one is replayed.  Each thread
 // therefore keeps the record of its latest solve in a buffer of its own (hot in the cache: a repeat of the same subject
 // overwrites it) and hands it to the subject's slot only when another subject's solve ends on the thread, or when the
 // gradient asks (flush); a sequence number lets the latest solve of a subject win when two threads held one.
 // valid is read without the slot mutex (rxStepKeepAsk, rxStepKeepGet from several threads): atomic, set after the swap.
-// failSeq: the sequence number of the latest failed solve of the subject; a record older than it is never published.
+// failSeq: the sequence number of the subject's latest failed solve or spent record; a record older than it is never published.
 struct rxStepKeepSlot {
   std::atomic<bool> valid{false}; bool allow = false, done = false; unsigned long seq = 0, failSeq = 0; rxStepRec rec;
   rxStepKeepSlot() {}
@@ -22,7 +22,7 @@ struct rxStepKeepSlot {
   }
 };
 static std::vector<rxStepKeepSlot> rxKeepSlots;
-struct rxStepThread { rxStepRec cur, pend; int pendSub = -1; unsigned long pendSeq = 0; bool on = false; };
+struct rxStepThread { rxStepRec cur, pend, sweep; int pendSub = -1; unsigned long pendSeq = 0; bool on = false; };
 static std::vector<rxStepThread *> rxThreads;
 static std::mutex rxThreadsMu;
 static std::mutex rxSlotMu;   // the compare + swap of a slot (two threads can hold a record of the same subject)
@@ -147,7 +147,9 @@ static void rxKeepReset(int nsub) {
   std::lock_guard<std::mutex> lk(rxThreadsMu);   // (an exiting thread publishes into the slots under it)
   for (rxStepThread *t : rxThreads) {
     t->pendSub = -1;
-    if (nsub <= 0) { t->on = false; t->cur = rxStepRec(); t->pend = rxStepRec(); }   // (the fit is over: no solve runs)
+    if (nsub > 0) continue;
+    t->on = false;   // (the fit is over: no solve runs)
+    t->cur = rxStepRec(); t->pend = rxStepRec(); t->sweep = rxStepRec();
   }
   rxMemResize(adjointSweep, rxKeepSlots, (size_t)std::max(nsub, 0));
   for (rxStepKeepSlot &K : rxKeepSlots) { K.valid.store(false); K.allow = K.done = false; K.failSeq = 0; }
@@ -207,7 +209,7 @@ rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n) {
 size_t rxStepKeptBytes(void) {
   std::lock_guard<std::mutex> lk(rxThreadsMu);
   size_t b = 0;
-  for (const rxStepThread *t : rxThreads) b += t->cur.bytes() + t->pend.bytes();
+  for (const rxStepThread *t : rxThreads) b += t->cur.bytes() + t->pend.bytes() + t->sweep.bytes();
   std::lock_guard<std::mutex> lkS(rxSlotMu);
   for (const rxStepKeepSlot &K : rxKeepSlots) b += K.rec.bytes();
   return b;
@@ -215,7 +217,12 @@ size_t rxStepKeptBytes(void) {
 void rxStepKeepSpend(int sub, bool replayed) {
   if (sub < 0 || sub >= (int)rxKeepSlots.size()) return;
   rxStepKeepSlot &K = rxKeepSlots[(size_t)sub];
-  std::lock_guard<std::mutex> lk(rxSlotMu);   // (a record pending elsewhere that is not newer is never published)
-  K.failSeq = std::max(K.failSeq, K.seq);
+  std::lock_guard<std::mutex> lk(rxSlotMu);   // (a record of the subject still pending on a thread is never published)
+  K.failSeq = ++rxSeq;
   K.valid.store(false); K.allow = false; K.done = replayed;
+}
+rxStepRec *rxStepRecSweep(rxStepRec *r) {
+  rxStepThread *t = rxThread();
+  std::swap(t->sweep, *r);
+  return &t->sweep;
 }
