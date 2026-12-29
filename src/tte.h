@@ -57,5 +57,7 @@ int rxTteLocate(int subj, int neq, double xs, const double *ys, double xout,
 int rxTteRecord(int subj, int k, double tStar, double hStar);
 void rxTteSetDone(int subj, int k);
 void rxTteSubjectFinish(rx_solving_options_ind *ind);
+int rxTteKeepValue(rx_solving_options_ind *ind, const double *vals, int i, int nocb,
+                   double *out);
 
 #endif
