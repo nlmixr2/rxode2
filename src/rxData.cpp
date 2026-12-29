@@ -8087,6 +8087,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     object = rxode2(object);
     rxSolveDat->mv = rxModelVars(object);
   }
+  // The event data belongs to the model as given: the Jacobian model swapped in
+  // below has the same parameters and states, and a table etTrans() translated
+  // for the given model is used as it is
+  RObject dataModel = object;
   if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
       (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
        rxImplicitMethod(asInt(rxControl[Rxc_stiff2], "stiff2")))) {
@@ -8578,7 +8582,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // Update event table with observations if they are missing
     {
       rxEtTransStrCmpParamsGuard strCmpParams(rxSolveDat->par1);
-      rxSolve_ev1Update(object, rxControl, specParams, extraArgs, params,
+      rxSolve_ev1Update(dataModel, rxControl, specParams, extraArgs, params,
                         ev1, inits, rxSolveDat);
     }
 
@@ -8756,7 +8760,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     _lastT0 = clock();
 #endif// rxSolveT
     if (!didNesting) {
-      rxSolve_simulate(object, rxControl, specParams, extraArgs,
+      rxSolve_simulate(dataModel, rxControl, specParams, extraArgs,
                        params, ev1, inits, rxSolveDat);
       // RSprintf("\nold method:\n");
     } else {
