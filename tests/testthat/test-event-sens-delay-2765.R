@@ -1,10 +1,7 @@
 rxTest({
   test_that("event sensitivities compile when f() reads delay() (#2765)", {
     .mod <- "y(0)<-10\nd/dt(y) <- -k*y\nd/dt(y2) <- 0\nf(y2) <- p*delay(y, 2)"
-    expect_warning(
-      .m <- rxode2(.mod, calcSens = c("p", "k"), calcJac = TRUE),
-      "treat delay\\(\\) in f"
-    )
+    expect_no_warning(.m <- rxode2(.mod, calcSens = c("p", "k"), calcJac = TRUE))
     .ev <- et(amt = 3, time = 5, cmt = "y2") |> et(c(4, 6, 8))
     .pars <- c(k = 0.2, p = 0.5)
     .s <- rxSolve(.m, .pars, .ev, method = "dop853", atol = 1e-12, rtol = 1e-12)
