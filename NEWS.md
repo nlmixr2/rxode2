@@ -14,6 +14,14 @@
 
 ## New features
 
+- `rxSolve()` spends much less time before the solve starts.  `rxControl()`
+  returns the control it built last when a call repeats its arguments, the
+  per-solve `rxMemoryEstimate()` is skipped for a solve too small to be
+  refused on a machine with memory to spare, and `rxModelVars()` is read once
+  instead of fourteen times.  A 1-subject, 2-observation solve costs 1.9 ms a
+  call instead of 3.3 ms; larger solves, where the time is in the solver, are
+  unchanged.  Results are identical.
+
 - Each subject's solver counters (`rc`, and the counts of solver steps, right-hand side
   calls and Jacobian evaluations) sit one cache line apart instead of in four arrays
   indexed by subject, so threads solving neighbouring subjects no longer share a cache
@@ -23,6 +31,12 @@
   `focei` fit 7.45 s to 5.96 s.  Results, the reported `$counts` and one-core times are
   unchanged.  The counters cost 64 bytes a subject instead of 16, which
   `rxMemoryEstimate()` counts.
+
+- liblsoda's integrator coefficients are now the precomputed tables that have been in the sources
+  unused (`CFODE_STATIC`), instead of being recomputed for every solver context.  `lsoda_common_t`
+  shrinks from 2328 to 472 bytes, so a solve of many subjects touches far less per-context memory;
+  a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
+  faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
 
 - Fits with `ros4`, `ros43`, `ros6`, `radauiia5` and the other implicit methods are set up about as fast as with
   `liblsoda` (#3134), and models with hundreds of sensitivity states now work.  The symbolic Jacobian of a model with
@@ -1573,6 +1587,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations now return the `keep` columns instead of `NA`: an added row (start, event, censoring or interval
+  end) has the data value in effect at its time, or the next one with `keepInterpolation = "nocb"`.  A factor `keep`
+  column stays a factor (#3106).
 - The `logit + boxCox` and `probit + boxCox` transforms (`logitNorm()`/`probitNorm()`
   with `boxCox()`) returned `NA` for every value, so these models could not be
   simulated or estimated.  They now apply Box-Cox to the logit/probit value, with
@@ -1580,6 +1597,9 @@
 - `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
   `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
   cap with the ETA unchanged (#1866).
+- `rxSolve()` on an nlmixr2 fit with a `tte()` endpoint now simulates the
+  events, as it does on `fit$finalUi`; it used to return `sim = 0` in every
+  record without a warning (#3105).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
