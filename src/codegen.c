@@ -220,7 +220,11 @@ void _rxode2parse_unprotect(void) {
 #include "../inst/include/rxMemAlloc.h"
 
 int rxAlagReadsState(void) {
-  return cslAlagReadsState();
+  return cslPropReadsState(ALAG);
+}
+
+int rxFReadsState(void) {
+  return cslPropReadsState(FBIO);
 }
 
 // Device units computed by rxg_pre() (#1901): the subject-level units of
@@ -372,10 +376,12 @@ static int rxgDevOpen(int show_ode) {
   return 0;
 }
 
+static void cgJacOffRows(void);
 // Device code: closes rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
 static int rxgDevClose(int show_ode) {
   if (!_rxgDev) return 0;
   if (show_ode != ode_dydt && show_ode != ode_jac) return 0;
+  if (show_ode == ode_jac) cgJacOffRows();
   sAppendN(&sbOut,  "}\n\n", 3);
   return 1;
 }
@@ -812,6 +818,7 @@ static void cgUserC(void) {
   }
   rxUPAll();
 }
+#include "codegenChunk.h"
 #include "codegenSubjConst.h"
 
 // A model with linCmt() compartments AND ODE states reads the linCmt amounts
@@ -1071,6 +1078,50 @@ static int linCmtArgsDefinedAt(int T, const char *line, char *bad) {
   return at0;
 }
 
+// one calc_jac line of type TJAC: mark the row it writes
+static void cgJacOffMarkRow(const char *line, int n, char *row) {
+  const char *jacPre = "__PDStateVar__[__DDT";
+  const char *s = strstr(line, jacPre);
+  int k;
+  if (s != NULL && sscanf(s + strlen(jacPre), "%d", &k) == 1 && k >= 0 && k < n) row[k] = 1;
+}
+
+// one TDDT line: track the _ON base that every d/dt() line of a state shares
+static void cgJacOffBase(const char *line, int n, int *base) {
+  const char *s = strstr(line, "__DDtStateVar__[__DDT");
+  int k, k2, b;
+  if (s == NULL) return;
+  int got = sscanf(s, "__DDtStateVar__[__DDT%d__] = ((double)(_ON[__DDT%d__]))*((double)(_ON[__DDT%d__]))",
+                   &k, &k2, &b);
+  if (got < 2 || k < 0 || k >= n) return;
+  if (got < 3 || b < 0 || b >= n) b = -1;
+  // gate on the base only when every d/dt() line of the state is
+  base[k] = (base[k] == -2 || base[k] == b) ? b : -1;
+}
+
+// calc_jac's tail: zero each df()/dy() row whose d/dt() is gated off, by the
+// _ON factors that state's d/dt() lines carry (parseDdt.h): the state itself
+// and, for a sensitivity state, the state it is a sensitivity of
+static void cgJacOffRows(void) {
+  const int n = tb.de.n;
+  if (!found_jac || !good_jac || n <= 0) return;
+  char *row = (char*)rxMemRalloc(fixed, n, sizeof(char));
+  int *base = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  memset(row, 0, (size_t)n);
+  for (int k = 0; k < n; k++) base[k] = -2;  // -2: no d/dt() line seen
+  for (int i = 0; i < sbPm.n; i++) {
+    if (sbPm.lType[i] == TJAC) cgJacOffMarkRow(sbPm.line[i], n, row);
+    else if (sbPm.lType[i] == TDDT) cgJacOffBase(sbPm.line[i], n, base);
+  }
+  for (int k = 0; k < n; k++) {
+    if (!row[k] || tb.idu[k] == 0) continue;
+    sAppend(&sbOut, "  if (!_ON[__DDT%d__]", k);
+    if (base[k] >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base[k]);
+    sAppend(&sbOut, ") for (int _c = 0; _c < (int)(__NROWPD__); ++_c) "
+            "__PDStateVar__[__DDT%d__*(__NROWPD__)+_c] = 0.0;\n", k);
+  }
+}
+
 // whether function show_ode (dydt or calc_jac) emits line i: neither emits
 // f(), alag(), rate(), dur(), x(0) and past() lines; the df()/dy() lines are
 // calc_jac's only
@@ -1252,6 +1303,47 @@ static inline int mexpNState(void) {
   return n;
 }
 
+// ME() and IndF() tail: zero the row of a switched-off compartment, and of its
+// sensitivity compartments, as the _ON factors of d/dt() do (parseDdt.h).
+// ME() is column-major (nCol = states); IndF() is a vector (nCol = 0).  ME()
+// also zeroes the compartment's column: it is propagated with the raw state,
+// while d/dt() reads an off compartment as 0.
+static void cgMexpOffRows(int nCol) {
+  for (int i = 0; i < tb.de.n; i++) {
+    if (tb.idu[i] != 1) continue;
+    int base = sensBaseDe(tb.de.line[i]);
+    sAppend(&sbOut, "  if (!_ON[__DDT%d__]", i);
+    if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
+    if (nCol) {
+      sAppend(&sbOut, ") for (int _c = 0; _c < %d; _c++) _mat[_c * %d + __DDT%d__] = 0.0;\n", nCol, nCol, i);
+      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n", i, nCol, i, nCol);
+    } else {
+      sAppend(&sbOut, ") _matf[__DDT%d__] = 0.0;\n", i);
+    }
+  }
+}
+
+// The #define of a model function's unique name.  Calls of the model's linCmtB go through
+// _rxLcBsw (second-order reads without a call): its unique name is also a function-like macro,
+// while the pointer is still declared and assigned under the name alone (a macro that takes
+// arguments is not expanded without a '(').
+static void cgDefineFun(const char *extra, const char *pMd5, const char *fnNm) {
+  const char *rnd = genRandomChar();
+  sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n", fnNm, extra, pMd5, __timeId, fnNm, rnd);
+  if (!strcmp(fnNm, "linCmtB")) {
+    sAppend(&sbOut, "#define _rx%s%s%ld_%s_%s(...) _rxLcBsw(_rxLcInlineP, _rx%s%s%ld_%s_%s, __VA_ARGS__)\n",
+            extra, pMd5, __timeId, fnNm, rnd, extra, pMd5, __timeId, fnNm, rnd);
+  }
+  __timeId++;
+}
+
+// Cut the long function codegen(show_ode) has just written into smaller ones
+static void ckApplyFn(int show_ode) {
+  if (show_ode == ode_dydt) ckApply("dydt", 1);
+  if (show_ode == ode_jac) ckApply("jac", 0);
+  if (show_ode == ode_lhs) ckApply("lhs", 1);
+}
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
@@ -1264,6 +1356,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
   } else {
     int i, j;
     char *buf;
+    _ckFnAt = _ckBodyAt = _ckEnd = -1;
     if (rxgDevOpen(show_ode)) {
       // device code: rxg_pre()/rxg_dydt()/rxg_jac() have no host header
     } else if (show_ode == ode_dydt){
@@ -1271,11 +1364,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       if (strncmp("rx_", libname, 3) != 0) extra = libname;
       writeHeader(pMd5, extra);
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
-        sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n",
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                extra, pMd5, __timeId++,
-                R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                genRandomChar());
+        cgDefineFun(extra, pMd5, R_CHAR(STRING_ELT(_rxode2parse_functionName, i)));
       }
       sAppendN(&sbOut,"#include <rxode2_model_shared.h>\n",33);
       int mx = maxSumProdN;
@@ -1347,12 +1436,14 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut, "SEXP %smodel_vars(void);\n", prefix);
       sAppendN(&sbOut,"\n", 1);
 
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "\n// prj-specific differential eqns\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
               "#endif\nvoid ");
       sAppend(&sbOut, "%sdydt(int *_neq, double __t, double * __restrict__ __zzStateVar__, double * __restrict__ __DDtStateVar__)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = _neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=1;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0;\n  (void)_wasAtEventTime;\n", prefix);
     } else if (show_ode == ode_jac){
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut, "// Jacobian derived vars\nvoid %scalc_jac(int *_neq, double __t, double *__zzStateVar__, double *__PDStateVar__, unsigned int __NROWPD__) {\n  int _itwhile = 0;\n  (void)_itwhile;\n    int _cSub=_neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=2;\n", prefix);
     } else if (show_ode == ode_ini){
       sAppend(&sbOut,  "// Functional based initial conditions.\nvoid %sinis(int _cSub, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  \n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n _ind->_rxFlag=3;\n", prefix);
@@ -1544,6 +1635,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               "  (void)_esFRaw;\n" : "",
               _esBuf);
     } else {
+      _ckFnAt = sbOut.o;
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
@@ -1630,6 +1722,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          show_ode != ode_past &&
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
+      _ckBodyAt = sbOut.o;
       int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
       _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
       _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
@@ -1770,6 +1863,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       scCgLine(sbPm.n, show_ode);
       _scGroupBreak = -1;
       rxgPreLine(sbPm.n, show_ode); // closes a unit left open
+      _ckEnd = sbOut.o;
       _cslKeep = NULL;
       // End statements
       switch (show_ode){
@@ -1817,6 +1911,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
       //sAppendN(&sbOut, "  free(__ld_DDtStateVar__);\n");
+      cgJacOffRows();
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->jac_counter[0]++;\n", 52);
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_ini){
@@ -1849,6 +1944,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         sAppendN(&sbOut,  ";\n", 2);
         j++;
       }
+      _ckEnd = sbOut.o;
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mtime && nmtime){
       sAppendN(&sbOut,  "\n", 1);
@@ -1887,6 +1983,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
         }
       }
+      cgMexpOffRows(nState);
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_indLinVec && tb.isMexp) {
       sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", mexpNState());
@@ -1907,10 +2004,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
         }
       }
+      cgMexpOffRows(0);
       sAppendN(&sbOut,  "}\n", 2);
     } else {
       sAppendN(&sbOut,  "}\n", 2);
     }
+    ckApplyFn(show_ode);
   }
   _rxode2parse_unprotect();
 }

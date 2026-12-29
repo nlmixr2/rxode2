@@ -73,6 +73,20 @@ static inline double _div0_(double denom, rx_solve *rx) {
 #define _div0(a) _div0_(a, _solveData)
 #define factorial(a) exp(lgamma1p(a))
 #define sign_exp(sgn, x)(((sgn) > 0.0) ? exp(x) : (((sgn) < 0.0) ? -exp(x) : 0.0))
+// R_pow_di (R's arithmetic.c) for a finite x and a small exponent |n| <= 4, written out: the same multiplications in
+// the same order, so the same bits. R_pow_di is a call into libR; with a constant n (the generated x^2, x^-2)
+// this compiles to a few multiplications at any optimisation level
+static inline double Rx_pow_di_small(double x, int n) {
+  const int m = n < 0 ? -n : n;
+  const double x2 = x * x;
+  const double p = (m == 1) ? x : (m == 2) ? x2 : (m == 3) ? x * x2 : x2 * x2;
+  return n < 0 ? 1.0 / p : p;
+}
+// R_pow_di, with the written-out form for a compile-time constant exponent -4 .. 4 (not 0) and a finite base
+static inline double Rx_pow_di_inl(double x, int n) {
+  if (__builtin_constant_p(n) && n != 0 && n >= -4 && n <= 4 && __builtin_isfinite(x)) return Rx_pow_di_small(x, n);
+  return R_pow_di(x, n);
+}
 static inline double Rx_pow_(double a, double b, rx_solve *rx) {
   double a0 = a;
   if (rx->safePow) {
@@ -85,7 +99,7 @@ static inline double Rx_pow_(double a, double b, rx_solve *rx) {
   } else if (b != 0.0 && b >= -16.0 && b <= 16.0 && b == (double)(int)b) {
     // an integer exponent (the generated code writes x^-2 as Rx_pow(x, -2)): repeated multiplication, not libm's pow;
     // R_pow_di forms x^|n| before 1/x^|n|, so a 0 or non-finite result (overflowed intermediate) goes to R_pow
-    double r = R_pow_di(a0, (int)b);
+    double r = Rx_pow_di_inl(a0, (int)b);
     if (r != 0.0 && R_FINITE(r)) return r;
     return R_pow(a0, b);
   } else {
@@ -103,7 +117,7 @@ static inline double Rx_pow_di_(double a, double b, rx_solve *rx) {
   if (rx->useStdPow) {
     return pow(a0, b);
   } else {
-    return R_pow_di(a0, (int)b);
+    return Rx_pow_di_inl(a0, (int)b);
   }
 }
 #define Rx_pow_di(a, b) Rx_pow_di_(a, b, _solveData)
@@ -342,6 +356,9 @@ static inline double _clamp(double x, double lo, double hi) {
 #define _tlast01(x) (ISNA(_ind->tlastS[x]) ? 0 : _ind->tlastS[x])
 // dose-time sensitivity slot i of tlast()/tfirst() (rxode2parseHandleEvid.h)
 #define _rxTlS(i) (_ind->esTlUsed = 1, (_ind->esTlS != NULL && (i) < _ind->esTlSCap) ? _ind->esTlS[i] : 0.0)
+// the same slot read by an alag() derivative, which marks esTlUsed itself
+// (.rxEventSensMarkHist())
+#define _rxTlSL(i) ((_ind->esTlS != NULL && (i) < _ind->esTlSCap) ? _ind->esTlS[i] : 0.0)
 #define _tfirst0()  _ind->tfirst
 #define _tfirst00()  (ISNA(_ind->tfirst) ? 0 : _ind->tfirst)
 #define _tfirst1(x) _ind->tfirstS[x]
@@ -449,6 +466,32 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double p4, double p5,
                              double ka);
 
+/* A model call linCmtB(...) goes through _rxLcBsw (codegen.c defines the model's linCmtB name
+   as a macro over it).  The second-order reads which1 = -20 (amount Hessian, which2 =
+   row*49 + k*7 + l) and -21 (concentration Hessian, which2 = k*7 + l) are served from the block
+   rxode2lincmt keeps for the individual's record: its first member (hessBlk, see linCmt.cpp)
+   points at the record's m amount Hessians (n*n each) then the concentration Hessian, so a
+   read is two loads.  The offset is compile-time arithmetic (shape and which2 are literals);
+   NA where the read has no entry, as the call form answers.  *inl (rxLcInlinePtr) is 0 when
+   the loaded rxode2lincmt has no such block: then the read is a call as well. */
+static inline __attribute__((always_inline)) int _rxLcBswOff(int ncmt, int oral0, int which1, int which2) {
+  const int m = ncmt + oral0, n = 2*ncmt + oral0;
+  const int k = (which2 % 49) / 7, l = which2 % 7;
+  if (which1 == -20) return (which2 >= 0 && which2 / 49 < m && k < n && l < n) ? (which2 / 49)*n*n + k + l*n : -1;
+  return (which2 >= 0 && which2 < 49 && k < n && l < n) ? m*n*n + k + l*n : -1;
+}
+static inline __attribute__((always_inline)) double _rxLcBsw(const int *inl, linCmtB_p fn, rx_solve *rx, int id,
+    double _t, int linCmt, int ncmt, int oral0, int which1, int which2, int trans,
+    double p1, double v1, double p2, double p3, double p4, double p5, double ka) {
+  if ((which1 == -20 || which1 == -21) && *inl) {
+    const int off = _rxLcBswOff(ncmt, oral0, which1, which2);
+    if (off < 0) return NA_REAL;
+    const double *const *h = (const double *const *)rx->subjects[id].linCmtBind;
+    return h == NULL ? NA_REAL : (*h)[off];
+  }
+  return fn(rx, id, _t, linCmt, ncmt, oral0, which1, which2, trans, p1, v1, p2, p3, p4, p5, ka);
+}
+
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
 // covariates only at the parameter positions p < nrd with rd[p] != 0
 typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
@@ -467,6 +510,8 @@ typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
 /* the number of registered hooks, read by a model at the end of every dydt (rxDydtForceNPtr) */
 typedef const int *_rxConstIntP;
 typedef _rxConstIntP (*_rxDydtForceNPtr_t)(void);
+/* whether second-order linCmtB() reads may be served without a call (_rxLcBsw) */
+typedef _rxConstIntP (*_rxLcInlinePtr_t)(void);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
 typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);

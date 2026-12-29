@@ -44,6 +44,8 @@ rxTest({
     d <- abs(x - y)
     max(ifelse(sc > 0, d / sc, d))
   }
+  # largest absolute distance relative to the largest entry of y
+  .relScaled <- function(x, y) max(abs(as.numeric(x) - as.numeric(y))) / max(abs(as.numeric(y)))
   # ... over the value and every sensitivity column
   .relCols <- function(a, b) {
     if (!.sameShape(a, b)) {
@@ -60,10 +62,7 @@ rxTest({
       0
     ))
   }
-  # linCmtSensPhi = 0 by default here: the transition-matrix routes assemble
-  # the row in plain doubles from the window, so the scalar type never
-  # reaches them.  The dual pass is what these tests are about, so they have
-  # to ask for the route that uses it.
+  # linCmtSensPhi = 0 by default here; the one kernel gives the same answer for any setting.
   .solve <- function(m, ncmt, oral0, ev, phi = 0L, ...) {
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", linCmtSensPhi = phi, ...)
   }
@@ -109,9 +108,7 @@ rxTest({
     st <- .linCmtTestStats()
     expect_lt(.relCols(adm, ad), 1e-10)
     expect_true(.relDiff(adm, ref) < 1e-6)
-    # the ss=1/ss=2 rows use the unfactored SS kernels: those go through the
-    # full dual evaluator, the ordinary rows through the dual tail
-    expect_true(st[["seqFullRows"]] > 0L)
+    # the one kernel takes every row, steady-state rows included, with all directions in one pass
     expect_true(st[["dualRows"]] > 0L)
   })
 
@@ -185,16 +182,19 @@ rxTest({
       }
       a <- call1(3L)
       b <- call1(32L)
-      # the value is one shared primal and does hold to the bit
-      expect_identical(as.numeric(a$val), as.numeric(b$val))
-      expect_lt(.relMax(a$J, b$J), 1e-10)
-      expect_lt(.relMax(a$Jg, b$Jg), 1e-10)
+      # the value is one shared primal and holds to rounding
+      # FMA on macOS arm64 gives a 1-ulp difference
+      expect_equal(as.numeric(a$val), as.numeric(b$val), tolerance = 1e-14)
+      # scaled by the largest entry: entries that are exactly zero carry 1e-16 noise
+      expect_lt(.relScaled(a$J, b$J), 1e-10)
+      expect_lt(.relScaled(a$Jg, b$Jg), 1e-10)
     }
   })
 
-  # .linCmtTestEvDoseThenObs() has irregular gaps, so linCmtSensPhi = 1
-  # builds no reusable matrix there; this design makes its rows hit it
-  test_that("ADm and AD agree on linCmtSensPhi = 1 transition-matrix hits", {
+  # a uniform dosing design (every row gap equal): the one kernel takes each row in one
+  # pass, AD and ADm agree with each other and with reverse mode, and linCmtSensPhi is
+  # accepted without changing the answer
+  test_that("ADm and AD agree on a uniform design, whatever linCmtSensPhi says", {
     ev <- .linCmtTestEvUniform()
     for (cfg in list(c(1L, 0L), c(1L, 1L), c(2L, 0L), c(2L, 1L), c(3L, 0L), c(3L, 1L))) {
       ncmt <- cfg[1]
@@ -206,8 +206,7 @@ rxTest({
         invisible(.linCmtTestStats())
         on <- .solve(m, ncmt, oral0, ev, linCmtSensType = st, phi = 1L)
         s <- .linCmtTestStats()
-        expect_true(s[["phiBuild"]] >= 1L)
-        expect_true(s[["phiRows"]] > 0.9 * s[["seqTailRows"]])
+        expect_true(s[["dualRows"]] > 0L)
         expect_true(.relDiff(on, off) < 1e-9)
         expect_true(.relDiff(on, ref) < 1e-6)
       }

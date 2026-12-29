@@ -160,7 +160,9 @@ rxTest({
     .m <- rxode2(.x$text)
     .cov <- withr::with_seed(4, lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * 2), length(.obs), 2)))
     .g1 <- .rxAdjointSeeded(.m, .s$p, .ev, .cov, .x$np, method = "cvodesadj")$grad
-    .g9 <- .rxAdjointSeeded(.m, .s$p, .ev, lapply(.cov, function(c) c * 1e-9), .x$np, method = "cvodesadj")$grad
-    expect_equal(.g9 * 1e9, .g1, tolerance = 1e-10)
+    # 2^-30 (about 1e-9) scales the cover without rounding; 1e-9 rounds its entries, which can change the
+    # solver's steps and move the gradient within its error at the default tolerances
+    .g9 <- .rxAdjointSeeded(.m, .s$p, .ev, lapply(.cov, function(c) c * 2^-30), .x$np, method = "cvodesadj")$grad
+    expect_equal(.g9 * 2^30, .g1, tolerance = 1e-10)
   })
 })

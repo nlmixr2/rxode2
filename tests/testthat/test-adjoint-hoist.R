@@ -157,3 +157,14 @@ test_that("adjoint model cache key follows rxCondition()", {
   rxode2::rxCondition(.m1, FALSE)
   expect_identical(.m(.m1, "k"), .all)
 })
+
+test_that("a shared `~` line of parameters and a state has its exp() of parameters hoisted, a `~` line of parameters alone is kept", {
+  h <- utils::getFromNamespace(".rxAdjointHoist", "rxode2")
+  r <- h(
+    c("rx_expr_s41__~(exp(THETA_4_+ETA_4_))+x2", "rx_expr_s4__~exp(THETA_1_+ETA_1_)", "d/dt(x)=exp(a)*x"),
+    c("THETA_4_", "ETA_4_", "THETA_1_", "ETA_1_", "a")
+  )
+  expect_equal(r$defs, c(".rxh1__~exp(THETA_4_ + ETA_4_)", ".rxh2__~exp(a)"))
+  expect_equal(r$lines[1:2], c("rx_expr_s41__~(.rxh1__) + x2", "rx_expr_s4__~exp(THETA_1_+ETA_1_)"))
+  expect_equal(r$lines[3], "d/dt(x)=.rxh2__ * x")
+})

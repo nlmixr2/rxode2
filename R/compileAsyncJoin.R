@@ -109,6 +109,17 @@
       .p$status <- .st
     }
   }
+  # a failed direct `make` is built again with `R CMD SHLIB` (`.rxShlibDirect()`)
+  if (!is.null(.p$run$fallback) && !(identical(as.integer(.status), 0L) && file.exists(.p$tmp))) {
+    unlink(c(.p$tmp, sub("\\.c$", ".o", .p$c)))
+    .p$run[c("cmd", "args")] <- .p$run$fallback
+    .p$run$fallback <- NULL
+    .p$pid <- NULL
+    .p$status <- NULL
+    .rxCompileAsyncEnv$pend[[dll]] <- .p
+    return(.rxCompileJoin(dll))
+  }
+  .rxCompileEnv$route <- if (is.null(.p$run$fallback)) "SHLIB" else "make"
   # off the list, and the C-side join hook off while this one loads: loading the
   # library assigns its pointers (rxAssignPtr), which would join all the others
   .rxCompileAsyncEnv$pend[[dll]] <- NULL

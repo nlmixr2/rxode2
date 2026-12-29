@@ -28,6 +28,7 @@
 #include <map>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
+#include <cstring>   // std::memcpy in the returnType="matrix" fill
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@
 #include "rxode2_df.h"
 #include "rxProtect.h"
 #include "rxLsodaLay.h"
+#include "tte.h"
 #include "../inst/include/rxMemoryCalc.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
@@ -219,6 +221,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
@@ -3876,6 +3879,17 @@ extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid
   return ind->par_ptr[idx-1];
 }
 
+// The keep value of sorted record i of a subject whose records start at `fid`
+extern "C" double get_fkeepRec(int col, rx_solving_options_ind *ind, int fid, int i) {
+  double val;
+  if (_keepCovIdx[col] == 0 &&
+      rxTteKeepValue(ind, _keepCovPtrs[col] + fid, i,
+                     getRxSolve_()->op->keep_interp == 0, &val)) {
+    return val;
+  }
+  return get_fkeep(col, fid + ind->ix[i], ind, fid);
+}
+
 extern "C" int get_fkeepType(int col) {
   List cur = keepFcovType[col];
   return as<int>(cur[0]);
@@ -5164,6 +5178,13 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     } else {
       std::fill_n(datIi.begin(), datIi.size(), 0.0);
     }
+    // a paired stop's ii holds etTrans()'s count back to its start, not an
+    // interval; the solve has the pair itself
+    auto recordIi = [&](int i) {
+      bool counted = _globals.ginfPair != NULL && _globals.ginfPair[i] < 0 &&
+        _globals.ginfPair[i] != RX_INF_UNPAIRED && datIi[i] > 0.0;
+      return counted ? 0.0 : datIi[i];
+    };
     ncov = 0;
     std::vector<int> covPos(dfN);
     curcovi=0;
@@ -5478,10 +5499,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           seg1 = 0.0;
           tlast = NA_REAL;
         }
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
         if (isDose(_globals.gevid[i])){
           _globals.gidose[j] = i-lasti;
@@ -5608,10 +5629,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           tlast = NA_REAL;
         }
         // Create index
-        _globals.gii[i] = datIi[i];
+        _globals.gii[i] = recordIi(i);
         _globals.gamt[i] = amt[i];
         rxHmaxSeg(&seg1, i != lasti, i != lasti ? time0[i-1] : 0.0, time0[i],
-                  isDose(_globals.gevid[i]), datIi[i]);
+                  isDose(_globals.gevid[i]), _globals.gii[i]);
         if (seg1 > seg2) seg2 = seg1;
 
         if (isDose(_globals.gevid[i])){
@@ -6597,10 +6618,10 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           ind->BadDose = &_globals.gBadDose[op->neq*cid];
           // Hmax defined above.
           ind->sim = simNum+1;
-          ind->rc = &_globals.grc[cid];
-          ind->slvr_counter = &_globals.slvr_counter[cid];
-          ind->dadt_counter = &_globals.dadt_counter[cid];
-          ind->jac_counter = &_globals.jac_counter[cid];
+          ind->rc = &_globals.grc[(int64_t)cid*RX_CTR_LINE];
+          ind->slvr_counter = &_globals.slvr_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->dadt_counter = &_globals.dadt_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->jac_counter = &_globals.jac_counter[(int64_t)cid*RX_CTR_LINE];
           if (simNum){
             // Assign the pointers to the shared data
             indS = rx->subjects[id];
@@ -6899,9 +6920,13 @@ static inline Environment rxSolve_genenv(const RObject &object,
   CharacterVector timeUnits = asCv(rxControl[Rxc_timeUnits], "timeUnits");
   CharacterVector amountUnits = asCv(rxControl[Rxc_amountUnits], "amountUnits");
 
-  std::copy(&_globals.slvr_counter[0], &_globals.slvr_counter[0] + rxSolveDat->nSize, slvr_counterIv.begin());
-  std::copy(&_globals.dadt_counter[0], &_globals.dadt_counter[0] + rxSolveDat->nSize, dadt_counterIv.begin());
-  std::copy(&_globals.jac_counter[0], &_globals.jac_counter[0] + rxSolveDat->nSize, jac_counterIv.begin());
+  // the counters are one cache line apart per subject (rxMemoryCalc.h)
+  for (int _ci = 0; _ci < rxSolveDat->nSize; ++_ci) {
+    int64_t _co = (int64_t)_ci*RX_CTR_LINE;
+    slvr_counterIv[_ci] = _globals.slvr_counter[_co];
+    dadt_counterIv[_ci] = _globals.dadt_counter[_co];
+    jac_counterIv[_ci]  = _globals.jac_counter[_co];
+  }
   Function newEnv("new.env", R_BaseNamespace);
   Environment e = newEnv(_["size"] = 29, _["parent"] = rxode2env());
   getRxModels();
@@ -7391,9 +7416,83 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif
       return dat;
     } else {
-      NumericMatrix tmpM((R_xlen_t)rx->nr, dat.size());
+      // Fill the matrix column by column, straight into its own storage.
+      // Rcpp's matrix constructor zero-fills every element before this writes
+      // it, as<NumericVector>() of an integer, logical or compact column
+      // allocates another whole column to throw away, and the column assignment
+      // copies element by element.  A column that is not numeric, integer or
+      // logical still goes through as<NumericVector>(), so a character column
+      // fails exactly as it did.
+      NumericMatrix tmpM(Rcpp::no_init_matrix((R_xlen_t)rx->nr, (R_xlen_t)dat.size()));
+      // the row count comes from the allocation, not from rx->nr: rx->nr is 64
+      // bit and the allocation takes an int, and the column assignment this
+      // replaces wrote through the allocated row count too
+      R_xlen_t nrM = (R_xlen_t)tmpM.nrow();
+      double *tmpMd = REAL(tmpM);
       for (unsigned int i = dat.size(); i--;){
-        tmpM(_,i) = as<NumericVector>(dat[i]);
+        double *outCol = tmpMd + (R_xlen_t)i * nrM;
+        SEXP curCol = dat[i];
+        int curType = TYPEOF(curCol);
+        bool byRegion = (Rf_xlength(curCol) == nrM) &&
+          (curType == REALSXP || curType == INTSXP || curType == LGLSXP);
+        if (byRegion && !ALTREP(curCol)) {
+          // a column that is already a plain vector is read straight off
+          if (curType == REALSXP) {
+            std::memcpy(outCol, REAL(curCol), (size_t)nrM * sizeof(double));
+          } else {
+            // NA_INTEGER and NA_LOGICAL are the same value
+            const int *curInt = (curType == INTSXP) ? INTEGER(curCol) : LOGICAL(curCol);
+            for (R_xlen_t _k = 0; _k < nrM; _k++) {
+              outCol[_k] = (curInt[_k] == NA_INTEGER) ? NA_REAL : (double)curInt[_k];
+            }
+          }
+          continue;
+        }
+        if (byRegion) {
+          // read a compact or integer column a region at a time, so an ALTREP
+          // one is never materialized; NA keeps the meaning
+          // as<NumericVector>() gave it.  A class that fills less of the region
+          // than asked drops the whole column to the conversion below rather
+          // than leaving the buffer's previous chunk in place.
+          const int nBuf = 1024;
+          double bufR[nBuf];
+          int bufI[nBuf];
+          for (R_xlen_t _st = 0; _st < nrM; _st += nBuf) {
+            R_xlen_t _n = (nrM - _st < (R_xlen_t)nBuf) ? (nrM - _st) : (R_xlen_t)nBuf;
+            if (curType == REALSXP) {
+              if (REAL_GET_REGION(curCol, _st, _n, bufR) != _n) {
+                byRegion = false;
+                break;
+              }
+              std::memcpy(outCol + _st, bufR, (size_t)_n * sizeof(double));
+            } else if (curType == INTSXP) {
+              if (INTEGER_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_INTEGER) ? NA_REAL : (double)bufI[_k];
+              }
+            } else {
+              if (LOGICAL_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_LOGICAL) ? NA_REAL : (double)bufI[_k];
+              }
+            }
+          }
+          if (byRegion) continue;
+        }
+        // the same conversion, and the same error, as before.  A column of
+        // another length cannot happen (a short one is wrapped back to nr
+        // before this point), but fill exactly the matrix's rows either way:
+        // never write past them, and never leave one unwritten.
+        NumericVector curNum = as<NumericVector>(curCol);
+        R_xlen_t nCopy = (curNum.size() < nrM) ? (R_xlen_t)curNum.size() : nrM;
+        std::copy_n(curNum.begin(), nCopy, outCol);
+        for (R_xlen_t _k = nCopy; _k < nrM; _k++) outCol[_k] = NA_REAL;
       }
       tmpM.attr("dimnames") = List::create(R_NilValue,dat.names());
 #ifdef rxSolveT
@@ -8326,6 +8425,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
       } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      _rc = rxAdjSecondaryRefuse(rxSolveDat->mv, op->stiff2, _rc, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
@@ -8966,11 +9066,14 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSubjConstParKinds(rx, op, _scHead);
     _globals.gSubjConstI = (rx->nSubjConst > 0) ? _scHead : NULL;
     _globals.gBadDose    = _globals.gon          + _mem.n3a_c;
-    _globals.grc         = _globals.gBadDose     + _mem.n3;
-    _globals.slvr_counter = _globals.grc         + rxSolveDat->nSize;
-    _globals.dadt_counter = _globals.slvr_counter + rxSolveDat->nSize;
-    _globals.jac_counter  = _globals.dadt_counter + rxSolveDat->nSize;
-    _globals.gix          = _globals.jac_counter  + rxSolveDat->nSize;
+    // one cache line of counters per subject (rxMemoryCalc.h), so threads do
+    // not share a line through their subjects' dadt counters
+    int *_ctr = rxCtrBase(_globals.gBadDose + _mem.n3);
+    _globals.grc          = _ctr + RX_CTR_RC;
+    _globals.slvr_counter = _ctr + RX_CTR_SLVR;
+    _globals.dadt_counter = _ctr + RX_CTR_DADT;
+    _globals.jac_counter  = _ctr + RX_CTR_JAC;
+    _globals.gix          = _globals.gBadDose + _mem.n3 + RX_CTR_TOTAL(rxSolveDat->nSize);
 
 #ifdef rxSolveT
     RSprintf("Time13: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -9651,8 +9754,18 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+#include "rk4sBlk.h"
 extern int rxRos4BlkN;
 extern int rxRos4BlkMax;
+
+// the z = (x, dx/deta) block layout of the one-step adjoint (src/rk4sBlk.h)
+int rxAdjBlkN = 0, rxAdjBlkNb = 0;
+static void rxAdjBlkLayout(CharacterVector state) {
+  std::vector<std::string> st(state.size());
+  for (int i = 0; i < state.size(); i++) st[i] = std::string(state[i]);
+  rk4sBlkLayoutFromNames(st, rxAdjBlkN, rxAdjBlkNb);
+}
+
 extern "C" {
   extern int rxLsodaN, rxLsodaNb;
   extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
@@ -9673,10 +9786,35 @@ struct rxSensLay {
   int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
   std::vector<int> off, row, pat, dep, col;
   rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
+  // per state, the order of its forward sensitivity (ssAnderson.h); empty when there is none
+  std::vector<int> depth;
 };
 
 static bool rxSensStart(const std::string &s, const char *pre) {
   return s.rfind(pre, 0) == 0;
+}
+// The order of each forward-sensitivity state: 0 for a model state, 1 for rx__sens_<cmt>_BY_<p>__, and one more
+// for each lower-order state the name extends (rx__sens_<cmt>_BY_<p>__ for ..._BY_<p>_BY_<q>__).  A _BY_ that is
+// part of a compartment or parameter name is not an order.  Empty when the model has no sensitivities.
+static std::vector<int> rxSensDepth(const std::vector<std::string> &state) {
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all(state.begin(), state.end());
+  for (const std::string &s : state) {
+    if (!rxSensStart(s, "rx__sens_")) base.push_back(s);
+  }
+  std::vector<int> depth;
+  if (base.size() == state.size()) return depth;
+  rxMemResize(fixed, depth, state.size(), 0);
+  for (size_t k = 0; k < state.size(); k++) {
+    const std::string &cur = state[k];
+    if (!rxSensStart(cur, "rx__sens_")) continue;
+    depth[k] = 1;
+    const std::string cmt = rxSsHoldCmt(cur, base, all);
+    for (size_t pos = cur.find("_BY_", cmt.size() + 13); pos != std::string::npos; pos = cur.find("_BY_", pos + 4)) {
+      depth[k] += all.count(cur.substr(0, pos) + "__") > 0;
+    }
+  }
+  return depth;
 }
 // first block with the same row set (a full block is block 0)
 static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows, int n) {
@@ -9860,6 +9998,7 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
 }
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
+  L.depth = rxSensDepth(state);
   const int ns = (int)state.size();
   int n = 0;
   while (n < ns && !rxSensStart(state[n], "rx__sens_") && !rxSensStart(state[n], "rx_as_")) n++;
@@ -9960,6 +10099,26 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
 extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }
+// Test hook: the sensitivity orders of a character vector of state names (0 when it has no sensitivities)
+extern "C" SEXP _rxode2_rxSensDepthTest(SEXP st) {
+  std::vector<std::string> v((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) v[(size_t)i] = CHAR(STRING_ELT(st, i));
+  const std::vector<int> depth = rxSensDepth(v);
+  SEXP ret = Rf_allocVector(INTSXP, (R_xlen_t)v.size());
+  for (size_t i = 0; i < v.size(); i++) INTEGER(ret)[i] = depth.empty() ? 0 : depth[i];
+  return ret;
+}
+// a layout without sensitivities
+extern "C" const void *rxSensLayNone(void) {
+  static const rxSensLay none;
+  return &none;
+}
+// The sensitivity orders of the neq states of `lay` (NULL: the installed model); NULL when there are no
+// sensitivities, or the layout is of another width
+extern "C" const int *rxSensLayDepth(const void *lay, int neq) {
+  const rxSensLay *L = lay == NULL ? &rxSensLayGlobal : (const rxSensLay*)lay;
+  return (int)L->depth.size() == neq && neq > 0 ? L->depth.data() : NULL;
+}
 
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
@@ -10017,6 +10176,7 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
+  rxAdjBlkLayout(mv[RxMv_state]);
   rxSensLayInstall(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
@@ -10733,7 +10893,9 @@ static bool rxAdjDenseOnly(int method) {
     t_dydt fn; int n; const int *r, *c;
     return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
   }
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 208;
+  // ros4s (213) and radauiia5s (236) read their derivative tables from the companion (mask bit 4); the other
+  // stiff one-step methods still need the dense lhs
+  return method == 221 || (method >= 231 && method <= 238 && method != 236) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
@@ -10744,12 +10906,19 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
 
 // companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
 static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
-  if (method != 202 && method != 0) { if (why) *why = 3; return 2; }
+  // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
+  if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
+  if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
+    t_dydt _fn; int _n; const int *_r, *_c;
+    if (rxAdjJacGet(&_fn, &_n, &_r, &_c) <= 0) { if (why) *why = 3; return 2; }
+  }
   static const int _slot[4] = {5, 11, 12, 15};
   int _o = nLhs;
   lay[3] = _o; _o += nBase * nBase;
   lay[4] = _o; _o += nBase * np;
   for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  // bit 4: the stiff one-step methods' dJ/dtheta (nBase^2 np) and dJ/dy (nBase^3) blocks
+  if (mask & 16) { lay[6] = _o; _o += nBase * nBase * np; lay[7] = _o; _o += nBase * nBase * nBase; }
   lay[0] = 2;
   return 0;
 }
@@ -10768,8 +10937,26 @@ static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterV
 static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
   if (npVjp < 0) return 0;
   const int mask = rxAdjSpMask(lhs);
+  if ((method == 213 || method == 236) && (mask < 0 || !(mask & 16))) {   // needs dJ/dtheta, dJ/dy
+    if (why) *why = 3;
+    return 2;
+  }
   if (mask < 0) return 0;
   return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+}
+
+// a composite's stiff secondary that reads dJ/dtheta, dJ/dy (ros4s 213, radauiia5s 236) on a companion-only
+// expansion that lacks them: refused (rc 2, why 3), else rc
+static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
+  if (rc != 0 || (stiff2 != 213 && stiff2 != 236)) return rc;
+  CharacterVector _lhs = VECTOR_ELT(mv, RxMv_lhs);
+  int _off[11];
+  rxAdjBlockOffsets(_lhs, _off);
+  if (rxAdjVjpNpIf(_off, _lhs) < 0) return rc;
+  const int _mask = rxAdjSpMask(_lhs);
+  if (_mask >= 0 && (_mask & 16)) return rc;
+  *why = 3;
+  return 2;
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).

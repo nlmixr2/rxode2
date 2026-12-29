@@ -166,4 +166,17 @@ rxTest({
       et(.obs)
     .expectPruned(.m, .eta, "tv", .ev)
   })
+
+  test_that(".rxSensTangent(prune = TRUE) keeps the theta-only f() and alag() rows of the dosed state", {
+    skip_if_not_installed("symengine")
+    ## tf / talag move depot through the dose jump only: the row must be a tangent state that decays with depot
+    for (.c in list(list("f(depot) <- 1/(1+exp(-tf))", "tf"), list("alag(depot) <- exp(talag)", "talag"))) {
+      .g <- .rxSensTangent(paste0(.base, .c[[1]], "\n"), .eta, c("tv", .c[[2]]), prune = TRUE)
+      .row <- paste0("rx__sens_depot_BY_", .c[[2]], "__")
+      expect_true(.row %in% .g$tangent, info = .c[[1]])
+      .l <- strsplit(.g$model, "\n", fixed = TRUE)[[1]]
+      .rhs <- sub("^[^=]*=", "", .l[startsWith(.l, paste0("d/dt(", .row, ")"))])
+      expect_match(.rhs, .row, fixed = TRUE, info = .c[[1]])
+    }
+  })
 })

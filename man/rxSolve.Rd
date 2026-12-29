@@ -949,7 +949,10 @@ The interpolation methods you can choose are:
 \item \code{"nocb"} -- next observation carried backward.
 \item \code{"na"} -- no interpolation, simply put \code{NA} for the
 interpolated \code{keep} covariates.
-}}
+}
+
+The rows a \code{tte()} simulation adds take a data value: the next one
+with \code{"nocb"}, otherwise the last one at or before their time.}
 
 \item{addCov}{A boolean indicating if covariates should be added
 to the output matrix or data frame. By default this is
@@ -1524,7 +1527,9 @@ rate-bearing rows are excluded.  \code{FALSE} or \code{0} evaluates the closed
 form row by row in the order earlier versions used.  All three are the
 same exact closed-form solution evaluated in a different order, so they
 can differ in the last few digits; use \code{FALSE} to reproduce earlier
-results digit for digit.}
+results digit for digit.
+With 'rxode2lincmt' 0.1.1.9002 or later this has no effect: its one
+kernel needs no transition matrix.}
 
 \item{nonmem}{Boolean that when \code{TRUE} evaluates statements that do not
 depend on a state (like NONMEM's \verb{$PK}) with \code{time} set to the time of
