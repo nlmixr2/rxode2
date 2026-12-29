@@ -86,4 +86,5 @@ addl-drop-past-obs
 cross
 cross-solve
 cross-sens
+rxcontrol-memo
 ettrans-cache
