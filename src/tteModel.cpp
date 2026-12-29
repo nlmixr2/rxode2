@@ -20,6 +20,56 @@ static double rxTteRowSim(int cSub, int k) {
   return (kk == k && role == RXTTE_EVENT) ? 1.0 : 0.0;
 }
 
+// Is raw record `raw` one that rxSolve() added for a tte() endpoint?
+static inline bool rxTteAdded(rx_solving_options_ind *ind, int raw) {
+  int k;
+  int role = rxTteRoleAt(ind, raw, &k);
+  return role != 0 && role != RXTTE_DATA;
+}
+
+// Does sorted record p carry its own value of a keep column?
+static inline bool rxTteKeepHas(rx_solving_options_ind *ind, const double *vals, int p) {
+  int raw = ind->ix[p];
+  return raw >= 0 && raw < ind->n_all_times_orig && !rxTteAdded(ind, raw) &&
+    !ISNAN(vals[raw]);
+}
+
+// Is sorted record p at time t?
+static inline bool rxTteKeepTied(rx_solving_options_ind *ind, int p, double t) {
+  int raw = ind->ix[p];
+  return raw >= 0 && raw < ind->n_all_times_orig && isSameTime(ind->all_times[raw], t);
+}
+
+// The keep value in effect at sorted record i, when rxSolve() added it for a
+// tte() endpoint: the last data value at or before its (re-timed) time, or
+// with nocb the first at or after it; the other direction when there is none.
+// `vals` is the keep column from the subject's first record.  Returns 0 (*out
+// untouched) for any other record.
+int rxTteKeepValue(rx_solving_options_ind *ind, const double *vals, int i, int nocb,
+                   double *out) {
+  if (rxTteN() == 0 || !rxTteAdded(ind, ind->ix[i])) return 0;
+  int n = ind->n_all_times, step = nocb ? 1 : -1, first = i;
+  double t = ind->all_times[ind->ix[i]];
+  // start from the far end of the records at the same time
+  while (first - step >= 0 && first - step < n && rxTteKeepTied(ind, first - step, t)) {
+    first -= step;
+  }
+  *out = NA_REAL;
+  for (int p = first; p >= 0 && p < n; p += step) {
+    if (rxTteKeepHas(ind, vals, p)) {
+      *out = vals[ind->ix[p]];
+      return 1;
+    }
+  }
+  for (int p = first - step; p >= 0 && p < n; p -= step) {
+    if (rxTteKeepHas(ind, vals, p)) {
+      *out = vals[ind->ix[p]];
+      return 1;
+    }
+  }
+  return 1;
+}
+
 // Number of recorded events at or before t
 static int rxTteEventsBy(const rxTteState *st, double t) {
   int n = 0, m = (int)st->evT.size();
