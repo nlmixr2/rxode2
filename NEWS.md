@@ -762,6 +762,11 @@
 
 ## Bug fixes
 
+### Plotting
+
+- `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
+  was drawn over the wrong interval (#3188).
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
