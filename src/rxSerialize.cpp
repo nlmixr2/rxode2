@@ -1239,11 +1239,13 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   }
   int64_t nSize = (int64_t)rx->nsim * rx->nsub;
   _globals.gBadDose     = _globals.gon          + _mem.n3a_c;
-  _globals.grc          = _globals.gBadDose     + _mem.n3;
-  _globals.slvr_counter = _globals.grc          + nSize;
-  _globals.dadt_counter = _globals.slvr_counter + nSize;
-  _globals.jac_counter  = _globals.dadt_counter + nSize;
-  _globals.gix          = _globals.jac_counter  + nSize;
+  // same strided counter block as rxData.cpp (rxMemoryCalc.h)
+  int *_ctr = rxCtrBase(_globals.gBadDose + _mem.n3);
+  _globals.grc          = _ctr + RX_CTR_RC;
+  _globals.slvr_counter = _ctr + RX_CTR_SLVR;
+  _globals.dadt_counter = _ctr + RX_CTR_DADT;
+  _globals.jac_counter  = _ctr + RX_CTR_JAC;
+  _globals.gix          = _globals.gBadDose + _mem.n3 + RX_CTR_TOTAL(nSize);
 
   // InfusionRate: allocate per-thread buffers (zero = no active infusions)
   {
@@ -1586,11 +1588,11 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
     ind->linCmtSave= _globals.gLinSave;
     ind->linCmtDummy=_globals.gLinDummy;
 
-    ind->slvr_counter = _globals.slvr_counter + si;
-    ind->dadt_counter = _globals.dadt_counter + si;
-    ind->jac_counter  = _globals.jac_counter  + si;
+    ind->slvr_counter = _globals.slvr_counter + (int64_t)si*RX_CTR_LINE;
+    ind->dadt_counter = _globals.dadt_counter + (int64_t)si*RX_CTR_LINE;
+    ind->jac_counter  = _globals.jac_counter  + (int64_t)si*RX_CTR_LINE;
     ind->BadDose      = _globals.gBadDose + (int64_t)neq * si;
-    ind->rc           = _globals.grc + si;
+    ind->rc           = _globals.grc + (int64_t)si*RX_CTR_LINE;
   }
 
   sInstallRecordInts(&_globals.ginfPair, infPairAll, infPairOff, inds, nsub,
