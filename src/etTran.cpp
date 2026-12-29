@@ -2125,6 +2125,42 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
 }
 
+// Index in `wait` of the ss record that a hand-encoded record takes, or -1.
+// Sets `unknown` when a stop's owner is not known and the fitting ss records
+// are dropped from `wait`.
+static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
+                                bool isInfrm, double amt, double ii, double time,
+                                bool fixedInf, int nOpen, bool& unknown) {
+  bool isStop = !isInfrm && amt < 0;
+  int found = -1;
+  for (size_t k = 0; k < wait.size(); ++k) {
+    if (wait[k].base != base ||
+        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
+      continue;
+    }
+    if (!isStop) {
+      // a start goes to the ss record whose INFRM it follows, when there is one
+      if (found == -1 || (isInfrm ? false : wait[k].infrm && !wait[found].infrm)) {
+        found = (int)k;
+      }
+      if (isInfrm || wait[k].infrm) break;
+      continue;
+    }
+    if (found != -1 || nOpen != 1) {
+      // whose stop this is is not known: leave these ss records unpaired
+      wait.erase(std::remove_if(wait.begin(), wait.end(),
+                                [&](const etTransClassicSs& w) {
+                                  return w.base == base &&
+                                    etTransClassicSsFits(w, false, amt, ii, time, true);
+                                }), wait.end());
+      unknown = true;
+      return -1;
+    }
+    found = (int)k;
+  }
+  return found;
+}
+
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -2154,32 +2190,10 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   bool isInfrm = wh0 == EVID0_INFRM;
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
   bool isStop = !isInfrm && amt < 0;
-  int found = -1;
-  for (size_t k = 0; k < wait.size(); ++k) {
-    if (wait[k].base != base ||
-        !etTransClassicSsFits(wait[k], isInfrm, amt, ii, time, fixedInf)) {
-      continue;
-    }
-    if (!isStop) {
-      // a start goes to the ss record whose INFRM it follows, when there is one
-      if (found == -1 || (isInfrm ? false : wait[k].infrm && !wait[found].infrm)) {
-        found = (int)k;
-      }
-      if (isInfrm || wait[k].infrm) break;
-      continue;
-    }
-    if (found != -1 || nOpen != 1) {
-      // whose stop this is is not known: leave these ss records unpaired
-      wait.erase(std::remove_if(wait.begin(), wait.end(),
-                                [&](const etTransClassicSs& w) {
-                                  return w.base == base &&
-                                    etTransClassicSsFits(w, false, amt, ii, time, true);
-                                }), wait.end());
-      return -1;
-    }
-    found = (int)k;
-  }
-  if (found == -1) return -1;
+  bool unknown = false;
+  int found = etTransClassicSsPick(wait, base, isInfrm, amt, ii, time, fixedInf,
+                                   nOpen, unknown);
+  if (unknown || found == -1) return -1;
   etTransClassicSs& w = wait[found];
   int row = w.row;
   if (isInfrm) {
