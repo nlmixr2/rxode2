@@ -950,7 +950,10 @@ The interpolation methods you can choose are:
 \item \code{"nocb"} -- next observation carried backward.
 \item \code{"na"} -- no interpolation, simply put \code{NA} for the
 interpolated \code{keep} covariates.
-}}
+}
+
+The rows a \code{tte()} simulation adds take a data value: the next one
+with \code{"nocb"}, otherwise the last one at or before their time.}
 
 \item{addCov}{A boolean indicating if covariates should be added
 to the output matrix or data frame. By default this is
