@@ -332,6 +332,12 @@ static inline int getLinCarryN(List mv) {
   return flags.size() > RxMvFlag_linCmtCarry ? flags[RxMvFlag_linCmtCarry] : 0;
 }
 
+// Sets rxEtSensShift for model mv; rxSolve() calls it because a translation
+// served from the cache (.rxEtTransCached, R/etTran.R) does not run etTrans()
+void rxEtSetSensShift(List mv) {
+  rxEtSensShift = Rf_length(mv[RxMv_sens]) + getLinCarryN(mv);
+}
+
 //' Get the Linear Compartment Information based on the model variables
 //'
 //' @param obj The model variables object
@@ -818,6 +824,16 @@ RObject etTransEvidIsObs(SEXP isObsSexp) {
 //[[Rcpp::export]]
 bool etTransGetEvidIsObs() {
   return evid2isObs;
+}
+
+// What decides whether etTrans() gives its string-comparison warnings: NULL
+// when rxSolve() quiets them, otherwise the parameters it gives as character
+// or factor columns.  The translation cache keys on it, so a translation that
+// was quiet is not served to a solve that should warn.
+//[[Rcpp::export]]
+RObject etTransGetStrCmp() {
+  if (rxEtTransStrCmpQuiet) return R_NilValue;
+  return wrap(rxEtTransStrCmpParams);
 }
 
 // Test hook: run the shared single-event translator

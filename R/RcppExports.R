@@ -168,6 +168,10 @@ etTransGetEvidIsObs <- function() {
     .Call(`_rxode2_etTransGetEvidIsObs`)
 }
 
+etTransGetStrCmp <- function() {
+    .Call(`_rxode2_etTransGetStrCmp`)
+}
+
 rxTranslateOneEvent_ <- function(time, evid, cmt, amt, ii, ss, rate, isDur, hasAlag) {
     .Call(`_rxode2_rxTranslateOneEvent_`, time, evid, cmt, amt, ii, ss, rate, isDur, hasAlag)
 }

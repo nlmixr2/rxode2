@@ -456,12 +456,16 @@ rxSparseRich <- function(x, sparse = 4) {
     exists(".Random.seed", envir = globalenv(), inherits = FALSE)
 }
 
-## The key holds a deep copy of the table, never the caller's object: a
-## `data.table`, or a data frame reached through `data.table::set()`, can be
-## edited in place, and a key holding it by reference would compare the edited
-## table against itself and serve the translation of what it used to be.
-.rxEtTransCacheKeyData <- function(inData) {
-  data.table::copy(inData)
+## The key holds deep copies of the table and of `iCov`, never the caller's
+## objects: a `data.table`, or a data frame reached through
+## `data.table::set()`, can be edited in place, and a key holding it by
+## reference would compare the edited table against itself and serve the
+## translation of what it used to be.
+.rxEtTransCacheKeyData <- function(data) {
+  if (is.null(data)) {
+    return(NULL)
+  }
+  data.table::copy(data)
 }
 
 .rxEtTransCacheGet <- function(key) {
@@ -488,7 +492,8 @@ rxSparseRich <- function(x, sparse = 4) {
 
 ## etTrans() with the cache above; the solver calls this (src/rxData.cpp) so
 ## every one of its translation sites goes through it.  The arguments are
-## etTrans()'s, and they are the key, together with the model and the table.
+## etTrans()'s, and they are the key, with the model as its model variables (an
+## rxode2 object is an environment, which `identical()` compares by reference).
 .rxEtTransCached <- function(
   inData,
   obj,
@@ -509,12 +514,12 @@ rxSparseRich <- function(x, sparse = 4) {
 ) {
   .key <- NULL
   if (.rxEtTransCacheable(inData)) {
-    ## rxSetIni0(), etTransEvidIsObs() and the combine.dvid option are read
-    ## inside etTrans() rather than passed to it, so they belong in the key as
-    ## much as the arguments do.
+    ## The settings after the arguments are read inside etTrans() rather than
+    ## passed to it, so they belong in the key as much as the arguments do: TZ
+    ## is the time zone DATE/DAT1/DAT2/DAT3 columns are read in.
     .key <- list(
       .rxEtTransCacheKeyData(inData),
-      obj,
+      rxModelVars_(obj),
       addCmt,
       dropUnits,
       allTimeVar,
@@ -524,13 +529,15 @@ rxSparseRich <- function(x, sparse = 4) {
       addlKeepsCov,
       addlDropSs,
       ssAtDoseTime,
-      iCov,
+      .rxEtTransCacheKeyData(iCov),
       tieOrder,
       resetCancelsPending,
       checkModeledRateDur,
       addlDropPastObs,
       rxGetIni0(),
       etTransGetEvidIsObs(),
+      etTransGetStrCmp(),
+      Sys.getenv("TZ", unset = NA),
       getOption("rxode2.combine.dvid", TRUE)
     )
     .hit <- .rxEtTransCacheGet(.key)
