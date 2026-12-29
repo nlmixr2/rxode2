@@ -120,11 +120,30 @@ rxTest({
     expect_lt(.err(.e, 2, .pl, extra = paste0(.lag, .push)), 1e-6)
   })
 
+  test_that("an infusion with its rate in the data whose f() reads a state (rxode2#2890)", {
+    # the two infusions overlap
+    .e <- et(time = 0, amt = 20, cmt = "central") |>
+      et(time = 1, amt = 100, rate = 100 / 3, cmt = "depot") |>
+      et(time = 3, amt = 50, rate = 50 / 3, cmt = "depot") |>
+      et(.obs)
+    expect_lt(.err(.e, 1), 1e-6)
+    expect_lt(.err(.e, 2), 1e-6)
+    expect_lt(.err(.e, 1, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, rhs = "*(1 + 0.3*sin(t))*depot/(5 + depot)"), 1e-6)
+    expect_lt(.err(.e, 2, .pl, extra = .lag, indLin = TRUE), 1e-6)
+    # a pushed infusion
+    .e <- et(time = 0, amt = 20, cmt = "central") |> et(1) |> et(.obs)
+    .push <- "if (time == 1) {\ninfuse(100, 40, 1, 0, 0, 0)\n}\n"
+    expect_lt(.err(.e, 2, .pl, extra = paste0(.lag, .push)), 1e-6)
+  })
+
   test_that("addl and doseAtRecord infusions and boluses whose f() reads a state", {
     .b <- et(time = 0, amt = 20, cmt = "central")
     .dur <- et(.b, time = 1, amt = 100, dur = 3, cmt = "depot", addl = 2, ii = 2) |> et(.obs)
+    .rate <- et(.b, time = 1, amt = 100, rate = 40, cmt = "depot", addl = 2, ii = 2) |> et(.obs)
     .bol <- et(.b, time = 1, amt = 100, cmt = "depot", addl = 2, ii = 2) |> et(.obs)
-    for (.e in list(.dur, .bol)) {
+    for (.e in list(.dur, .rate, .bol)) {
       expect_lt(.err(.e, 2, .pl, extra = .lag), 1e-6)
       expect_lt(.err(.e, 2, .pl, extra = .lag, ctl = list(doseAtRecord = TRUE)), 1e-6)
     }
@@ -163,8 +182,12 @@ rxTest({
       et(time = 1, amt = 100, dur = 3, cmt = "depot") |>
       et(time = 3, amt = 50, dur = 3, cmt = "depot") |>
       et(.obs)
+    .rate <- et(time = 0, amt = 20, cmt = "central") |>
+      et(time = 1, amt = 100, rate = 40, cmt = "depot") |>
+      et(time = 3, amt = 50, rate = 20, cmt = "depot") |>
+      et(.obs)
     h <- 3e-5
-    for (.e in list(.ev(amt = 50), .ev(amt = 50, evid = 5), .ev(amt = 2, evid = 6), .dur)) {
+    for (.e in list(.ev(amt = 50), .ev(amt = 50, evid = 5), .ev(amt = 2, evid = 6), .dur, .rate)) {
       .sv <- function(pp) {
         .s <- as.data.frame(rxSolve(.m, pp, .e, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
         .s[.s$time %in% .obs, ]
