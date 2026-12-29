@@ -28,6 +28,7 @@
 #include <map>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
+#include <cstring>   // std::memcpy in the returnType="matrix" fill
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -7415,9 +7416,74 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif
       return dat;
     } else {
-      NumericMatrix tmpM((R_xlen_t)rx->nr, dat.size());
+      // Fill the matrix column by column, straight into its own storage.
+      // Rcpp's matrix constructor zero-fills every element before this writes
+      // it, as<NumericVector>() of an integer, logical or compact column
+      // allocates another whole column to throw away, and the column assignment
+      // copies element by element.  A column that is not numeric, integer or
+      // logical still goes through as<NumericVector>(), so a character column
+      // fails exactly as it did.
+      NumericMatrix tmpM(Rcpp::no_init_matrix((R_xlen_t)rx->nr, (R_xlen_t)dat.size()));
+      // the row count comes from the allocation, not from rx->nr: rx->nr is 64
+      // bit and the allocation takes an int, and the column assignment this
+      // replaces wrote through the allocated row count too
+      R_xlen_t nrM = (R_xlen_t)tmpM.nrow();
+      double *tmpMd = REAL(tmpM);
       for (unsigned int i = dat.size(); i--;){
-        tmpM(_,i) = as<NumericVector>(dat[i]);
+        double *outCol = tmpMd + (R_xlen_t)i * nrM;
+        SEXP curCol = dat[i];
+        int curType = TYPEOF(curCol);
+        bool byRegion = (Rf_xlength(curCol) == nrM) &&
+          (curType == REALSXP || curType == INTSXP || curType == LGLSXP);
+        if (byRegion && curType == REALSXP && !ALTREP(curCol)) {
+          std::memcpy(outCol, REAL(curCol), (size_t)nrM * sizeof(double));
+          continue;
+        }
+        if (byRegion) {
+          // read a compact or integer column a region at a time, so an ALTREP
+          // one is never materialized; NA keeps the meaning
+          // as<NumericVector>() gave it.  A class that fills less of the region
+          // than asked drops the whole column to the conversion below rather
+          // than leaving the buffer's previous chunk in place.
+          const int nBuf = 1024;
+          double bufR[nBuf];
+          int bufI[nBuf];
+          for (R_xlen_t _st = 0; _st < nrM; _st += nBuf) {
+            R_xlen_t _n = (nrM - _st < (R_xlen_t)nBuf) ? (nrM - _st) : (R_xlen_t)nBuf;
+            if (curType == REALSXP) {
+              if (REAL_GET_REGION(curCol, _st, _n, bufR) != _n) {
+                byRegion = false;
+                break;
+              }
+              std::memcpy(outCol + _st, bufR, (size_t)_n * sizeof(double));
+            } else if (curType == INTSXP) {
+              if (INTEGER_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_INTEGER) ? NA_REAL : (double)bufI[_k];
+              }
+            } else {
+              if (LOGICAL_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_LOGICAL) ? NA_REAL : (double)bufI[_k];
+              }
+            }
+          }
+          if (byRegion) continue;
+        }
+        // the same conversion, and the same error, as before.  A column of
+        // another length cannot happen (a short one is wrapped back to nr
+        // before this point), but fill exactly the matrix's rows either way:
+        // never write past them, and never leave one unwritten.
+        NumericVector curNum = as<NumericVector>(curCol);
+        R_xlen_t nCopy = (curNum.size() < nrM) ? (R_xlen_t)curNum.size() : nrM;
+        std::copy_n(curNum.begin(), nCopy, outCol);
+        for (R_xlen_t _k = nCopy; _k < nrM; _k++) outCol[_k] = NA_REAL;
       }
       tmpM.attr("dimnames") = List::create(R_NilValue,dat.names());
 #ifdef rxSolveT
