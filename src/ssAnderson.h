@@ -57,6 +57,9 @@
 #define RXSS_ANDERSON_SAME 0.9
 #define RXSS_ANDERSON_FLOOR 0.1
 #define RXSS_ANDERSON_NSETTLED 2
+// A change below this share of the value is the round-off of a cycle: it can
+// repeat exactly at the fixed point, and is not growth
+#define RXSS_ANDERSON_ROUND 4e-15
 
 class rxSsAnderson {
 public:
@@ -105,7 +108,7 @@ public:
     w.assign(na, 0.0);
     nHist = 0; head = 0; havePrev = false; haveX = false;
     std::fill(bestAt, bestAt + RXSS_ANDERSON_NCLASS, INFINITY);
-    stall = 0; restarts = 0; top = 0;
+    stall = 0; restarts = 0; top = 0; topMax = 0;
     nAll = neq;
     on = true;
   }
@@ -186,7 +189,7 @@ private:
       if (cls[j] == 0) continue;
       double f = yp[idx[j]] - x[idx[j]];
       double r = fabs(f)*w[j];
-      if (r <= RXSS_ANDERSON_FLOOR) continue;
+      if (r <= RXSS_ANDERSON_FLOOR || fabs(f) <= RXSS_ANDERSON_ROUND*fabs(yp[idx[j]])) continue;
       if (!(r <= 1.0 || r <= RXSS_ANDERSON_SHRINK*fMax[j])) return false;
       // (growth left over once a larger transient has died out)
       if (havePrev && fabs(f - fPrev[j]) <= RXSS_ANDERSON_SAME*fabs(f)) return false;
@@ -293,15 +296,23 @@ private:
   // eigenvalue to resolve, which round-off does not allow for a slow
   // elimination.  The orders are therefore solved in turn: top is the lowest
   // order that is not within the tolerance, a step is fitted to the states up
-  // to it (the higher ones follow), and the returned residual is theirs
+  // to it (the higher ones take the plain step), and the returned residual is
+  // theirs
   double solveLevel() {
     top = 0;
-    if (!hasSens) return sqrt(rc[0]*rc[0]);
+    if (!hasSens) return rc[0];
     double s = 0.0;
     for (int c = 0; c < RXSS_ANDERSON_NCLASS; c++) {
       s += rc[c]*rc[c];
       top = c;
       if (now[c] > 1.0) break;
+    }
+    // each order has its own restarts: the first steps of one can need some, as
+    // its history was made while the orders below moved
+    if (top > topMax) {
+      topMax = top;
+      restarts = 0;
+      stall = 0;
     }
     return sqrt(s);
   }
@@ -312,9 +323,11 @@ private:
   }
 
   // -1 to fall back (stalled), 1 to restart (diverging), 0 to accelerate;
-  // r is compared with the smallest one of the same top order
+  // r is compared with the smallest one of the same top order.  With every
+  // order within the tolerance, r is round-off and tells nothing
   int progress(double r) {
     double &best = bestAt[top];
+    if (hasSens && now[top] <= 1.0) return 0;
     if (r < RXSS_ANDERSON_PROGRESS*best) {
       best = r;
       stall = 0;
@@ -357,7 +370,8 @@ private:
     }
   }
 
-  // weighted least squares min ||W(f - dF gamma)||, then xn = g - dG gamma;
+  // weighted least squares min ||W(f - dF gamma)||, then xn = g - dG gamma for
+  // the orders in the fit; the ones above keep g, as gamma can send them far off;
   // false when no column is left (take the plain step)
   bool extrapolate(const std::vector<double> &f, const std::vector<double> &g,
                    std::vector<double> &xn) const {
@@ -380,7 +394,9 @@ private:
     xn = g;
     for (int p = 0; p < nc; p++) {
       const double *dg = &dG[(size_t)col[p]*na];
-      for (int j = 0; j < na; j++) xn[j] -= gam[p]*dg[j];
+      for (int j = 0; j < na; j++) {
+        if (cls[j] <= top) xn[j] -= gam[p]*dg[j];
+      }
     }
     return true;
   }
@@ -415,7 +431,7 @@ private:
   int nHist = 0, head = 0;
   bool havePrev = false, haveX = false;
   double bestAt[RXSS_ANDERSON_NCLASS] = {0.0}, maxRatio = RXSS_ANDERSON_MAXRATIO;
-  int stall = 0, restarts = 0, top = 0;
+  int stall = 0, restarts = 0, top = 0, topMax = 0;
   // cycles stepped, and the run of settled ones up to cycle settledAt
   bool hasSens = false;
   int nStep = 0, settledAt = -2, nSettled = 0;
