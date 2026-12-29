@@ -14,6 +14,17 @@
 
 ## New features
 
+- `rxSolve()` keeps the translation of an event table and reuses it when the
+  table, the model and the flags of the translation repeat, instead of
+  translating on every call.  A repeated solve of the same table is a few
+  percent faster, more as the table grows (about 10% at 8000 records); a solve
+  whose time is in the solver is unchanged.  Tables of more than 10,000
+  records, `rxEt` objects, already translated tables and any translation that
+  warns are not kept, and `options(rxode2.etTransCache = FALSE)` turns the
+  cache off.  The cache holds at most four tables and their translations for
+  the life of the session (a few MB at the largest table it keeps), which
+  `rxMemoryEstimate()` does not count.
+
 - `rxSolve()` spends much less time before the solve starts.  `rxControl()`
   returns the control it built last when a call repeats its arguments, the
   per-solve `rxMemoryEstimate()` is skipped for a solve too small to be
