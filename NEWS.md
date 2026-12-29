@@ -10,6 +10,15 @@
 
 ## Internal
 
+- The walk that counts a solve's output rows runs on the solve's threads.  It
+  walks every record of every subject, and each subject is counted on its own,
+  so the work divides; the running total is still taken in subject order, so the
+  count does not depend on the thread count.  For 2000 subjects over 1200 times
+  (2.4 million records) the walk itself drops from 13.1 ms to 3.3 ms on four
+  cores, which is about 3% of that solve and is not separable from run to run
+  variation in its wall time.  It is serial work removed, which matters most on
+  a machine with many cores.
+
 - `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9002); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
 
 ## New features

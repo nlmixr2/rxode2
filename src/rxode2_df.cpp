@@ -903,6 +903,14 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       _curi += rx->subjects[_sid].n_all_times;
     }
   }
+  // Each subject is counted on its own: in countOnly mode the walk writes only
+  // its own rxDfWalkState and out buffer, both of which are per iteration here,
+  // and reads only that subject's records, so the subjects are independent.
+  // Each iteration stores its own count, and the running total is taken
+  // afterwards, in order, so the totals do not depend on the thread count.
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(op->cores) schedule(static) if (nsolve_df > 64)
+#endif
   for (int _sid = 0; _sid < nsolve_df; _sid++) {
     rx_solving_options_ind *_sind = &rx->subjects[_sid];
     int _subRows = 0, _subKk = 0;
@@ -915,8 +923,12 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       if (updateErr && _wo[RXDF_OUT_SIMERR] == 1.0) _subKk++;
       if (_wr == RXDF_ROW) _subRows++;
     }
-    subRowStart[_sid + 1] = subRowStart[_sid] + _subRows;
-    subKkStart[_sid + 1]  = subKkStart[_sid]  + _subKk;
+    subRowStart[_sid + 1] = _subRows;
+    subKkStart[_sid + 1]  = _subKk;
+  }
+  for (int _sid = 0; _sid < nsolve_df; _sid++) {
+    subRowStart[_sid + 1] += subRowStart[_sid];
+    subKkStart[_sid + 1]  += subKkStart[_sid];
   }
   // subRowStart[nsolve_df] is the authoritative total row count; it uses the same
   // per-event predicate as the fill loop and correctly includes any extra events
