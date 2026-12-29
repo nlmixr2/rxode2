@@ -14,6 +14,14 @@
 
 ## New features
 
+- `rxSolve(..., returnType = "matrix")` fills the matrix from the solved
+  columns directly instead of converting each one into a vector first.  It no
+  longer zero-fills the matrix before writing every element of it, and no
+  longer allocates a whole extra column for each integer, logical or compact
+  column on the way.  A 2.4 million record matrix solve takes about 5% less
+  wall time on one core and about a tenth less on four.  The data frame it is
+  built from is unchanged, and so is every value in the matrix.
+
 - A solve's output columns are no longer zeroed before the solve fills them.
   Every column of the returned data frame was allocated zero-filled, serially,
   and then overwritten in full by the parallel fill, and the `id` column was

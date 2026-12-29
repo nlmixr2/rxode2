@@ -7435,8 +7435,17 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
         int curType = TYPEOF(curCol);
         bool byRegion = (Rf_xlength(curCol) == nrM) &&
           (curType == REALSXP || curType == INTSXP || curType == LGLSXP);
-        if (byRegion && curType == REALSXP && !ALTREP(curCol)) {
-          std::memcpy(outCol, REAL(curCol), (size_t)nrM * sizeof(double));
+        if (byRegion && !ALTREP(curCol)) {
+          // a column that is already a plain vector is read straight off
+          if (curType == REALSXP) {
+            std::memcpy(outCol, REAL(curCol), (size_t)nrM * sizeof(double));
+          } else {
+            // NA_INTEGER and NA_LOGICAL are the same value
+            const int *curInt = (curType == INTSXP) ? INTEGER(curCol) : LOGICAL(curCol);
+            for (R_xlen_t _k = 0; _k < nrM; _k++) {
+              outCol[_k] = (curInt[_k] == NA_INTEGER) ? NA_REAL : (double)curInt[_k];
+            }
+          }
           continue;
         }
         if (byRegion) {

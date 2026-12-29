@@ -10,12 +10,17 @@ rxTest({
   })
   .p <- c(ka = 1, cl = 4, v = 70)
   .tab <- function(ids) {
-    do.call(rbind, lapply(ids, function(.i) {
-      data.frame(
-        id = .i, time = c(0, 1, 2, 4, 8), amt = c(100, NA, NA, NA, NA),
-        evid = c(1L, 0L, 0L, 0L, 0L)
-      )
-    }))
+    do.call(
+      rbind,
+      lapply(ids, function(.i) {
+        data.frame(
+          id = .i,
+          time = c(0, 1, 2, 4, 8),
+          amt = c(100, NA, NA, NA, NA),
+          evid = c(1L, 0L, 0L, 0L, 0L)
+        )
+      })
+    )
   }
   .d <- .tab(1:4)
   .d$wt <- rep(c(70, 80, 90, 100), each = 5)
@@ -34,7 +39,9 @@ rxTest({
     expect_null(rownames(.mat))
     for (.j in seq_along(.df)) {
       .want <- .df[[.j]]
-      if (is.factor(.want)) .want <- as.integer(.want)
+      if (is.factor(.want)) {
+        .want <- as.integer(.want)
+      }
       expect_equal(unname(.mat[, .j]), as.numeric(.want))
     }
     invisible(.mat)
@@ -104,9 +111,7 @@ rxTest({
   })
 
   test_that("a one row solve gives a one row matrix", {
-    .mat <- rxSolve(.m, .p, data.frame(id = 1L, time = 0, amt = 0, evid = 0L),
-      returnType = "matrix"
-    )
+    .mat <- rxSolve(.m, .p, data.frame(id = 1L, time = 0, amt = 0, evid = 0L), returnType = "matrix")
     expect_identical(nrow(.mat), 1L)
     expect_true(all(is.finite(.mat[1, c("time", "depot", "cent")])))
   })
