@@ -4093,6 +4093,30 @@ rxSolveCacheEnv$.order <- character()
   )
 }
 
+# A model derived from `from` with the same parameters and states (its Jacobian
+# or device model) has the same data columns: a table etTrans() translated for
+# `from` is marked as a table of `to`, so it is not translated again, which
+# would lose the constant covariates it holds apart from its columns.
+.rxEtTranRetarget <- function(x, from, to) {
+  .cls <- class(x)
+  .lst <- attr(.cls, ".rxode2.lst")
+  .a <- rxModelVars(from)
+  .b <- rxModelVars(to)
+  if (
+    !inherits(x, "rxEtTran") ||
+      !identical(unname(.lst$lib_name), unname(.a$trans["lib.name"])) ||
+      !identical(.a$params, .b$params) ||
+      !identical(.a$state, .b$state) ||
+      !identical(.a$stateProp, .b$stateProp)
+  ) {
+    return(x)
+  }
+  .lst$lib_name <- .b$trans["lib.name"]
+  attr(.cls, ".rxode2.lst") <- .lst
+  attr(x, "class") <- .cls
+  x
+}
+
 ## Is a cached Jacobian-augmented model entry still usable?  `NA_character_`
 ## marks a model whose Jacobian generation failed (kept so the failure is not
 ## retried); anything else must be an entry whose compiled model is still
@@ -4696,6 +4720,8 @@ rxSolve.default <- function(
   if (isTRUE(.ctl$method %in% 110:114)) {
     .gpuModel <- .rxGpuSolveModel(object, .ctl$method)
     if (rxModelVars(.gpuModel)$md5["parsed_md5"] != .mvSolve$md5["parsed_md5"]) {
+      params <- .rxEtTranRetarget(params, object, .gpuModel)
+      .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .gpuModel)
       object <- .gpuModel
       force(params)
       force(inits)
@@ -4882,6 +4908,8 @@ rxSolve.default <- function(
         .jacMd5 <- .jacCache$md5
         if (.jacMd5 != .mvCur$md5["parsed_md5"]) {
           # Model changed (Jacobian equations were added); recurse with new model.
+          params <- .rxEtTranRetarget(params, object, .jacObject)
+          .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .jacObject)
           object <- .jacObject
           force(params)
           force(inits)
