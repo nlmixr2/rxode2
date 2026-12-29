@@ -9897,6 +9897,22 @@ static bool rk4sRereadMatters(rx_solving_options *op, rx_solving_options_ind *in
   return !std::equal(d.begin(), d.end(), blk.begin());
 }
 
+// Index of the running modeled window (not fixed, not yet stopped) that re-read e starts on, or -1 (rxode2#2085)
+static int rk4sRereadWindow(const std::vector<rk4s_infus> &infus, const rxModeledRereadEntry &e) {
+  for (size_t q = infus.size(); q-- > 0;)
+    if (!infus[q].fixed && infus[q].raw == e.on && infus[q].offStep == (size_t)-1) return (int)q;
+  return -1;
+}
+
+// Whether the window F of re-read e is one these methods do not differentiate a re-read of (rxode2#2085): a tangent
+// copy, steady-state or own window, a window whose start a modeled alag() moves, or a compartment change.  A net-zero
+// tangent's mark is on its stop record, so its next record is checked too.
+static bool rk4sRereadUndifferentiated(rx_solving_options *op, rx_solving_options_ind *ind, const rk4s_infus &F,
+                                       const rxModeledRereadEntry &e) {
+  return F.win || F.ss || F.own || op->adjDlagOff >= 0 || F.cmt != e.cmt ||
+         (e.on + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, e.on + 1)));
+}
+
 // Record the re-reads of running modeled windows that handleEvid1() logged at this record (step `step`, state yp,
 // rxode2#2085): each starts a segment of its window, with the dR/dtheta block row of its compartment read where the solve
 // read the new value.  Returns false for a re-read that could change the sensitivities of an infusion these methods do
@@ -9906,14 +9922,11 @@ static bool rk4sRecordRereads(rx_solving_options *op, rx_solving_options_ind *in
                               size_t step, double *yp) {
   rxAdjVec lhs; rxAdjAssign(lhs, (size_t)(op->nlhs > 0 ? op->nlhs : 1), 0.0);
   for (const rxModeledRereadEntry &e : log) {
-    int w = -1;
-    for (size_t q = infus.size(); q-- > 0;)
-      if (!infus[q].fixed && infus[q].raw == e.on && infus[q].offStep == (size_t)-1) { w = (int)q; break; }
+    int w = rk4sRereadWindow(infus, e);
     rk4s_reread r; r.step = step; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld;
     r.rNew = e.rNew; r.tOffNew = e.tOffNew;
     rk4sRereadRow(op, ind, cSub, ind->timeThread[e.rawJ], e.j, e.ni, yp, lhs, e.cmt, e.kind == MODELED_DUR, r.blk);
-    if (w < 0 || infus[w].win || infus[w].ss || infus[w].own || op->adjDlagOff >= 0 || infus[w].cmt != e.cmt ||
-        (e.on + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, e.on + 1)))) {   // a net-zero tangent's mark is on its stop
+    if (w < 0 || rk4sRereadUndifferentiated(op, ind, infus[w], e)) {
       if (rk4sRereadMatters(op, ind, cSub, e, r.blk, yp, lhs)) return false;
       continue;
     }
