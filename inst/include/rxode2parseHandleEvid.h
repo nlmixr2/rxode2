@@ -2858,6 +2858,32 @@ static inline void _esEv3WinSlot(const _esEv3Tr *tr, int s, int cmt, int kind, i
   IR[_esEv3C(tr, sl, 7, cmt)] += (stop ? -1.0 : 1.0) * r[7];
 }
 
+// f(), a modeled rate()/dur() and its alag() at a window switch's start, read
+// into tr's buffers (as _esWindow2 reads them); 0 when the scratch cannot be made
+static inline int _esEv3WinStartRead(_esEv3Tr *tr, int id, int kind, int K, int onPos,
+                                     double tF, double *yT, rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, n3 = tr->n3;
+  double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
+  if (bF == NULL) return 0;
+  _esFStart fStart = _esFStartIn(ind);
+  double lagS = (K >= 0) ? _esModeledStart(ind, onPos) : NA_REAL;
+  {
+    esWinFRead fRead(ind, kind);
+    ES_AT_POS(ind, onPos, START_HIST(ind, lagS, tF, d3FEs(id, tF, yT, bF)));
+  }
+  _esFStartOut(ind, fStart);
+  memcpy(tr->buf, bF, (size_t)(K >= 0 ? 2 : 1) * ns * n3 * sizeof(double));
+  if (K >= 0) {
+    // the rate() and dur() rows, as _esEv3Load() reads them
+    size_t o = 2 * (size_t)ns * n3;
+    ES_AT_POS(ind, onPos, rxEsRec((t_dLag) d3FEs, id, tF, yT, bF));
+    memcpy(tr->buf + o, bF + o, o * sizeof(double));
+  }
+  if (K >= 0 && tr->bufL != NULL) ES_AT_POS(ind, onPos, rxEsLag((t_dLag) d3FEs, id, tF, yT, tr->bufL));
+  free(bF);
+  return 1;
+}
+
 // ev3 at a window switch (see _esWindow2 for kind / a / af / R): the state is
 // continuous (z = u); tau = t0 + alag (+ the duration at the stop), the
 // forcing R; its third derivatives are added to the slots' forcing.  `pre`
@@ -2874,29 +2900,10 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   // the dosing tables read the state at the start (#2641, #2779)
   double *yT = _esWinY(ind, K, stop, onPos, y0, neq);
   if (tF != xout || _esWinFWhI(ind, kind) != ind->whI || yT != y0) {
-    // f() is read when the infusion started (as _esWindow2 reads it), and so are
-    // a modeled rate()/dur() and its alag(), with the state the start read them at
-    double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
-    if (bF == NULL) {
+    if (!_esEv3WinStartRead(&tr, id, kind, K, onPos, tF, yT, ind)) {
       _esEv3Free(&tr);
       return;
     }
-    _esFStart fStart = _esFStartIn(ind);
-    double lagS = (K >= 0) ? _esModeledStart(ind, onPos) : NA_REAL;
-    {
-      esWinFRead fRead(ind, kind);
-      ES_AT_POS(ind, onPos, START_HIST(ind, lagS, tF, d3FEs(id, tF, yT, bF)));
-    }
-    _esFStartOut(ind, fStart);
-    memcpy(tr.buf, bF, (size_t)(K >= 0 ? 2 : 1) * ns * n3 * sizeof(double));
-    if (K >= 0) {
-      // the rate() and dur() rows, as _esEv3Load() reads them
-      size_t o = 2 * (size_t)ns * n3;
-      ES_AT_POS(ind, onPos, rxEsRec((t_dLag) d3FEs, id, tF, yT, bF));
-      memcpy(tr.buf + o, bF + o, o * sizeof(double));
-    }
-    if (K >= 0 && tr.bufL != NULL) ES_AT_POS(ind, onPos, rxEsLag((t_dLag) d3FEs, id, tF, yT, tr.bufL));
-    free(bF);
   }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
