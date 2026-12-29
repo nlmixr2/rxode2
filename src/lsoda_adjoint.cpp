@@ -22,6 +22,12 @@
 // liblsoda's corrector coefficients el[1 .. nq + 1] of each method (1 Adams, 2 BDF) and order: constants (cfode), one
 // table for every solve, so a recorded step points at its row
 extern "C" void cfode(struct lsoda_context_t *ctx, int meth);
+#ifdef CFODE_STATIC
+// with the static tables the common block holds pointers, so the computing
+// cfode() would write through them; point them at the tables instead
+extern "C" void cfode_static(struct lsoda_context_t *ctx, int meth);
+#define cfode cfode_static
+#endif
 struct lsAdjElcoT {
   double c[2][13][14];
   lsAdjElcoT() {
