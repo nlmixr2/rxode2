@@ -26,10 +26,11 @@ rxTest({
   }
 
   test_that("a ragged table gives the same rows on any number of threads", {
-    # the subjects deliberately differ in how many records they carry
+    # the subjects deliberately differ in how many records they carry; more than
+    # 64 of them, or the walk stays on one thread
     .d <- do.call(
       rbind,
-      lapply(1:40, function(.i) {
+      lapply(1:140, function(.i) {
         .n <- 3L + (.i %% 7L)
         data.frame(
           id = .i,
@@ -40,7 +41,7 @@ rxTest({
       })
     )
     .r <- .acrossCores(.d)
-    expect_identical(nrow(.r), sum(3L + (1:40 %% 7L)))
+    expect_identical(nrow(.r), sum(3L + (1:140 %% 7L)))
   })
 
   test_that("doses, resets and observations only count once each", {
@@ -130,10 +131,18 @@ rxTest({
     )
     .ref <- NULL
     for (.cc in c(1L, 2L, 4L)) {
-      .s <- as.data.frame(rxSolve(.mp, c(cl = 4, v = 70), .d, cores = .cc, addDosing = TRUE))
-      if (is.null(.ref)) .ref <- .s else expect_identical(nrow(.s), nrow(.ref))
+      .s <- as.data.frame(rxSolve(
+        .mp,
+        c(cl = 4, v = 70),
+        .d,
+        cores = .cc,
+        addDosing = TRUE,
+        method = "dop853"
+      ))
+      if (is.null(.ref)) .ref <- .s else expect_equal(.s, .ref)
     }
+    expect_false(anyNA(.ref$cp))
     # the pushed dose is a row of its own, over the five records of the table
-    expect_true(nrow(.ref) > 80L * 5L)
+    expect_identical(nrow(.ref), 80L * 6L)
   })
 })

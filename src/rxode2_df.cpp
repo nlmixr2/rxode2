@@ -903,11 +903,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       _curi += rx->subjects[_sid].n_all_times;
     }
   }
-  // Each subject is counted on its own: in countOnly mode the walk writes only
-  // its own rxDfWalkState and out buffer, both of which are per iteration here,
-  // and reads only that subject's records, so the subjects are independent.
-  // Each iteration stores its own count, and the running total is taken
-  // afterwards, in order, so the totals do not depend on the thread count.
+  // A countOnly walk writes only its own state and out buffer, so subjects are
+  // counted independently; the totals are summed afterwards, in subject order.
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(static) if (nsolve_df > 64)
 #endif
