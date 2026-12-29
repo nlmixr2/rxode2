@@ -28,6 +28,7 @@
 #include <map>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
+#include <cstring>   // std::memcpy in the returnType="matrix" fill
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@
 #include "rxode2_df.h"
 #include "rxProtect.h"
 #include "rxLsodaLay.h"
+#include "tte.h"
 #include "../inst/include/rxMemoryCalc.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
@@ -3877,6 +3879,17 @@ extern "C" double get_fkeep(int col, int id, rx_solving_options_ind *ind,int fid
   return ind->par_ptr[idx-1];
 }
 
+// The keep value of sorted record i of a subject whose records start at `fid`
+extern "C" double get_fkeepRec(int col, rx_solving_options_ind *ind, int fid, int i) {
+  double val;
+  if (_keepCovIdx[col] == 0 &&
+      rxTteKeepValue(ind, _keepCovPtrs[col] + fid, i,
+                     getRxSolve_()->op->keep_interp == 0, &val)) {
+    return val;
+  }
+  return get_fkeep(col, fid + ind->ix[i], ind, fid);
+}
+
 extern "C" int get_fkeepType(int col) {
   List cur = keepFcovType[col];
   return as<int>(cur[0]);
@@ -6605,10 +6618,10 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           ind->BadDose = &_globals.gBadDose[op->neq*cid];
           // Hmax defined above.
           ind->sim = simNum+1;
-          ind->rc = &_globals.grc[cid];
-          ind->slvr_counter = &_globals.slvr_counter[cid];
-          ind->dadt_counter = &_globals.dadt_counter[cid];
-          ind->jac_counter = &_globals.jac_counter[cid];
+          ind->rc = &_globals.grc[(int64_t)cid*RX_CTR_LINE];
+          ind->slvr_counter = &_globals.slvr_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->dadt_counter = &_globals.dadt_counter[(int64_t)cid*RX_CTR_LINE];
+          ind->jac_counter = &_globals.jac_counter[(int64_t)cid*RX_CTR_LINE];
           if (simNum){
             // Assign the pointers to the shared data
             indS = rx->subjects[id];
@@ -6907,9 +6920,13 @@ static inline Environment rxSolve_genenv(const RObject &object,
   CharacterVector timeUnits = asCv(rxControl[Rxc_timeUnits], "timeUnits");
   CharacterVector amountUnits = asCv(rxControl[Rxc_amountUnits], "amountUnits");
 
-  std::copy(&_globals.slvr_counter[0], &_globals.slvr_counter[0] + rxSolveDat->nSize, slvr_counterIv.begin());
-  std::copy(&_globals.dadt_counter[0], &_globals.dadt_counter[0] + rxSolveDat->nSize, dadt_counterIv.begin());
-  std::copy(&_globals.jac_counter[0], &_globals.jac_counter[0] + rxSolveDat->nSize, jac_counterIv.begin());
+  // the counters are one cache line apart per subject (rxMemoryCalc.h)
+  for (int _ci = 0; _ci < rxSolveDat->nSize; ++_ci) {
+    int64_t _co = (int64_t)_ci*RX_CTR_LINE;
+    slvr_counterIv[_ci] = _globals.slvr_counter[_co];
+    dadt_counterIv[_ci] = _globals.dadt_counter[_co];
+    jac_counterIv[_ci]  = _globals.jac_counter[_co];
+  }
   Function newEnv("new.env", R_BaseNamespace);
   Environment e = newEnv(_["size"] = 29, _["parent"] = rxode2env());
   getRxModels();
@@ -7399,9 +7416,83 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif
       return dat;
     } else {
-      NumericMatrix tmpM((R_xlen_t)rx->nr, dat.size());
+      // Fill the matrix column by column, straight into its own storage.
+      // Rcpp's matrix constructor zero-fills every element before this writes
+      // it, as<NumericVector>() of an integer, logical or compact column
+      // allocates another whole column to throw away, and the column assignment
+      // copies element by element.  A column that is not numeric, integer or
+      // logical still goes through as<NumericVector>(), so a character column
+      // fails exactly as it did.
+      NumericMatrix tmpM(Rcpp::no_init_matrix((R_xlen_t)rx->nr, (R_xlen_t)dat.size()));
+      // the row count comes from the allocation, not from rx->nr: rx->nr is 64
+      // bit and the allocation takes an int, and the column assignment this
+      // replaces wrote through the allocated row count too
+      R_xlen_t nrM = (R_xlen_t)tmpM.nrow();
+      double *tmpMd = REAL(tmpM);
       for (unsigned int i = dat.size(); i--;){
-        tmpM(_,i) = as<NumericVector>(dat[i]);
+        double *outCol = tmpMd + (R_xlen_t)i * nrM;
+        SEXP curCol = dat[i];
+        int curType = TYPEOF(curCol);
+        bool byRegion = (Rf_xlength(curCol) == nrM) &&
+          (curType == REALSXP || curType == INTSXP || curType == LGLSXP);
+        if (byRegion && !ALTREP(curCol)) {
+          // a column that is already a plain vector is read straight off
+          if (curType == REALSXP) {
+            std::memcpy(outCol, REAL(curCol), (size_t)nrM * sizeof(double));
+          } else {
+            // NA_INTEGER and NA_LOGICAL are the same value
+            const int *curInt = (curType == INTSXP) ? INTEGER(curCol) : LOGICAL(curCol);
+            for (R_xlen_t _k = 0; _k < nrM; _k++) {
+              outCol[_k] = (curInt[_k] == NA_INTEGER) ? NA_REAL : (double)curInt[_k];
+            }
+          }
+          continue;
+        }
+        if (byRegion) {
+          // read a compact or integer column a region at a time, so an ALTREP
+          // one is never materialized; NA keeps the meaning
+          // as<NumericVector>() gave it.  A class that fills less of the region
+          // than asked drops the whole column to the conversion below rather
+          // than leaving the buffer's previous chunk in place.
+          const int nBuf = 1024;
+          double bufR[nBuf];
+          int bufI[nBuf];
+          for (R_xlen_t _st = 0; _st < nrM; _st += nBuf) {
+            R_xlen_t _n = (nrM - _st < (R_xlen_t)nBuf) ? (nrM - _st) : (R_xlen_t)nBuf;
+            if (curType == REALSXP) {
+              if (REAL_GET_REGION(curCol, _st, _n, bufR) != _n) {
+                byRegion = false;
+                break;
+              }
+              std::memcpy(outCol + _st, bufR, (size_t)_n * sizeof(double));
+            } else if (curType == INTSXP) {
+              if (INTEGER_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_INTEGER) ? NA_REAL : (double)bufI[_k];
+              }
+            } else {
+              if (LOGICAL_GET_REGION(curCol, _st, _n, bufI) != _n) {
+                byRegion = false;
+                break;
+              }
+              for (R_xlen_t _k = 0; _k < _n; _k++) {
+                outCol[_st + _k] = (bufI[_k] == NA_LOGICAL) ? NA_REAL : (double)bufI[_k];
+              }
+            }
+          }
+          if (byRegion) continue;
+        }
+        // the same conversion, and the same error, as before.  A column of
+        // another length cannot happen (a short one is wrapped back to nr
+        // before this point), but fill exactly the matrix's rows either way:
+        // never write past them, and never leave one unwritten.
+        NumericVector curNum = as<NumericVector>(curCol);
+        R_xlen_t nCopy = (curNum.size() < nrM) ? (R_xlen_t)curNum.size() : nrM;
+        std::copy_n(curNum.begin(), nCopy, outCol);
+        for (R_xlen_t _k = nCopy; _k < nrM; _k++) outCol[_k] = NA_REAL;
       }
       tmpM.attr("dimnames") = List::create(R_NilValue,dat.names());
 #ifdef rxSolveT
@@ -8975,11 +9066,14 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSubjConstParKinds(rx, op, _scHead);
     _globals.gSubjConstI = (rx->nSubjConst > 0) ? _scHead : NULL;
     _globals.gBadDose    = _globals.gon          + _mem.n3a_c;
-    _globals.grc         = _globals.gBadDose     + _mem.n3;
-    _globals.slvr_counter = _globals.grc         + rxSolveDat->nSize;
-    _globals.dadt_counter = _globals.slvr_counter + rxSolveDat->nSize;
-    _globals.jac_counter  = _globals.dadt_counter + rxSolveDat->nSize;
-    _globals.gix          = _globals.jac_counter  + rxSolveDat->nSize;
+    // one cache line of counters per subject (rxMemoryCalc.h), so threads do
+    // not share a line through their subjects' dadt counters
+    int *_ctr = rxCtrBase(_globals.gBadDose + _mem.n3);
+    _globals.grc          = _ctr + RX_CTR_RC;
+    _globals.slvr_counter = _ctr + RX_CTR_SLVR;
+    _globals.dadt_counter = _ctr + RX_CTR_DADT;
+    _globals.jac_counter  = _ctr + RX_CTR_JAC;
+    _globals.gix          = _globals.gBadDose + _mem.n3 + RX_CTR_TOTAL(rxSolveDat->nSize);
 
 #ifdef rxSolveT
     RSprintf("Time13: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);

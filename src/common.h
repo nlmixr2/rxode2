@@ -41,6 +41,15 @@ struct lsoda_common_t {
 	void *adjUser;
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
+#ifdef CFODE_STATIC
+	/* the integrator coefficients are the precomputed tables (cfode_static.c), so
+	   these point at shared constants rather than holding 13x14 and 13x4 arrays
+	   recomputed per context.  Placed before `memory` so lsoda_reset's memset
+	   does not NULL them: it clears arrays harmlessly, but a cleared pointer
+	   would be dereferenced by any path that reads a coefficient before stoda's
+	   jstart == 0 calls cfode again. */
+	double (*elco)[14], (*tesco)[4];
+#endif
 	void * memory;
 
 	/* static variables for lsoda() */
@@ -52,9 +61,7 @@ struct lsoda_common_t {
 	/* static variables for stoda() */
 
 	double   crate, el[14];
-#ifdef CFODE_STATIC
-	double (*elco)[14], (*tesco)[4];
-#else
+#ifndef CFODE_STATIC
 	double elco[13][14], tesco[13][4];
 #endif
 	double hold, rmax;
