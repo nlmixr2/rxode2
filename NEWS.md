@@ -809,7 +809,8 @@
 
 - Third-order event sensitivities: with a right-hand side that reads the time, the `f()` of an infusion with a data rate
   gave a third-order sensitivity of 0 in the parameters that move its stop.  It now takes the time derivatives, and a
-  modeled `alag()`, `rate()` or `dur()` is no longer refused for such a right-hand side (#3137).
+  modeled `alag()`, `rate()` or `dur()` is no longer refused for such a right-hand side (#3137), nor an `alag()` that
+  reads `delay()`.
 
 - Second-order event sensitivities: a dose with an `alag()` whose first derivatives are both zero at the current values
   but whose mixed one is not (`0.5 + th * eta` at `th = eta = 0`) no longer loses the lag's part.  This was so for a

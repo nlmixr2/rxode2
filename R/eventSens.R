@@ -804,8 +804,8 @@
 
 #' Can the jump move a dose at the orders the model carries?
 #'
-#' The second order refuses a right-hand side with delay() and the third one that
-#' reads the time (`.rxEventSensDerivs()`, `.rxEventSensInfo()`).
+#' The second order refuses a right-hand side with delay()
+#' (`.rxEventSensDerivs()`).
 #' @param model Loaded symbolic model.
 #' @param map result of `.rxEventSensMap(obj)`.
 #' @return `TRUE` when neither applies.
@@ -820,7 +820,7 @@
     function(.n) grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(get(.n, envir = model)), perl = TRUE),
     logical(1)
   )
-  !any(.delay) && (is.null(map$map3) || .rxEventSensAuto(model, map$states))
+  !any(.delay)
 }
 
 #' Decode which compartments carry modeled alag/F/rate/dur

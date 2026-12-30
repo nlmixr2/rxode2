@@ -1702,7 +1702,7 @@ rxTest({
     }
   })
 
-  test_that("third-order jumps close to time 0, right-hand side reading t", {
+  test_that("third-order jumps close to time 0 and with alag() reading delay(), right-hand side reading t", {
     .s <- c("tcl", "tl")
     .cases <- list(
       # t^3.5 is NaN before time 0; the dose arrives at 0.001
@@ -1714,6 +1714,15 @@ rxTest({
         ),
         p = c(tcl = -1, tl = 0),
         e = et(amt = 48, time = 0) |> et(c(1, 2))
+      ),
+      delay = list(
+        m = paste(
+          "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central",
+          "alag(central) <- exp(tl) + 0.01 * delay(central, 1)",
+          sep = "\n"
+        ),
+        p = c(tcl = -1, tl = -0.7),
+        e = et(amt = 48, time = 0) |> et(amt = 48, time = 5) |> et(c(1, 4, 7, 9))
       )
     )
     for (.nm in names(.cases)) {
