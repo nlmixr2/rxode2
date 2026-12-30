@@ -2122,7 +2122,8 @@ CharacterVector rxReadFirstGet(List mv) {
 // One warning for the supplied names a solve does not combine with what the
 // model assigns to them (#3212)
 void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied) {
-  if (supplied.empty()) return;
+  // quiet: the solve translates again, with 'iCov'
+  if (supplied.empty() || rxEtTransStrCmpQuiet) return;
   CharacterVector pars = as<CharacterVector>(mv[RxMv_params]);
   CharacterVector lhs = as<CharacterVector>(mv[RxMv_lhs]);
   std::sort(supplied.begin(), supplied.end());
@@ -4534,8 +4535,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (!_ini0) Rf_warningcall(R_NilValue, "%s", idWarn.c_str());
   }
-  // quiet: the solve translates again, with 'iCov'
-  if (!rxEtTransStrCmpQuiet) rxReadFirstWarn(mv, readFirstIn);
+  rxReadFirstWarn(mv, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
   if (!obsAmtDoseRows.empty()) {
