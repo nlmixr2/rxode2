@@ -59,11 +59,25 @@ extern "C" {
 #include "cvode_solver.h"
 #include "ssAnderson.h"
 #define max2( a , b )  ( (a) > (b) ? (a) : (b) )
+// How much of ind->solve a failed subject may wipe.  A model that pushes its
+// own doses grows ind->n_all_times during the solve (_rxPushDose()), while
+// ind->solve holds what was allocated for it: solveAllocN events when the
+// subject owns its arrays, and exactly the events it was carved for when it
+// shares the gsolve arena.  Wiping n_all_times events writes past both once a
+// push has grown it (nlmixr2/rxode2#3213), so stop at what is there.
+static inline int rxBadSolveWipeN(rx_solving_options_ind *ind,
+                                  rx_solving_options *op) {
+  int64_t n = (int64_t)rxEffNeq(ind, op) * ind->n_all_times;
+  int64_t cap = ind->indOwnAlloc ? (int64_t)op->neq * ind->solveAllocN :
+    (ind->n_all_times_orig > 0 ? (int64_t)op->neq * ind->n_all_times_orig : n);
+  return (int)(n > cap ? cap : n);
+}
+
 // A failed subject's diagnostics are captured before its states are wiped;
 // `yFail` is the state after the failed step when the caller has it, else NULL.
 #define badSolveExit(i) badSolveExitY(i, NULL)
 #define badSolveExitY(i, yFail) rxSolveDiagCaptureInd(ind, op, i, yFail); \
-  for (int j = rxEffNeq(ind, op)*(ind->n_all_times); j--;){ \
+  for (int j = rxBadSolveWipeN(ind, op); j--;){ \
     ind->solve[j] = NA_REAL;                                           \
   }                                                                     \
   _Pragma("omp atomic write")                                           \

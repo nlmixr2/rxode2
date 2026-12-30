@@ -10,6 +10,23 @@
 
 ## Internal
 
+- `etTrans()` orders its translated records itself rather than through
+  `data.table` in R.  A record carries its subject's level of the `id` factor,
+  so the first key is a counting sort over the levels and each subject's block
+  is then ordered on its own, over rxode2's own thread count: a subject's
+  records come out as a few already-ordered runs, which the sort merges without
+  re-comparing them.  This also drops the three key vectors it used to build for
+  the call and the two full-length logical vectors `.order3()` passed as
+  columns.  Translating a 2000-subject event table of 2.42 million records takes
+  0.24 s rather than 0.35 s, and the whole single-core solve of it 1.11 s rather
+  than 1.22 s.  `setRxThreads()` now governs this sort; it had no effect on it
+  before, since `data.table` orders on its own thread count.
+
+- `etTrans()` sizes its output buffers once instead of growing thirteen vectors,
+  tests first-appearance of a subject with a flag indexed by the `id` level
+  rather than a hash lookup per record, and skips the three passes that rewrite
+  adjoint tangent infusion records for models that have no tangent state.
+
 - The walk that counts a solve's output rows runs on the solve's threads.  The
   running total is still taken in subject order, so the count does not depend on
   the thread count.
@@ -776,6 +793,13 @@
   the ones a model does not call and compiling a small model is faster.
 
 ## Bug fixes
+
+- A model that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...) no
+  longer corrupts the heap when one of its subjects fails to solve (#3213).
+  A push grows the subject's record count during the solve, and wiping the
+  failed subject's states wrote one value past the end of the array it was
+  given; the wipe now stops at what the subject was allocated.  The solve
+  reports the failure as it always did.
 
 - `ssMethod = "anderson"` now reaches the steady state of higher-order sensitivity states of a slowly
   eliminated compartment: the orders are accelerated in turn instead of all at once, where round-off decided
