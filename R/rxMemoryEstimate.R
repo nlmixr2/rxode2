@@ -323,6 +323,19 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
 }
 
+#' Whether a model splits a bolus into a modeled infusion
+#'
+#' @param model Model given to `rxMemoryEstimate()`, or `NULL`.
+#' @return `TRUE` with `splitInfusionBolus()` or `splitBolusInfusion()`
+#' @noRd
+.rxMemSplitsModeled <- function(model) {
+  if (is.null(model)) {
+    return(FALSE)
+  }
+  .mv <- rxModelVars(model)
+  length(.mv[["splitInfusionBolus"]]) + length(.mv[["splitBolusInfusion"]]) > 0L
+}
+
 #' Own dose and time records a solve allocates
 #'
 #' Mirrors `rxOwnRecordsAlloc()` in `src/rxData.cpp`: only data with a modeled
@@ -335,18 +348,19 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #' @param nsim Number of simulations.
 #' @param nSubCopies Whether `rxControl(nSub=)` copies the subjects.
 #' @param blockN Records of one simulation plus a guard slot per subject.
+#' @param splitModeled Whether the model turns boluses into modeled infusions.
 #' @return Number of records; -1 when `dat` does not show the doses (an
 #'   `rxMemSummary()`), for `nsim - 1` blocks.
 #' @noRd
 #' @author Matthew L. Fidler
-.rxMemOwnRecords <- function(dat, indOwnAlloc, nsim, nSubCopies, blockN) {
+.rxMemOwnRecords <- function(dat, indOwnAlloc, nsim, nSubCopies, blockN, splitModeled = FALSE) {
   if (indOwnAlloc) {
     return(0)
   }
   if (.isRxMemSummary(dat)) {
     return(-1)
   }
-  if (!.rxMemHasModeledDose(dat)) {
+  if (!splitModeled && !.rxMemHasModeledDose(dat)) {
     return(0)
   }
   .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
@@ -829,7 +843,15 @@ rxMemoryEstimate <- function(
 
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
-  .own <- .rxMemOwnRecords(dat, indOwnAlloc, nsim, !is.null(.ci) && .ci$nSub > 1L, .nallTotal + .nsubPerSim)
+  .own <- .rxMemOwnRecords(
+    dat,
+    indOwnAlloc,
+    nsim,
+    !is.null(.ci) && .ci$nSub > 1L,
+    # the solve layout holds a group once: every subject's records, and those rxSolve() adds
+    .nallTotal + .nsubPerSim * (1 + max(0, .solveMaxAllTimes - .maxAllTimes)),
+    .rxMemSplitsModeled(model)
+  )
   if (.own >= 0) {
     .sizes[["gall_timesS"]] <- 2 * .own * 8
   }

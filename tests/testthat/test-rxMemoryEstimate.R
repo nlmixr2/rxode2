@@ -489,6 +489,18 @@ rxTest({
     expect_equal(.gs(.grp), 2 * 1 * (24 + 4) * 8)
     # a large event table keeps its records in its groups only
     expect_equal(.gs(et(.one, id = 1:300)), 2 * 300 * (6 + 1) * 8)
+    # doses only: rxSolve() adds the observation times
+    .doses <- et(amt = 100, rate = -1, cmt = "central") |> et(id = 1:4)
+    .est <- rxMemoryEstimate(.doses, model = .m)
+    expect_equal(as.numeric(.est$gall_timesS), 2 * 4 * (201 + 1) * 8)
+    # a bolus the model splits into a modeled infusion
+    .split <- rxode2("dur(inf) = 2
+                      splitInfusionBolus(src, inf, bol)
+                      d/dt(src) = -0.1 * src
+                      d/dt(inf) = -0.1 * inf
+                      d/dt(bol) = -0.1 * bol")
+    .ev <- et(amt = 100, cmt = "src") |> et(1:5) |> et(id = 1:4)
+    expect_equal(as.numeric(rxMemoryEstimate(.ev, model = .split)$gall_timesS), 2 * (24 + 4) * 8)
     # one subject shares nothing in the first simulation
     .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
     expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
