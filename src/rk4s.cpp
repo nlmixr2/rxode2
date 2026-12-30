@@ -8670,10 +8670,13 @@ static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, co
     const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
     rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
       const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
-      double *Fp = ind->lhs + fpOff;
-      if (ind->on != NULL)   // as J's rows
-        for (int i = 0; i < nRec; ++i) if (!ind->on[i]) std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
-      return rxAdjDeriv{J, Fp, jpOff >= 0 ? ind->lhs + jpOff : NULL}; };
+      double *Fp = ind->lhs + fpOff, *Jp = jpOff >= 0 ? ind->lhs + jpOff : NULL;
+      for (int i = 0; ind->on != NULL && i < nRec; ++i) {
+        if (ind->on[i]) continue;   // as J's rows
+        std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
+        if (Jp != NULL) std::fill(Jp + (size_t)i * nRec * np, Jp + (size_t)(i + 1) * nRec * np, 0.0);
+      }
+      return rxAdjDeriv{J, Fp, Jp}; };
   }
   if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
     rec->comp.restart(ind, nRec, op->adjNp, y, atol, rtol);

@@ -11,6 +11,7 @@
 #include <boost/numeric/odeint/stepper/rosenbrock4_dense_output.hpp>
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
+#include <numeric>
 
 
 // The largest step of ros4: the subject's hmax when the user gave one (a step limit taken from the data's spacing is
@@ -280,7 +281,32 @@ struct ros4CompRhs {
 struct ros4CompJac {
   rxode2_system_ros4_second sys; rxAdjComp *C; int nAll;
   rx_solving_options_ind *ind; int blkN = 0, blkMax = 0; bool nonAuto = true;
-  std::vector<double> J, y;
+  std::vector<double> J, y, f0, f1;
+  // F_p(y) c of each row
+  void forcing(double t, std::vector<double> &out) {
+    const double *Fp = C->jac(t, y.data()).Fp;
+    const int np = (int)C->c.size();
+    for (int i = 0; i < C->n; ++i) out[i] = std::inner_product(C->c.begin(), C->c.end(), Fp + (size_t)i * np, 0.0);
+  }
+  // J_p(y) c = d(F_p c)/dy, which a model without dJ/dp has by differences of F_p only: ros4 needs it as it is, an
+  // inexact Jacobian leaves it a method of order 1
+  template <class State> void addForcing(const State &x, const double t, double *A) {
+    const int n = C->n, N = nAll + n;
+    rxMemResize(ros4Work, f0, n);
+    rxMemResize(ros4Work, f1, n);
+    std::copy(&x[0], &x[0] + nAll, y.begin());
+    forcing(t, f0);
+    for (int j = 0; j < n; ++j) {
+      const double yj = y[j], del = std::sqrt(DBL_EPSILON) * std::max(std::fabs(yj), C->relFloor());
+      y[j] = yj + del;
+      forcing(t, f1);
+      y[j] = yj;
+      for (int i = 0; i < n; ++i) {
+        const double h = (f1[i] - f0[i]) / del;
+        if (R_FINITE(h)) A[(size_t)(nAll + i) * N + j] += h;
+      }
+    }
+  }
   template <class State, class Matrix, class Dfdt> void operator()(const State &x, Matrix &jac, const double t,
                                                                    Dfdt &dfdt) {
     const int n = C->n, N = nAll + n;
@@ -302,6 +328,7 @@ struct ros4CompJac {
       A[(size_t)(nAll + i) * N + j] = (R_FINITE(h) ? h : 0.0) + a * C->w[j];
       A[(size_t)(nAll + i) * N + nAll + j] = a;
     }
+    if (D.Jp == NULL) addForcing(x, t, A);
     std::fill(dfdt.begin(), dfdt.end(), 0.0);
   }
 };
