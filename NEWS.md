@@ -3014,6 +3014,8 @@
   The forcing by the parameters is part of that test, so a parameter that is 0 (a covariate effect at its start) is
   covered too.
 - `method = "ros4"` and `"ros4s"` take an `hmax` that the user gives, so a short input is no longer stepped over.
+- `rxPrune()`: modifiers set in an `if` for compartments such as `a.b` and `a_dot_b` no longer share one hidden
+  variable.
 - `method = "liblsodaadj"` no longer fails where only the displaced solve of a state at rest fails.
 - The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: a model time now
   keeps its place among the equations, its value written in the parameters and covariates.
