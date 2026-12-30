@@ -883,16 +883,26 @@ static inline int rxOneRowKind(int evid) {
   return wh0 == EVID0_ONDOSE;
 }
 
-// Whether sorted record i belongs to the same row as record i - 1.  The model's
-// outputs are evaluated once for both: at both, lag() of a calculated variable
-// at the second would read that row's own value.
-static inline bool rxOneRowAsPrev(rx_solving_options_ind *ind, int i) {
+// Whether sorted records i - 1 and i can be the two records of one row
+static inline bool rxOneRowPair(rx_solving_options_ind *ind, int i) {
   if (i < 1 || i >= ind->n_all_times) return false;
   int kind = rxOneRowKind(getEvid(ind, ind->ix[i]));
   if (kind == 0) return false;
   int prev = rxOneRowKind(getEvid(ind, ind->ix[i - 1]));
   return prev != 0 && prev + kind < 4 &&
     isSameTime(getAllTimes(ind, ind->ix[i]), getAllTimes(ind, ind->ix[i - 1]));
+}
+
+// Whether sorted record i belongs to the same row as record i - 1.  The model's
+// outputs are evaluated once for both: at both, lag() of a calculated variable
+// at the second would read that row's own value.  Rows at one time can
+// alternate (on, evid 2, on, evid 2): there every second record starts a row.
+static inline bool rxOneRowAsPrev(rx_solving_options_ind *ind, int i) {
+  if (!rxOneRowPair(ind, i)) return false;
+  int j = i;
+  while (rxOneRowPair(ind, j) &&
+         rxOneRowKind(getEvid(ind, ind->ix[j])) != rxOneRowKind(getEvid(ind, ind->ix[j - 1]))) --j;
+  return j == i || (i - j) % 2 == 1;
 }
 
 #endif

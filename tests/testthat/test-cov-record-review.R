@@ -17,4 +17,18 @@ rxTest({
     expect_equal(rxSolve(m, NULL, d, addlKeepsCov = FALSE)$b, 207)
     expect_equal(rxSolve(m, NULL, d2, addlKeepsCov = FALSE)$b, 207)
   })
+
+  test_that("two evid = 2 rows at one time advance a calculated variable's history twice", {
+    m <- rxode2("
+      n <- lag0(n) + 1
+      d/dt(a) <- lag0(n)
+    ")
+    d <- data.frame(time = c(0, 1, 1, 2), evid = c(1, 2, 2, 0), amt = c(10, 0, 0, 0), cmt = 1)
+    d0 <- d
+    d0$evid <- c(1, 0, 0, 0)
+    expect_equal(
+      rxSolve(m, NULL, d, method = "rk4", tieOrder = "data")$a,
+      rxSolve(m, NULL, d0, method = "rk4", tieOrder = "data")$a
+    )
+  })
 })
