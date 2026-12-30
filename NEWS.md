@@ -777,6 +777,17 @@
 
 ## Bug fixes
 
+- Solving a subject with many fixed rate or duration infusions no longer costs
+  the square of their number (#3115).  The start and stop of an infusion are
+  paired up front, per subject, so each is one read where the scans walked
+  every dose of the subject for every infusion record; `etTrans()`'s own
+  pairing of the infusions those scans would pair wrongly (#1348) stands.  One
+  subject with 4000 data-table infusions solves in 0.006 s rather than 0.190 s,
+  and the time now grows with the number of infusions rather than its square.
+  Modeled rate and duration infusions (`rate = -1`, `rate = -2`), and any model
+  that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...), keep the
+  scans.
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".

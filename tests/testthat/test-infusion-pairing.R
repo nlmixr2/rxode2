@@ -1,0 +1,190 @@
+rxTest({
+  # A fixed rate or duration infusion is two records, a start and a stop, and
+  # the solver has to know which start each stop belongs to: the stop takes
+  # back the rate its own start added.  With elimination switched off the
+  # amount left behind says whether it paired them correctly -- every complete
+  # infusion must leave exactly its dose, however many of them there are, and a
+  # stop matched to the wrong start would take back the wrong rate or take it
+  # back at the wrong time.
+
+  .mNoElim <- rxode2({
+    d / dt(cent) <- -cl * cent
+    d / dt(peri) <- 0
+    amount <- cent
+  })
+
+  .lastAmount <- function(.data, .cores = 1L, ...) {
+    .s <- rxSolve(.mNoElim, c(cl = 0), .data, cores = .cores, ...)
+    .s$amount[nrow(.s)]
+  }
+
+  .infusions <- function(n, rate = 50, amt = 100, start = 0, by = 2, cmt = "cent") {
+    data.frame(
+      id = 1L,
+      time = seq(start, by = by, length.out = n),
+      amt = amt,
+      rate = rate,
+      evid = 1L,
+      cmt = cmt
+    )
+  }
+
+  .withObs <- function(.dose, .times) {
+    .obs <- data.frame(
+      id = 1L,
+      time = .times,
+      amt = NA_real_,
+      rate = NA_real_,
+      evid = 0L,
+      cmt = "cent"
+    )
+    .d <- rbind(.dose, .obs)
+    .d[order(.d$time), ]
+  }
+
+  test_that("many infusions each leave their own dose behind", {
+    for (.n in c(1L, 2L, 5L, 40L, 200L)) {
+      .d <- .withObs(.infusions(.n), c(0.5, 2 * .n + 10))
+      expect_equal(.lastAmount(.d), 100 * .n, tolerance = 1e-8)
+    }
+  })
+
+  test_that("the pairing does not depend on the number of threads", {
+    .d <- .withObs(.infusions(120L), c(0.5, 250))
+    expect_equal(.lastAmount(.d, .cores = 1L), 12000, tolerance = 1e-8)
+    expect_equal(.lastAmount(.d, .cores = 4L), 12000, tolerance = 1e-8)
+  })
+
+  test_that("infusions at several different rates each stop at their own time", {
+    # the rate is part of what pairs a stop with its start, so a regimen of
+    # mixed rates has to pair within each rate
+    .d <- do.call(
+      rbind,
+      lapply(1:30, function(.i) {
+        .r <- c(10, 25, 50, 100)[(.i %% 4L) + 1L]
+        data.frame(
+          id = 1L,
+          time = 4 * .i,
+          amt = 100,
+          rate = .r,
+          evid = 1L,
+          cmt = "cent"
+        )
+      })
+    )
+    expect_equal(.lastAmount(.withObs(.d, c(1, 400))), 3000, tolerance = 1e-8)
+  })
+
+  test_that("overlapping infusions at one rate keep the pairing etTrans found", {
+    # two infusions of the same rate running at once are the case the start and
+    # stop scans cannot tell apart, which etTrans() records (rxode2#1348); the
+    # amount must still come out exact
+    .d <- data.frame(
+      id = 1L,
+      time = c(0, 1),
+      amt = 100,
+      rate = 50,
+      evid = 1L,
+      cmt = "cent"
+    )
+    .ev <- .withObs(.d, c(0.5, 1.5, 10))
+    expect_true(length(attr(etTrans(.ev, .mNoElim), "rxInfPair")) > 0)
+    expect_equal(.lastAmount(.ev), 200, tolerance = 1e-8)
+  })
+
+  test_that("infusions into different compartments are paired within their own", {
+    .d <- rbind(
+      .infusions(25L, cmt = "cent"),
+      .infusions(25L, cmt = "peri", start = 1)
+    )
+    .s <- rxSolve(.mNoElim, c(cl = 0), .withObs(.d, c(0.5, 200)), cores = 1L)
+    expect_equal(.s$cent[nrow(.s)], 2500, tolerance = 1e-8)
+    expect_equal(.s$peri[nrow(.s)], 2500, tolerance = 1e-8)
+  })
+
+  test_that("a duration infusion is paired like a rate infusion", {
+    .d <- data.frame(
+      id = 1L,
+      time = seq(0, by = 4, length.out = 30),
+      amt = 100,
+      dur = 2,
+      evid = 1L,
+      cmt = "cent"
+    )
+    .obs <- data.frame(
+      id = 1L,
+      time = c(1, 200),
+      amt = NA_real_,
+      dur = NA_real_,
+      evid = 0L,
+      cmt = "cent"
+    )
+    .ev <- rbind(.d, .obs)
+    expect_equal(.lastAmount(.ev[order(.ev$time), ]), 3000, tolerance = 1e-8)
+  })
+
+  test_that("a reset cancels the infusions running at it", {
+    # evid 3 zeroes the rates, so the stops still ahead of it must not take a
+    # rate away afterwards.  The series runs from 0 to 40 (20 infusions of 2 h,
+    # back to back) and the reset at 50 falls after all of them, so what is left
+    # is the second series' own.
+    .d <- rbind(
+      .infusions(20L),
+      data.frame(
+        id = 1L,
+        time = 50,
+        amt = NA_real_,
+        rate = NA_real_,
+        evid = 3L,
+        cmt = "cent"
+      ),
+      .infusions(20L, start = 60)
+    )
+    expect_equal(.lastAmount(.withObs(.d, c(0.5, 45, 51, 200))), 2000, tolerance = 1e-8)
+    # a reset in the middle of the series takes the infusion running at it away
+    # as well: of the 20, the 7 starting at 26 to 38 are left
+    .dMid <- rbind(
+      .infusions(20L),
+      data.frame(
+        id = 1L,
+        time = 25,
+        amt = NA_real_,
+        rate = NA_real_,
+        evid = 3L,
+        cmt = "cent"
+      )
+    )
+    expect_equal(.lastAmount(.withObs(.dMid, c(0.5, 26, 200))), 700, tolerance = 1e-8)
+  })
+
+  test_that("a model that pushes its own doses is left to the scans", {
+    # evid_() and its wrappers add records while solving, after the pairing is
+    # worked out, so a model that can push keeps the start and stop scans and
+    # whatever etTrans() recorded.  The amounts still have to come out exact.
+    .mp <- rxode2({
+      d / dt(cent) <- -cl * cent
+      amount <- cent
+      if (t < 1e-8) {
+        infuse(25, 50, 1, 0, 0, 0)
+      }
+    })
+    .ev <- .withObs(.infusions(20L), c(0.5, 100))
+    .s <- rxSolve(.mp, c(cl = 0), .ev, cores = 1L)
+    # the 20 infusions of the table, and the 25 the model pushes
+    expect_equal(.s$amount[nrow(.s)], 2025, tolerance = 1e-8)
+  })
+
+  test_that("many infusions in each of many subjects stay exact", {
+    .d <- do.call(
+      rbind,
+      lapply(1:25, function(.i) {
+        .s <- .withObs(.infusions(30L), c(0.5, 100))
+        .s$id <- .i
+        .s
+      })
+    )
+    .s <- rxSolve(.mNoElim, c(cl = 0), .d, cores = 2L)
+    .last <- vapply(split(.s$amount, .s$id), function(.a) .a[length(.a)], numeric(1))
+    expect_equal(unname(.last), rep(3000, 25), tolerance = 1e-8)
+  })
+})
