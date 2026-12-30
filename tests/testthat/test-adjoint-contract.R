@@ -337,3 +337,19 @@ rxTest({
     )
   })
 })
+rxTest({
+  test_that("a contracted set: a steady-state infusion whose lag is a whole number of intervals", {
+    .p <- .conP
+    .p[, c("eka", "ecl")] <- 0
+    .old <- .conP
+    assign(".conP", .p, envir = environment(.conSweep))
+    on.exit(assign(".conP", .old, envir = environment(.conSweep)))
+    .ev <- .conEv(time = 0, amt = 40, rate = 20, ii = 6, ss = 1, cmt = "central")
+    for (.l in c("6*exp(0.1*eka)", "6 + 0.5*eka^2")) {
+      .M <- .conModel(extra = sprintf("alag(central) = %s", .l))
+      .r <- .conSweep(.M, .ev)
+      expect_equal(.r$ok, rep(1L, 3L))
+      expect_lt(.conErr(.r, .conRef(.M, .ev)), 2e-8)
+    }
+  })
+})
