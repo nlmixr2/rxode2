@@ -59,6 +59,9 @@ rxTest({
   })
 
   test_that("a data frame solve and a $params update translate the events once", {
+    # counts translator calls, so the translation cache must not answer any
+    .oldCache <- options(rxode2.etTransCache = FALSE)
+    on.exit(options(.oldCache), add = TRUE)
     .n <- 0L
     .etTrans <- etTrans
     local_mocked_bindings(etTrans = function(...) {
