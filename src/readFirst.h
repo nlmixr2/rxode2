@@ -12,8 +12,7 @@
 #include "subjConst.h"
 
 #define rfRead 1  // read where not every path has assigned it (or never assigned on some path)
-#define rfConst 2 // a constant is assigned to it where that is no default: inside if/else/while, or between two reads
-#define rfAfter 4 // a constant is assigned to it after a read
+#define rfConst 2 // a constant is assigned to it inside if/else/while, where that is no default
 #define rfSet 8   // an expression is assigned to it
 
 typedef struct {
@@ -24,7 +23,6 @@ typedef struct {
 static inline void rfLine(rfWorkT *w, int i, char *def, int inBlock) {
   for (int r = tb.lnR0[i]; r < tb.lnR0[i] + tb.lnRn[i]; ++r) {
     int k = tb.lnRef[r];
-    if (w->flag[k] & rfAfter) w->flag[k] |= rfConst;
     if (!def[k]) w->flag[k] |= rfRead;
   }
   int ini = sbPm.lType[i] == TINI && sbPm.lProp[i] >= 0;
@@ -36,7 +34,6 @@ static inline void rfLine(rfWorkT *w, int i, char *def, int inBlock) {
     return;
   }
   if (inBlock) w->flag[lhs] |= rfConst;
-  else if (w->flag[lhs] & rfRead) w->flag[lhs] |= rfAfter;
 }
 
 // Lines [a, b]; def: the symbols every path so far has assigned

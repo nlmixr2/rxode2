@@ -18,8 +18,7 @@ rxTest({
     expect_equal(readFirst("if (lag0(fl) == 0) fl <- 1 else fl <- 0"), "fl")
     expect_equal(readFirst("if (a > 1) {x <- 1}"), "x")
     expect_equal(readFirst("if (a > 1) {x <- a}"), "x")
-    # a constant between two reads, or changed later, is no default
-    expect_equal(readFirst("out <- ka\nka <- 1\nout2 <- ka"), "ka")
+    # a constant that is changed later is no default
     expect_equal(readFirst("ka <- 1\nka <- ka*WT\nout <- ka"), "ka")
     # wt ~ wt/70 leaves a parameter
     expect_equal(readFirst("WT ~ WT/70\nout <- WT"), "WT")
@@ -48,6 +47,7 @@ rxTest({
     expect_equal(readFirst("if (WT > 70) {WT <- WT*0.9}\nout <- WT"), character(0))
     expect_equal(readFirst("ka <- 1\nout <- ka"), character(0))
     expect_equal(readFirst("out <- ka\nka <- 1"), character(0))
+    expect_equal(readFirst("out <- ka\nka <- 1\nout2 <- ka"), character(0))
     expect_equal(readFirst("if (a > 1) {x <- 1} else {x <- 2}\nout <- x"), character(0))
     expect_equal(readFirst("if (a > 1) {x <- a} else if (a > 0) {x <- 2} else {x <- 3}\nout <- x"), character(0))
     expect_equal(readFirst("x <- 0\nif (a > 1) {x <- 2}\nout <- x"), character(0))
