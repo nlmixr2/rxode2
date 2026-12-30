@@ -344,7 +344,9 @@ rxTest({
     .old <- .conP
     assign(".conP", .p, envir = environment(.conSweep))
     on.exit(assign(".conP", .old, envir = environment(.conSweep)))
-    .ev <- .conEv(time = 0, amt = 40, rate = 20, ii = 6, ss = 1, cmt = "central")
+    # (no observation where a dose lands: the derivative is one-sided there)
+    .obs <- rep(list(c(1, 2.7, 4, 6.3, 7.7)), 3)
+    .ev <- .conEv(time = 0, amt = 40, rate = 20, ii = 6, ss = 1, cmt = "central", obs = .obs)
     for (.l in c("6*exp(0.1*eka)", "6 + 0.5*eka^2")) {
       .M <- .conModel(extra = sprintf("alag(central) = %s", .l))
       .r <- .conSweep(.M, .ev)
