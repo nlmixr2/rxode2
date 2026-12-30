@@ -8947,24 +8947,30 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
                     rxAdjComp *comp);
 // The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
 // have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
+// comp's derivatives of the companion, row by row on its nonzero values
+static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec) {
+  void *sp = rec->sp;
+  rec->comp.nJ = rk4sSpRows(sp, nRec, rec->comp.rs, rec->comp.col, rec->comp.slot);
+  rec->comp.on = ind->on;
+  rec->comp.jac = [sp](double t, double *u) { rk4sSpEval(sp, t, u); return rxAdjDeriv{rk4sSpJv(sp), NULL, NULL}; };
+}
+// ... and of the expansion's dense lhs
+static inline void rk4sCompDense(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec) {
+  const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
+  rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
+    const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
+    double *Fp = ind->lhs + fpOff;
+    if (ind->on != NULL)   // as J's rows
+      for (int i = 0; i < nRec; ++i) if (!ind->on[i]) std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
+    return rxAdjDeriv{J, Fp, jpOff >= 0 ? ind->lhs + jpOff : NULL}; };
+}
 static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
                                   const double *y, double atol, double rtol, bool sparse = false) {
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
-  if (!rec->comp.jac && rec->sp != NULL && sparse && rk4sOnOf == NULL) {
-    void *sp = rec->sp;
-    rec->comp.nJ = rk4sSpRows(sp, nRec, rec->comp.rs, rec->comp.col, rec->comp.slot);
-    rec->comp.on = ind->on;
-    rec->comp.jac = [sp](double t, double *u) { rk4sSpEval(sp, t, u); return rxAdjDeriv{rk4sSpJv(sp), NULL, NULL}; };
-  }
+  if (!rec->comp.jac && rec->sp != NULL && sparse && rk4sOnOf == NULL) rk4sCompSp(rec, ind, nRec);
   if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
     if (op->adjFxOff < 0) return NULL;
-    const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
-    rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
-      const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
-      double *Fp = ind->lhs + fpOff;
-      if (ind->on != NULL)   // as J's rows
-        for (int i = 0; i < nRec; ++i) if (!ind->on[i]) std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
-      return rxAdjDeriv{J, Fp, jpOff >= 0 ? ind->lhs + jpOff : NULL}; };
+    rk4sCompDense(rec, ind, op, nRec);
   }
   if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
     rec->comp.restart(ind, nRec, op->adjNp, y, atol, rtol);
