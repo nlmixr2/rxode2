@@ -129,10 +129,19 @@ struct rk4sTan {
   bool forces(size_t n) const { return n < inWin.size() && inWin[n]; }
   // ... its terms, w the stage's weights (i: the stage)
   virtual void quad(size_t n, const double *w, std::vector<double> &mu, int i) = 0;
-  // the pair rows of a Rosenbrock step, l1 and l0 the costates at its end and start
-  virtual void ros(size_t n, const double *l1, const double *l0, std::vector<double> &mu) = 0;
-  static void ros(rk4sTan *t, size_t n, const double *l1, const double *l0, std::vector<double> &mu) {
-    if (t != NULL) t->ros(n, l1, l0, mu);
+  // the pair rows of a Rosenbrock step, once each of its stages has gone through rosStage()
+  virtual void ros(size_t n, std::vector<double> &mu) = 0;
+  static void ros(rk4sTan *t, size_t n, std::vector<double> &mu) { if (t != NULL) t->ros(n, mu); }
+  // a stage at x of the step, with df/dt weight d and the weights w: what the scheme makes of an input that is 1 at the start, the middle or the
+  // end of the step, 0 at the other two and quadratic in between (rosV, nB each)
+  std::vector<double> rosV; bool rosOn = false;   // (rosOn: there are pair rows)
+  void rosStage(double x, double d, const double *w, int nB) {
+    if (rosV.empty()) rxMemAssign(adjointSweep, rosV, 3 * (size_t)nB, 0.0);
+    const double L[3] = {(1.0 - x) * (1.0 - 2.0 * x) - 3.0 * d, 4.0 * x * (1.0 - x) + 4.0 * d, x * (2.0 * x - 1.0) - d};
+    for (int e = 0; e < 3; ++e) for (int s = 0; s < nB; ++s) rosV[(size_t)e * nB + s] += L[e] * w[s];
+  }
+  static void rosStage(rk4sTan *t, double x, double d, const double *w, int nB) {
+    if (t != NULL && t->rosOn) t->rosStage(x, d, w, nB);
   }
   virtual void close(std::vector<double> &mu) = 0;   // the end of the sweep that fills mu
   // an infusion the engine's own records cannot describe is left to the list (false: it has none)
@@ -10413,13 +10422,12 @@ struct rk4sSsIc {
     rxAdjRecList &jl() const { return E->te->jl; }
     // the n infusions that run in a step (stage costate kb)
     void force(int n, const double *kb) const { jl().quadPer(E->pr.per, n, 1, [&](int, int s) { return kb[s]; }); }
-    // the pair rows' part of stage i of step n (kb: its costate), of a Rosenbrock step (l1, l0: the costates at its end
-    // and start)
+    // the pair rows' part of stage i of step n (kb: its costate), of a Rosenbrock step
     void pair(size_t n, int i, const double *kb, std::vector<double> &mu) const {
       if (te().pairs != NULL) te().stagePair(E->rec, n, i, kb, mu);
     }
-    void pairRos(size_t n, int nRun, const double *l1, const double *l0, std::vector<double> &mu) const {
-      if (te().pairs != NULL) te().rosPair(E->rec, n, l1, l0, mu, &E->pr.per, nRun);
+    void pairRos(size_t n, int nRun, std::vector<double> &mu) const {
+      if (te().pairs != NULL) te().rosPair(E->rec, n, mu, &E->pr.per, nRun);
     }
   };
   // the steady state (ss = 1) that the window starts from: its period or its constant state, and its S when the short
@@ -10492,6 +10500,7 @@ struct rk4sSsIc {
         for (int j = 0; j < nBase; ++j) { double v=0; for (int ii=0;ii<nBase;++ii) v += fx[ii*nBase+j]*rhsbar[ii]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int ii=0;ii<nBase;++ii) v += fp[ii*np+p]*rhsbar[ii]; muAcc[p]+=v; }
         Pr.force(nRun, rhsbar.data());
+        rk4sTan::rosStage(&Pr.te(), Tss.c[i], Tss.rd[i], rhsbar.data(), nBase);
         if (jpOffM >= 0) { const double *Jpn = &P.Jp[n*nfx*np]; const double *ki = &P.R->k[(n*sN+i)*nBase];
           for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a){ double sb=0; for(int b=0;b<nBase;++b) sb+=Jpn[(a*nBase+b)*np+p]*ki[b]; v+=rhsbar[a]*sb; } muAcc[p]+=v; } }
         if (jyOffM >= 0) { const double *Jyn = &P.Jy[n*nfx*nBase]; const double *ki = &P.R->k[(n*sN+i)*nBase];
@@ -10501,7 +10510,7 @@ struct rk4sSsIc {
         for (int j = 0; j < i; ++j) { double a = Tss.A[i*sN+j]; if (a!=0.0){ double *kbj=&kb[j*nBase]; for(int m=0;m<nBase;++m) kbj[m]+=a*ubar[m]; } }
       }
       if (ft) rksFtT(&P.Ftx[n*nfx], &P.Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muAcc.data());
-      Pr.pairRos(n, nRun, nu.data(), ybar.data(), muAcc);
+      Pr.pairRos(n, nRun, muAcc);
       for (int m = 0; m < nBase; ++m) nu[m] = ybar[m];
     }
   }
@@ -11457,6 +11466,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       dde.stage(n, i, rhsbar.data(), muR);
       dde.jStage(n, rhsbar.data(), &rec.k[(n*s+i)*nBase], muR);
       infM.forcing(n, rhsbar.data(), muR, i);   // infusion and bioavailability forcing
+      rk4sTan::rosStage(rec.tan, T.c[i], T.rd[i], rhsbar.data(), nBase);
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
         const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
@@ -11473,7 +11483,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     }
     if (ftn) { rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muR.data());
       dde.ftStep(n, ftr.data(), muR); }
-    rk4sTan::ros(rec.tan, n, lamR.data(), ybar.data(), muR);
+    rk4sTan::ros(rec.tan, n, muR);
     for (int m = 0; m < nBase; ++m) lamR[m] = ybar[m];
     dde.startState(n, lamR);
     postStep(n, lamR, muR);
@@ -11873,6 +11883,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         dde.stage(nn, i, rhsbar.data(), muR);
         dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
         infM.forcing(nn, rhsbar.data(), muR, i);   // infusion and bioavailability forcing
+        rk4sTan::rosStage(rec.tan, Tm.c[i], Tm.rd[i], rhsbar.data(), n);
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }
@@ -11889,7 +11900,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       }
     }
     if (ft) { rksFtT(P.Ftx.data(), P.Ftp.data(), ftr.data(), n, np, ybar.data(), muR.data()); dde.ftStep(nn, ftr.data(), muR); }
-    rk4sTan::ros(rec.tan, nn, lamR.data(), ybar.data(), muR);
+    if (P.rosen) rk4sTan::ros(rec.tan, nn, muR);
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     postStep(nn, lamR, muR);
   };
