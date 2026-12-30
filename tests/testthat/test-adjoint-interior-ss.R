@@ -328,3 +328,29 @@ rxTest({
     expect_equal(unname(rxAdjWorkStats_()[c("perThread", "slots")]), c(0, 0))
   })
 })
+rxTest({
+  test_that("liblsodaadj: an observation written before a steady-state dose at the last time does not have it", {
+    .txt <- "d/dt(depot) = -depot\nd/dt(central) = depot - 0.3*central\nf(central) = exp(p)"
+    .obs <- c(1, 4, 6)
+    for (.ss in 1:2) {
+      .e <- data.frame(time = c(0, .obs, 6), evid = c(1, 0, 0, 0, 1), amt = c(40, 0, 0, 0, 40))
+      .e$ii <- c(0, 0, 0, 0, 8)
+      .e$ss <- c(0, 0, 0, 0, .ss)
+      .e$cmt <- c("depot", rep("central", 4))
+      .s <- rxSolveAdjointRk4(
+        .txt,
+        .e,
+        params = c(p = 0.1),
+        calcSens = "p",
+        method = "liblsodaadj",
+        tieOrder = "data",
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12
+      )
+      # the dose into central comes after every observation
+      expect_equal(.s$rx__sens_central_BY_p__, c(0, 0, 0), tolerance = 1e-8, info = paste("ss", .ss))
+    }
+  })
+})

@@ -705,6 +705,17 @@ static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind
   return 0;
 }
 
+// whether an ss = 1 dose at or before sorted position i cancelled what record `on` started
+static inline int ssCancelled(rx_solving_options_ind *ind, int i, int on) {
+  for (int p = i; p >= 0 && ind->ix[p] != on; --p) {
+    int r = ind->ix[p], wh, cmt, wh100, whI, wh0;
+    if (r < 0 || !isDose(getEvid(ind, r))) continue;
+    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SSINF) return 1;
+  }
+  return 0;
+}
+
 // whether raw record `on` started a steady-state modeled infusion that the
 // sensitivity solve runs as a pushed fixed rate (the plain solve keeps its own
 // stop and reads it again, ssModeledStopKept()), at sorted position i (time
@@ -721,7 +732,7 @@ static inline int esSsRunning(rx_solve *rx, rx_solving_options_ind *ind, int i, 
   // a longer infusion than ii is pushed by the plain solve, too (one of ii is not)
   double ii = getIi(ind, on);
   return (tOff - tOn < ii || isSameTime(tOff - tOn, ii)) && -ind->dose[on + 1] > 0 &&
-    modeledRateStarted(ind, i, on, *cmt);
+    modeledRateStarted(ind, i, on, *cmt) && !ssCancelled(ind, i, on);
 }
 
 // The sensitivities cannot follow a re-read in the periodic steady-state regimen:
