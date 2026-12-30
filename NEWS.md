@@ -777,6 +777,13 @@
 
 ## Bug fixes
 
+- A model that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...) no
+  longer corrupts the heap when one of its subjects fails to solve (#3213).
+  A push grows the subject's record count during the solve, and wiping the
+  failed subject's states wrote one value past the end of the array it was
+  given; the wipe now stops at what the subject was allocated.  The solve
+  reports the failure as it always did.
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
