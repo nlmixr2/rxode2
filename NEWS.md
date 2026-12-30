@@ -1840,6 +1840,10 @@
   modeled lag moves that dose time in its first- and second-order lag
   sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
   now stop with an error instead of leaving that term out (#2537).
+- The one-step adjoints stop with an error naming the lagged steady-state
+  dose for an `ss = 1` infusion into a compartment with a lag time that lasts
+  longer than `ii` at the start of dosing; they returned wrong sensitivities
+  without a warning (#2218).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
