@@ -63,7 +63,7 @@ static inline void rfLine(rfWorkT *w, int i, char *def, int inBlock) {
     if (!def[k] && !(w->flag[k] & rfRead) && !rfOnlyHist(i, k)) w->flag[k] |= rfRead;
   }
   int ini = sbPm.lType[i] == TINI && sbPm.lProp[i] >= 0;
-  int lhs = ini ? sbPm.lProp[i] : scLineLhs(i);
+  int lhs = ini || sbPm.lType[i] == TMTIME ? sbPm.lProp[i] : scLineLhs(i);
   if (lhs < 0) return;
   def[lhs] = 1;
   if (ini && inBlock) w->flag[lhs] |= rfConst;

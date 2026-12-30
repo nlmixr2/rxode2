@@ -27,6 +27,7 @@ rxTest({
     expect_equal(readFirst("if (a > 1) {x <- a} else if (a > 0) {x <- 2} else {x <- 3}\nout <- x"), character(0))
     expect_equal(readFirst("x <- 0\nif (a > 1) {x <- 2}\nout <- x"), character(0))
     expect_equal(readFirst("if (lag0(fl) == 0) fl <- 1 else fl <- 0\nout <- fl"), character(0))
+    expect_equal(readFirst("mtime(t1) <- 2\nif (t > t1) {x <- 1} else {x <- 2}\nout <- x"), character(0))
     expect_equal(readFirst("y <- lag(y, 1) + a\nout <- y"), character(0))
   })
 
