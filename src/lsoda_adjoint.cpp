@@ -1054,11 +1054,11 @@ struct lsAdjSp {
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
 };
 // J for the step control of a recorded steady-state period (rxAdjComp.h), of the companion
-static std::function<const double *(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
+static std::function<rxAdjDeriv(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
   return [&sp, nBase, J = std::vector<double>(), P = std::vector<double>()](double t, double *y) mutable {
     sp.eval(t, y);
     sp.dense(J, P, nBase);
-    return (const double *)J.data();
+    return rxAdjDeriv{J.data(), P.data(), NULL};
   };
 }
 

@@ -3011,6 +3011,8 @@
   error follows `atol` and `rtol` where a state sits at an equilibrium and its sensitivities move (a dose with `f() = 0`,
   a turnover state at or near its baseline, a rate that is zero for a while, a steady-state infusion lasting a multiple
   of `ii`); before, they were wrong without a warning.  A finite `hmax` is no longer needed.
+  The forcing by the parameters is part of that test, so a parameter that is 0 (a covariate effect at its start) is
+  covered too.
 - The adjoint methods keep a switch at an `mtime()` inside a steady state (`ss = 1`), which they ignored: a model time now
   keeps its place among the equations, its value written in the parameters and covariates.
 - The implicit methods (`radauiia5`, ...) read the end of an interval on its own side: a step that passed it by a rounding

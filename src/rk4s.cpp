@@ -8663,11 +8663,16 @@ static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, co
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
   if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
     if (op->adjFxOff < 0) return NULL;
-    const int fxOff = op->adjFxOff;
-    rec->comp.jac = [ind, nRec, fxOff](double t, double *u) {
-      return rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind); };
+    const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
+    rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
+      const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
+      double *Fp = ind->lhs + fpOff;
+      if (ind->on != NULL)   // as J's rows
+        for (int i = 0; i < nRec; ++i) if (!ind->on[i]) std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
+      return rxAdjDeriv{J, Fp, jpOff >= 0 ? ind->lhs + jpOff : NULL}; };
   }
-  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0) rec->comp.restart(ind, nRec, y, atol, rtol);
+  if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
+    rec->comp.restart(ind, nRec, op->adjNp, y, atol, rtol);
   return &rec->comp;
 }
 // The interval's steps are ros4's, with the sensitivity in its error test; ros4 writes them (rxStepRec.h).  The step
