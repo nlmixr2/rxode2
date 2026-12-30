@@ -2320,26 +2320,39 @@ static inline int _esEv3Path(int id, double xout, const double *y, const double 
   return _esRhsFull(id, xout + s, w, neq, out, ind);
 }
 
+// The step of _esEv3SideT(): 2^-10, halved (to 2^-20) while 64 steps of the
+// right-hand side f would move a state by more than max(1, |y|): a fast
+// infusion otherwise takes the points far from the event's state
+static inline double _esEv3Step(const double *y, const double *f, int ns) {
+  double h = 1.0 / 1024.0;
+  for (int k = 0; k < ns; k++) {
+    while (h > 1.0 / 1048576.0 && 64.0 * h * fabs(f[k]) > fmax(1.0, fabs(y[k]))) h *= 0.5;
+  }
+  return h;
+}
+
 // x_tt, x_tta and x_ttt of a right-hand side that reads t: the first and second
 // derivative of the right-hand side along the solution, from five points on the
 // side's own side of the event (a switch in t at the event is not straddled, and
-// the value at the event is not used).  w (neq) and e (3*neq) scratch.
+// the value at the event is not used).  The points stay at times >= 0: an event
+// within 5 steps of 0 reads both sides after it.  w (neq) and e (3*neq) scratch.
 static inline int _esEv3SideT(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                               double *y, int neq, double *w, double *e,
                               rx_solving_options_ind *ind) {
   // weights (times 12) of the first and second derivative at 0 from 1, ..., 5
   static const double w1[5] = {-77.0, 214.0, -234.0, 122.0, -25.0};
   static const double w2[5] = {71.0, -236.0, 294.0, -164.0, 35.0};
-  const double h = 1.0 / 1024.0; // a power of two: xout + j*h is exact
+  const double h = _esEv3Step(y, sd->E0, tr->ns); // a power of two: xout + j*h is exact
+  const double sg = xout >= 0.0 && xout < 5.0 * h ? 1.0 : sd->sg;
   int ns = tr->ns, np = tr->np;
   double *y2 = e + neq, *y3 = e + 2 * neq;
   for (int i = 0; i < neq; i++) y2[i] = y3[i] = 0.0;
   for (int j = 0; j < 5; j++) {
-    if (!_esEv3Path(id, xout, y, sd->E0, NULL, sd->sg * (j + 1) * h, neq, w, e, ind)) return 0;
-    for (int i = 0; i < neq; i++) y2[i] += w1[j] * e[i] / (12.0 * sd->sg * h);
+    if (!_esEv3Path(id, xout, y, sd->E0, NULL, sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    for (int i = 0; i < neq; i++) y2[i] += w1[j] * e[i] / (12.0 * sg * h);
   }
   for (int j = 0; j < 5; j++) {
-    if (!_esEv3Path(id, xout, y, sd->E0, y2, sd->sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    if (!_esEv3Path(id, xout, y, sd->E0, y2, sg * (j + 1) * h, neq, w, e, ind)) return 0;
     for (int i = 0; i < neq; i++) y3[i] += w2[j] * e[i] / (12.0 * h * h);
   }
   for (int k = 0; k < ns; k++) {

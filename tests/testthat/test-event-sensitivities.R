@@ -1599,6 +1599,8 @@ rxTest({
         e = list(rate = 20),
         ode = "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < 8.3)) * central"
       ),
+      # a fast infusion: the points of the time derivatives stay at the state's scale
+      fast = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20000)),
       # an f() that reads the state, at a lagged start
       statef = list(
         m = "f(central) <- exp(tf) * (1 + 0.01 * central)\nalag(central) <- exp(tl)",
@@ -1632,6 +1634,49 @@ rxTest({
         .d <- function(h) {
           pp <- .pars
           pm <- .pars
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          list(.sol(m2, pp), .sol(m2, pm))
+        }
+        .h <- 2e-3
+        .A <- .d(.h)
+        .B <- .d(.h / 2)
+        for (.p in .s) {
+          for (.q in .s) {
+            c2 <- sprintf("rx__sens_central_BY_%s_BY_%s__", .p, .q)
+            c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+            expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+          }
+        }
+      }
+    }
+  })
+
+  test_that("third-order jumps close to time 0, right-hand side reading t", {
+    .s <- c("tcl", "tl")
+    .cases <- list(
+      # t^3.5 is NaN before time 0; the dose arrives at 0.001
+      near0 = list(
+        m = paste(
+          "d/dt(central) <- -exp(tcl) * (1 + t^3.5 / (1 + t^3.5)) * central",
+          "alag(central) <- 0.001 * exp(tl)",
+          sep = "\n"
+        ),
+        p = c(tcl = -1, tl = 0),
+        e = et(amt = 48, time = 0) |> et(c(1, 2))
+      )
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      m2 <- rxode2(.c$m, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+      m3 <- rxode2(.c$m, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .c$e, p, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      s3 <- .sol(m3, .c$p)
+      for (.r in .s) {
+        .d <- function(h) {
+          pp <- .c$p
+          pm <- .c$p
           pp[.r] <- pp[.r] + h
           pm[.r] <- pm[.r] - h
           list(.sol(m2, pp), .sol(m2, pm))
