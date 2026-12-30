@@ -171,6 +171,21 @@ static inline int rxInfPairKeys(rx_solving_options_ind *ind, int *keyEvid,
   return nKey;
 }
 
+// The next start of rate (evid, amt) at or after dose *sj; advances *sj past it.
+// -1 when no start is left.
+static inline int rxInfPairNextStart(rx_solving_options_ind *ind, int evid,
+                                     double amt, int *sj) {
+  for (; *sj < ind->ndoses; (*sj)++) {
+    int c = ind->idose[*sj];
+    if (c < 0 || c >= ind->n_all_times_orig) continue;
+    if (getEvid(ind, c) == evid && getDose(ind, c) == amt) {
+      (*sj)++;
+      return c;
+    }
+  }
+  return -1;
+}
+
 // Pair the starts and stops of one infusion rate (evid, amt) in dose order.
 static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
                                  double amt) {
@@ -191,16 +206,7 @@ static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
     if (r < 0 || r >= ind->n_all_times_orig) continue;
     if (getEvid(ind, r) != evid || getDose(ind, r) != -amt) continue;
     // the stop's own start: this rate's next start that no earlier stop took
-    int sr = -1;
-    for (; sj < ind->ndoses; sj++) {
-      int c = ind->idose[sj];
-      if (c < 0 || c >= ind->n_all_times_orig) continue;
-      if (getEvid(ind, c) == evid && getDose(ind, c) == amt) {
-        sr = c;
-        sj++;
-        break;
-      }
-    }
+    int sr = rxInfPairNextStart(ind, evid, amt, &sj);
     if (sr < 0) break;    // no start left for this stop: the scan reports it
     if (r > sr && ind->infPair[sr] == 0 && ind->infPair[r] == 0) {
       ind->infPair[sr] = r - sr;

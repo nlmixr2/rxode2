@@ -139,6 +139,31 @@ static SEXP rxRepFromFirstSim(SEXP col, int rowsPerSim, int nsim) {
   return R_NilValue;
 }
 
+// The historical candidate scan of rxDfInfusionStop(): the stop of the same rate
+// and compartment, preferring the evid (or INFRM for a lagged ss start).
+static inline int rxDfInfusionStopScan(rx_solving_options_ind *ind, int di_p,
+                                       double curAmt, int curEvid, int ssLagged,
+                                       int *dullRate) {
+  int sameEvid = -1, loose = -1;
+  for (int jjj = di_p; jjj < ind->ndoses; jjj++) {
+    if (getDoseNumber(ind, jjj) != -curAmt) continue;
+    int nWh = 0, nCmt = 0, nWh100 = 0, nWhI = 0, nWh0 = 0;
+    int recJ = ind->idose[jjj];
+    getWh(getEvid(ind, recJ), &nWh, &nCmt, &nWh100, &nWhI, &nWh0);
+#pragma omp atomic write
+    *dullRate = 0;
+    if (nWhI != ind->whI || nCmt != ind->cmt) continue;
+    if (ssLagged) {
+      if (nWh0 == EVID0_INFRM) return recJ;
+    } else if (getEvid(ind, recJ) == curEvid) {
+      return recJ;
+    }
+    if (sameEvid == -1 && getEvid(ind, recJ) == curEvid) sameEvid = recJ;
+    if (loose == -1) loose = recJ;
+  }
+  return sameEvid != -1 ? sameEvid : loose;
+}
+
 // Record that stops the fixed rate/duration infusion the output row `i` starts,
 // or -1 when none is found.  In order of preference: the pairing etTrans()
 // recorded (nlmixr2/rxode2#1348); the INFRM record, which is the stop of a
@@ -167,24 +192,7 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
   int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
   getWh(curEvid, &wh, &cmt, &wh100, &whI, &wh0);
   int ssLagged = (wh0 == EVID0_SS0 || wh0 == EVID0_SS20);
-  int sameEvid = -1, loose = -1;
-  for (int jjj = di_p; jjj < ind->ndoses; jjj++) {
-    if (getDoseNumber(ind, jjj) != -curAmt) continue;
-    int nWh = 0, nCmt = 0, nWh100 = 0, nWhI = 0, nWh0 = 0;
-    int recJ = ind->idose[jjj];
-    getWh(getEvid(ind, recJ), &nWh, &nCmt, &nWh100, &nWhI, &nWh0);
-#pragma omp atomic write
-    *dullRate = 0;
-    if (nWhI != ind->whI || nCmt != ind->cmt) continue;
-    if (ssLagged) {
-      if (nWh0 == EVID0_INFRM) return recJ;
-    } else if (getEvid(ind, recJ) == curEvid) {
-      return recJ;
-    }
-    if (sameEvid == -1 && getEvid(ind, recJ) == curEvid) sameEvid = recJ;
-    if (loose == -1) loose = recJ;
-  }
-  return sameEvid != -1 ? sameEvid : loose;
+  return rxDfInfusionStopScan(ind, di_p, curAmt, curEvid, ssLagged, dullRate);
 }
 
 // The output-record walk: what rxode2_df() does at each record of a subject
