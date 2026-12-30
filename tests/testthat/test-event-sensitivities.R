@@ -1592,13 +1592,6 @@ rxTest({
     .ode <- "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central / (1 + central / 50)"
     .cases <- list(
       drate = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20)),
-      # a switch in t at the stop itself: each side takes its own limit
-      switched = list(
-        m = "f(central) <- exp(tf)",
-        p = c(tf = -0.2),
-        e = list(rate = 20),
-        ode = "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < 8.3)) * central"
-      ),
       # a fast infusion: the points of the time derivatives stay at the state's scale
       fast = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20000)),
       # an f() that reads the state, at a lagged start
@@ -1622,7 +1615,7 @@ rxTest({
     )
     for (.nm in names(.cases)) {
       .c <- .cases[[.nm]]
-      .mod <- paste(if (is.null(.c$ode)) .ode else .c$ode, .c$m, sep = "\n")
+      .mod <- paste(.ode, .c$m, sep = "\n")
       .pars <- c(tcl = -1, .c$p)
       .s <- names(.pars)
       m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
@@ -1647,6 +1640,62 @@ rxTest({
             c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
             fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
             expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+          }
+        }
+      }
+    }
+  })
+
+  test_that("third-order jumps with a switch in t just before or after a moving stop", {
+    # reference: differences of the closed form of the state
+    .s <- c("tcl", "tf")
+    .pars <- c(tcl = -1, tf = -0.2)
+    .t <- c(9, 12, 14.3)
+    .stop <- 5 + 48 * exp(-0.2) / 20
+    for (.sw in .stop + c(-0.006, 0.006)) {
+      .cent <- function(p) {
+        .end <- 5 + 48 * exp(p[["tf"]]) / 20
+        .br <- sort(unique(c(5, .sw, .end, max(.t))))
+        vapply(
+          .t,
+          function(t) {
+            x <- 0
+            for (i in seq_len(length(.br) - 1L)) {
+              d <- min(t, .br[i + 1L]) - .br[i]
+              if (d <= 0) {
+                next
+              }
+              k <- exp(p[["tcl"]]) * (1 + 0.5 * (.br[i] < .sw))
+              r <- if (.br[i] < .end) 20 else 0
+              x <- r / k + (x - r / k) * exp(-k * d)
+            }
+            x
+          },
+          numeric(1)
+        )
+      }
+      .mod <- sprintf(
+        "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < %.17g)) * central\nf(central) <- exp(tf)",
+        .sw
+      )
+      .m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .e <- et(amt = 48, cmt = "central", time = 5, rate = 20) |> et(.t)
+      .s3 <- as.data.frame(rxSolve(.m3, .e, .pars, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      .h <- 1e-3 # 3 * h in tf moves the stop by less than 0.006
+      .g <- as.matrix(expand.grid(c(-1, 1), c(-1, 1), c(-1, 1)))
+      for (.p in .s) {
+        for (.q in .s) {
+          for (.r in .s) {
+            .fd <- 0
+            for (i in seq_len(nrow(.g))) {
+              pp <- .pars
+              for (j in 1:3) {
+                pp[[c(.p, .q, .r)[j]]] <- pp[[c(.p, .q, .r)[j]]] + .g[i, j] * .h
+              }
+              .fd <- .fd + prod(.g[i, ]) * .cent(pp) / (8 * .h^3)
+            }
+            .c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            expect_lt(max(abs(.s3[[.c3]] - .fd)) / max(1, abs(.fd)), 1e-4, label = paste(.sw, .c3))
           }
         }
       }
