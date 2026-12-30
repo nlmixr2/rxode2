@@ -305,6 +305,15 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #' @return `TRUE` or `FALSE`
 #' @noRd
 .rxMemHasModeledDose <- function(dat) {
+  if (is.rxEt(dat)) {
+    # a large event table is an empty shell: its records are in the groups
+    for (.g in .etGetGroups(.rxEtEnv(dat))) {
+      if (.rxMemHasModeledDose(as.data.frame(.g$data))) {
+        return(TRUE)
+      }
+    }
+    return(FALSE)
+  }
   for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
     if (any(dat[[.col]] %in% c(-1, -2))) {
       return(TRUE)
@@ -341,7 +350,7 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     return(0)
   }
   .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
-    (is.rxEt(dat) && length(.etGroups(.rxEtEnv(dat))) > 0L)
+    (is.rxEt(dat) && any(lengths(lapply(.etGroups(.rxEtEnv(dat)), `[[`, "ids")) > 1L))
   (nsim - 1 + (.grouped || nSubCopies)) * blockN
 }
 

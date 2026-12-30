@@ -487,6 +487,11 @@ rxTest({
     .grp <- et(.one, id = 1:4)
     expect_equal(.gs(.grp, nStud = 3L), 2 * 3 * (24 + 4) * 8)
     expect_equal(.gs(.grp), 2 * 1 * (24 + 4) * 8)
+    # a large event table keeps its records in its groups only
+    expect_equal(.gs(et(.one, id = 1:300)), 2 * 300 * (6 + 1) * 8)
+    # one subject shares nothing in the first simulation
+    .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
+    expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
     # a modeled duration in the dur column, and classic modeled evids
     .dur <- data.frame(time = 0:2, evid = c(1, 0, 0), amt = c(10, NA, NA), dur = c(-2, 0, 0))
     expect_equal(.gs(.dur, nStud = 3L), 2 * 2 * (3 + 1) * 8)
