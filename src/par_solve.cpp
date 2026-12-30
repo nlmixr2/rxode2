@@ -1916,7 +1916,11 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when rxEsShape changes.
-#define RX_ES_SHAPE_MAGIC 0x72455336  /* "rES6" */
+#define RX_ES_SHAPE_MAGIC 0x72455337  /* "rES7" */
+
+// dydt of the model rxSolve_() replaced with its Jacobian model (same layout),
+// so a caller still solving with the original dydt keeps the analytic Jacobian
+static t_dydt rxJacSrcDydt = NULL;
 
 // 1 when buf holds a shape saved by this build (memcpy'd, so no alignment is needed)
 static int rxEsShapeRead(const void *buf, int bufSize, rxEsShape *s) {
@@ -1939,6 +1943,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   rxEsShape s = _rxEsG;
   s.magic = RX_ES_SHAPE_MAGIC;
   s.size = (int) sizeof(rxEsShape);
+  s.es_jacSrc = (_rxEsG.es_dydtEs == dydt_global) ? rxJacSrcDydt : NULL;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1971,7 +1976,7 @@ extern "C" int rxode2EventSensThreadShape(const void *buf, int bufSize) {
   rxEsShape s; // a rejected buffer must not reach the shape the thread is on
   if (!rxEsShapeRead(buf, bufSize, &s)) return 0;
   // rxSolve()'s dims name no owner and another model may be installed by now: the owner is the one with the jump tables
-  if (s.es_owner == NULL) s.es_owner = s.es_dydtEs;
+  if (s.es_owner == NULL) s.es_owner = s.es_jacSrc != NULL ? s.es_jacSrc : s.es_dydtEs;
   own = s;
   _rxEsCur = &own;
   return 1;
@@ -2237,10 +2242,6 @@ static inline void postSolve(int *neq, int *idid, int *rc, int *i, double *yp, c
 int global_jt = 2;
 int global_mf = 22;
 int global_debug = 0;
-
-// dydt of the model rxSolve_() replaced with its Jacobian model (same layout),
-// so a caller still solving with the original dydt keeps the analytic Jacobian
-static t_dydt rxJacSrcDydt = NULL;
 
 extern "C" void rxJacSrcSet(SEXP trans) {
   rxJacSrcDydt = NULL;

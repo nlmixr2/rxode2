@@ -403,4 +403,29 @@ rxTest({
     expect_equal(.Call(.sh$dll$shapethr, .bA), 1L)
     expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mB)$trans), .ref)
   })
+
+  test_that("a thread shape saved after an implicit method's setup keeps the jumps of its model", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      .Call(.sh$dll$shapethr, NULL)
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    # as for a solve set up from C: rxSolve_() installs the Jacobian model in place of the model
+    local({
+      local_mocked_bindings(rxIsImplicit = function(method) FALSE)
+      rxSolve(.mA, .pA, .evA, method = "ros4", .setupOnly = 1L)
+    })
+    .bA <- .rxEventSensShapeSave()
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    .on <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    .off <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_false(isTRUE(all.equal(.on, .off)))
+    expect_equal(.Call(.sh$dll$shapethr, .bA), 1L)
+    expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mA)$trans), .on)
+  })
 })

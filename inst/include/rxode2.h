@@ -914,6 +914,7 @@ typedef struct rxEsShape {
   t_DUR es_durEsFn;
   t_dydt es_dydtEs;
   t_dydt es_owner; // the model the shape was loaded for (see rxEsIsForeign())
+  t_dydt es_jacSrc; // saved shape: the model an implicit method's Jacobian model (es_dydtEs) stands for, or NULL
   t_calc_jac es_calcJac; // its analytic Jacobian, for handle_evid (matExp()/indLin() jumps)
 } rxEsShape;
 #if defined(__cplusplus)
