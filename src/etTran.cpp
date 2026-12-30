@@ -2089,6 +2089,64 @@ static inline void etTransModeledCheckWarn1(const std::string& w) {
   warningR(w, Named("call.") = false);
 }
 
+// Is `name` (a data column or a parameter) a variable the model reads before it
+// assigns it (modelVars$readFirst)?  Matched as a covariate is: as written,
+// lower case or upper case; the model's name is added to `out`.
+void rxReadFirstNote(const CharacterVector &readFirst, const std::string &name,
+                     std::vector<std::string> &out) {
+  if (readFirst.size() == 0) return;
+  std::string lo = name, up = name;
+  std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
+  std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+  // columns etTrans() reads itself
+  static const char *own[] = {"id", "time", "evid", "amt", "dv", "cmt", "ytype", "state", "var",
+    "value", "dose", "ss", "rate", "dur", "addl", "ii", "mdv", "dvid", "cens", "limit", "method"};
+  for (const char *o : own) {
+    if (lo == o) return;
+  }
+  for (int i = 0; i < readFirst.size(); ++i) {
+    std::string var = as<std::string>(readFirst[i]);
+    if (var == name || var == lo || var == up) {
+      out.push_back(var);
+      return;
+    }
+  }
+}
+
+// modelVars$readFirst; none for a model compiled before it existed
+CharacterVector rxReadFirstGet(List mv) {
+  if (!mv.containsElementNamed("readFirst")) return CharacterVector(0);
+  return as<CharacterVector>(mv["readFirst"]);
+}
+
+// One warning for the supplied names a solve does not combine with what the
+// model assigns to them (#3212)
+void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied) {
+  if (supplied.empty()) return;
+  CharacterVector pars = as<CharacterVector>(mv[RxMv_params]);
+  CharacterVector lhs = as<CharacterVector>(mv[RxMv_lhs]);
+  std::sort(supplied.begin(), supplied.end());
+  supplied.erase(std::unique(supplied.begin(), supplied.end()), supplied.end());
+  std::string value = "", assign = "";
+  for (const std::string &v : supplied) {
+    // a parameter whose only assignment is a constant is not an lhs
+    auto in = [&](const CharacterVector &x) { return std::find(x.begin(), x.end(), v) != x.end(); };
+    bool constOnly = in(pars) && !in(lhs);
+    std::string &out = constOnly ? assign : value;
+    out += (out == "" ? "'" : ", '") + v + "'";
+  }
+  std::string msg = "";
+  if (value != "") {
+    msg += _("supplied values not used, since the model also assigns the variable: ") + value;
+  }
+  if (assign != "") {
+    msg += (msg == "" ? "" : "\n") +
+      std::string(_("assignment inside 'if' not used, since the variable is supplied: ")) + assign;
+  }
+  msg += _("\nassign the result to a new variable instead, like 'wt2 <- wt; if (wt > 70) wt2 <- 70'");
+  etTransModeledCheckWarn1(msg);
+}
+
 static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
                                            const IntegerVector& stateProp) {
   const char *off = _("use 'checkModeledRateDur=FALSE' to silence this");
@@ -2402,9 +2460,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   // two exact 'cmt' columns are still ambiguous
   if (nExactCmt > 1) exactCmtCol = -1;
+  CharacterVector readFirst = rxReadFirstGet(mv);
+  std::vector<std::string> readFirstIn;
   // Here we are looking for the items needed
   for (i = lName.size(); i--;) {
     tmpS0= as<std::string>(lName[i]);
+    rxReadFirstNote(readFirst, tmpS0, readFirstIn);
     tmpS = as<std::string>(lName[i]);
     std::transform(tmpS.begin(), tmpS.end(), tmpS.begin(), ::tolower);
     lName[i] = tmpS;
@@ -2509,6 +2570,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (hasIcov) {
     for (i = liName.size(); i--;) {
       tmpS0= as<std::string>(liName[i]);
+      rxReadFirstNote(readFirst, tmpS0, readFirstIn);
       tmpS = as<std::string>(liName[i]);
       std::transform(tmpS.begin(), tmpS.end(), tmpS.begin(), ::tolower);
       liName[i] = tmpS;
@@ -4472,6 +4534,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (!_ini0) Rf_warningcall(R_NilValue, "%s", idWarn.c_str());
   }
+  // quiet: the solve translates again, with 'iCov'
+  if (!rxEtTransStrCmpQuiet) rxReadFirstWarn(mv, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
   if (!obsAmtDoseRows.empty()) {

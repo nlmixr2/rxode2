@@ -18,6 +18,13 @@
 
 ## New features
 
+- `rxSolve()` warns when a supplied value is not used because the model assigns
+  the same variable after it may have read it.  In `if (WT > 70) WT <- 70`, or
+  when `WT` is assigned twice, `WT` keeps its value from record to record, like
+  the maximum in `if (cp > peak) peak <- cp`, and a `WT` in the data, `params` or
+  `iCov` was ignored without a message.  Assign to a new variable instead.  No
+  result changes; `rxModelVars()$readFirst` lists these variables (#3212).
+
 - `rxSolve()` keeps the translation of an event table and reuses it when the
   table, the model and the flags of the translation repeat, instead of
   translating on every call.  A repeated solve of the same table is a few

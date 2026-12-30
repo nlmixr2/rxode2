@@ -897,8 +897,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(36);
-  CharacterVector retN(36);
+  List ret(37);
+  CharacterVector retN(37);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -1023,6 +1023,9 @@ List rxModelVars_blank() {
 
   ret[35] = IntegerVector::create(0); // transitDose
   retN[35] = "transitDose";
+
+  ret[36] = CharacterVector::create(); // readFirst
+  retN[36] = "readFirst";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -5726,6 +5729,24 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
+CharacterVector rxReadFirstGet(List mv);
+void rxReadFirstNote(const CharacterVector &readFirst, const std::string &name,
+                     std::vector<std::string> &out);
+void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied);
+
+// Warn for parameters the model reads before it assigns them (etTrans() does it
+// for the data columns)
+static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat) {
+  if (rxSolveDat->fromIni) return; // the model's own default values
+  CharacterVector readFirst = rxReadFirstGet(rxSolveDat->mv);
+  if (readFirst.size() == 0) return;
+  std::vector<std::string> in;
+  for (int j = 0; j < rxSolveDat->nmP.size(); ++j) {
+    rxReadFirstNote(readFirst, as<std::string>(rxSolveDat->nmP[j]), in);
+  }
+  rxReadFirstWarn(rxSolveDat->mv, in);
+}
+
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -5847,6 +5868,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     rxSolveFree();
     stop(errStr);
   }
+  rxSolve_readFirstWarn(rxSolveDat);
 }
 
 static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat);
