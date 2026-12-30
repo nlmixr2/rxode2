@@ -50,10 +50,14 @@
 #' Give a compiled generated model its `modelVars$readFirst`
 #'
 #' @param model compiled `rxode2` model
-#' @param mv model variables of the model it was generated from
+#' @param object the model it was generated from
 #' @return `model`
 #' @noRd
-.rxReadFirstSet <- function(model, mv) {
+.rxReadFirstSet <- function(model, object) {
+  mv <- rxModelVars(object)
+  if (length(mv$readFirst) == 0L && length(intersect(mv$params, mv$lhs)) == 0L) {
+    return(model)
+  }
   .dll <- model$rxDll
   .dll$modVars$readFirst <- .rxReadFirstGenerated(mv, .dll$modVars)
   assign("rxDll", .dll, envir = model)

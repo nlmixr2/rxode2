@@ -1958,11 +1958,10 @@
 
 # The expanded model is one long straight-line C function (megabytes for a model with several random
 # effects); gcc -O3 needs many minutes and GBs on it, -O1 a fraction, and it runs as fast.
-# `object` is the model that `text` was expanded from.
-.rxAdjointCompile <- function(text, object) {
+.rxAdjointCompile <- function(text) {
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  .rxReadFirstSet(rxode2::rxode2(text), rxode2::rxModelVars(object))
+  rxode2::rxode2(text)
 }
 
 #' Build (and cache) the compiled adjoint-expansion model for rk4s
@@ -1985,7 +1984,7 @@
     return(.hit)
   }
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
-  .ret <- list(model = .rxAdjointCompile(.ex$text, object), info = .ex)
+  .ret <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
@@ -2204,7 +2203,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
-    .hit <- list(model = .rxAdjointCompile(.ex$text, object), np = .ex$np)
+    .hit <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(
