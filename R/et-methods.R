@@ -501,10 +501,7 @@
     env$chunks <- list()
     if (nrow(.expanded) > 0L) {
       .ids <- unique(as.integer(.expanded$id))
-      .idRows <- .etRowsById(.expanded$id, .ids) # nolint
-      for (.k in seq_along(.ids)) {
-        env$chunks[[.ids[.k]]] <- .expanded[.idRows[[.k]], , drop = FALSE]
-      }
+      env$chunks <- .etChunksById(.expanded, .ids) # nolint
       env$ids <- sort(.ids)
     } else {
       env$ids <- 1L

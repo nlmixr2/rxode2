@@ -633,6 +633,24 @@
   split(seq_along(id), factor(match(id, ids), levels = seq_along(ids)))
 }
 
+#' Split a table into an ID-indexed chunks list
+#'
+#' @param df data.frame with an id column
+#'
+#' @param ids subjects wanted
+#'
+#' @return list whose element `id` has the rows of that subject
+#'
+#' @noRd
+.etChunksById <- function(df, ids) {
+  .chunks <- list()
+  .idRows <- .etRowsById(df$id, ids)
+  for (.k in seq_along(ids)) {
+    .chunks[[ids[.k]]] <- df[.idRows[[.k]], , drop = FALSE]
+  }
+  .chunks
+}
+
 #' Merge a data.frame (with id column) into an ID-indexed chunks list
 #'
 #' Used by etSeq/etRbind when accumulating materialized data.frames.
