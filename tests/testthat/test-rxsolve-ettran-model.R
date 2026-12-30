@@ -118,6 +118,9 @@ rxTest({
   })
 
   test_that("a table translated for the solved model is used as it is", {
+    # counts translator calls, so the translation cache must not answer any
+    .oldCache <- options(rxode2.etTransCache = FALSE)
+    on.exit(options(.oldCache), add = TRUE)
     .tB <- etTrans(.d, .modB)
     .tB0 <- unserialize(serialize(.tB, NULL))
     .raw <- rxSolve(.modB, .pB, .d)
