@@ -1041,3 +1041,15 @@ rxTest({
     expect_equal(.rxOomChunkSize(.b$model, .ev, .ctl), 10L)
   })
 })
+
+rxTest({
+  test_that("the estimate counts ros4s's stepper scratch and its copy of the Jacobian, per thread", {
+    .m <- rxode2("d/dt(a) = -k*a\nd/dt(b) = k*a - k*b", calcSens = "k")
+    .s <- data.frame(id = 1L, time = 1:5, amt = c(100, 0, 0, 0, 0), evid = c(1, 0, 0, 0, 0))
+    .est <- function(method, cores = 1L) {
+      as.numeric(rxMemoryEstimate(.s, model = .m, control = rxControl(method = method, cores = cores))$ros4Work)
+    }
+    expect_gt(.est("ros4s"), .est("ros4"))
+    expect_equal(.est("ros4s", 2L), 2 * .est("ros4s"))
+  })
+})
