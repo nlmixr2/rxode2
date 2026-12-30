@@ -156,8 +156,20 @@ rxSetIni0 <- function(ini0 = TRUE) {
     .Call(`_rxode2_rxSetIni0`, ini0)
 }
 
+rxGetIni0 <- function() {
+    .Call(`_rxode2_rxGetIni0`)
+}
+
 etTransEvidIsObs <- function(isObsSexp) {
     .Call(`_rxode2_etTransEvidIsObs`, isObsSexp)
+}
+
+etTransGetEvidIsObs <- function() {
+    .Call(`_rxode2_etTransGetEvidIsObs`)
+}
+
+etTransGetStrCmp <- function() {
+    .Call(`_rxode2_etTransGetStrCmp`)
 }
 
 rxTranslateOneEvent_ <- function(time, evid, cmt, amt, ii, ss, rate, isDur, hasAlag) {

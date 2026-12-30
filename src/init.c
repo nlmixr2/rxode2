@@ -570,9 +570,12 @@ SEXP _rxode2_parse_strncmpci(void);
 
 SEXP _rxode2_rxIsEt2(SEXP);
 SEXP _rxode2_etTransEvidIsObs(SEXP);
+SEXP _rxode2_etTransGetEvidIsObs(void);
+SEXP _rxode2_etTransGetStrCmp(void);
 SEXP _rxode2_rxTranslateOneEvent_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxInvChol_(SEXP, SEXP);
 SEXP _rxode2_rxSetIni0(SEXP ini0SEXP);
+SEXP _rxode2_rxGetIni0(void);
 SEXP _rxode2_rxEtTransAsDataFrame_(SEXP inData1SEXP);
 SEXP _rxode2_swapMatListWithCube_(SEXP inOSEXP);
 SEXP _rxode2_omegaListRse(SEXP omegaInSEXP);
@@ -1282,7 +1285,10 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_swapMatListWithCube_", (DL_FUNC) &_rxode2_swapMatListWithCube_, 1},
     {"_rxode2_rxEtTransAsDataFrame_", (DL_FUNC) &_rxode2_rxEtTransAsDataFrame_, 1},
     {"_rxode2_rxSetIni0", (DL_FUNC) &_rxode2_rxSetIni0, 1},
+    {"_rxode2_rxGetIni0", (DL_FUNC) &_rxode2_rxGetIni0, 0},
     {"_rxode2_etTransEvidIsObs", (DL_FUNC) &_rxode2_etTransEvidIsObs, 1},
+    {"_rxode2_etTransGetEvidIsObs", (DL_FUNC) &_rxode2_etTransGetEvidIsObs, 0},
+    {"_rxode2_etTransGetStrCmp", (DL_FUNC) &_rxode2_etTransGetStrCmp, 0},
     {"_rxode2_rxTranslateOneEvent_", (DL_FUNC) &_rxode2_rxTranslateOneEvent_, 9},
     {"_rxode2_rxPruneC", (DL_FUNC) &_rxode2_rxPruneC, 3},
     {"_rxode2_rxInvChol_", (DL_FUNC) &_rxode2_rxInvChol_, 2},
