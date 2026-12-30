@@ -1599,6 +1599,12 @@ rxTest({
         e = list(rate = 20),
         ode = "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < 8.3)) * central"
       ),
+      # an f() that reads the state, at a lagged start
+      statef = list(
+        m = "f(central) <- exp(tf) * (1 + 0.01 * central)\nalag(central) <- exp(tl)",
+        p = c(tf = -0.2, tl = -0.7),
+        e = list()
+      ),
       ddur = list(
         m = "f(central) <- exp(tf)\nalag(central) <- exp(tl)",
         p = c(tf = -0.2, tl = -0.7),
