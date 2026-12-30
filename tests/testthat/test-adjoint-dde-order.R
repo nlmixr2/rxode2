@@ -94,15 +94,24 @@ rxTest({
       }
     }
   })
-  test_that("the dop853s delay() adjoint of the delay is exact for steps equal to the delay", {
+  test_that("the delay() adjoint of the delay is exact for steps equal to the delay", {
     # hini = hmax = tau: every step is one delay long, so the end stage reads the history at a dose's jump
-    for (.tau in c(0.5, 1, 2)) {
+    for (.g in list(
+      list("dop853s", 0.5),
+      list("dop853s", 1),
+      list("dop853s", 2),
+      list("k87s", 0.5),
+      list("k87s", 1),
+      list("k87s", 2)
+    )) {
+      .meth <- .g[[1]]
+      .tau <- .g[[2]]
       .t <- 2.9 * .tau
       .s <- as.data.frame(rxSolve(
         .adj2,
         et(amt = 10, cmt = "central") |> et(.t),
         params = c(k = 0.3, tau = .tau),
-        method = "dop853s",
+        method = .meth,
         atol = 1e-8,
         rtol = 1e-8,
         hini = .tau,
@@ -116,7 +125,38 @@ rxTest({
         sum(-.a * .n * (.t - .n * .tau)^(.n - 1) / factorial(.n - 1))
       )
       .err <- max(abs(c(.s$rx__sens_central_BY_k__, .s$rx__sens_central_BY_tau__) - .tr))
-      expect_lt(.err, 1e-6, label = paste(.tau))
+      expect_lt(.err, 1e-6, label = paste(.meth, .tau))
+    }
+  })
+  test_that("the f78s delay() adjoint of an f() reads a step's start from the right", {
+    # f78s' stage 11 node is 2.8e-17, not 0; the step starting one delay after the second dose reads its jump
+    .m <- rxode2(.rxAdjointExpand(paste0(.txt, "f(central) = fc\n"), c("k", "tau", "fc"))$text)
+    .e <- et(amt = 10, cmt = "central") |>
+      et(amt = 5, cmt = "central", time = 1.3) |>
+      et(5.8)
+    for (.tau in c(0.5, 1, 2)) {
+      .s <- as.data.frame(rxSolve(
+        .m,
+        .e,
+        params = c(k = 0.3, tau = .tau, fc = 1),
+        method = "f78s",
+        atol = 1e-10,
+        rtol = 1e-10,
+        hini = .tau,
+        hmax = .tau,
+        cores = 1
+      ))
+      # linear in fc, so d/dfc at fc = 1 is the solution itself
+      .tr <- sum(vapply(
+        seq_len(2),
+        function(.d) {
+          .u <- 5.8 - .dose$time[.d]
+          .n <- 0:floor(.u / .tau)
+          .dose$amt[.d] * sum((-0.3)^.n * (.u - .n * .tau)^.n / factorial(.n))
+        },
+        numeric(1)
+      ))
+      expect_lt(abs(.s$rx__sens_central_BY_fc__ - .tr), 1e-6, label = paste(.tau))
     }
   })
 })
