@@ -814,6 +814,12 @@
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
   moving into other compartments, which made the solution wrong.
 
+- A variable read by `lag()` keeps its definition when its name is one symengine reserves (`E`, `I`, `e`, `Catalan`,
+  `EulerGamma`, `GoldenRatio`); the fit stopped with "parameter(s) are required" (#3069).
+
+- A model variable named like a dose history value (`tad`, `dosenum`, `podo`, ...) is read as that variable in the
+  sensitivity model.  A `tad` variable was silently replaced by the time after dose; the others stopped the load.
+
 - `rxode2(model, calcSens = )`, `calcJac = ` and `calcSens = FALSE` keep the model's `locf()`, `linear()`, `nocb()`,
   `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and

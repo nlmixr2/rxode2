@@ -1388,7 +1388,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         return(.snap)
       }
     }
-    if (!.rxSEstate$isLhs && .ret %in% .rxToSEDualVarFunction) {
+    if (!.rxSEstate$isLhs && .ret %in% .rxToSEDualVarFunction && !.rxSEisModelVar(envir, .ret, isEnv)) {
       ## A bare dose-history name (tad, dosenum, tlast, ...) used as a *value*
       ## expands to its functional form (e.g. tad -> (t-tlast())).  When the same
       ## name is an assignment *target* (e.g. `tad = tad()`, which FOCEi's FD model
@@ -2003,7 +2003,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     # must be emitted as an lhs and bound as a bare symbol, so downstream uses
     # (including the history reference) stay symbolic and the defining line is not
     # inlined or dead-code eliminated.
-    if (!is.null(envir$..laggedVars) && any(.var == envir$..laggedVars) && !identical(x[[1]], quote(`~`))) {
+    # .var is the symengine name (rx_SymPy_Res_E for E): compare in that form
+    if (!is.null(envir$..laggedVars) && any(.var == .rxSEres(envir$..laggedVars)) && !identical(x[[1]], quote(`~`))) {
       .val <- try(eval(parse(text = .expr)), silent = TRUE)
       if (!inherits(.val, "try-error")) {
         # A lagged variable assigned more than once is read through a snapshot
@@ -5482,6 +5483,21 @@ local({
 #'
 #' @noRd
 .rxSEnoUnshadow <- "E"
+
+#' Has the model defined a variable of this name (by now)?
+#'
+#' A model may call a variable `tad`, `dosenum`, ...; after its assignment the
+#' bare name reads that variable, not the dose-history function.
+#'
+#' @param envir symengine environment
+#' @param name model variable name
+#' @param isEnv is `envir` the model's symengine environment
+#' @return `TRUE` or `FALSE`
+#' @author Matthew Fidler
+#' @noRd
+.rxSEisModelVar <- function(envir, name, isEnv) {
+  isEnv && is.environment(envir) && exists(name, envir = envir, inherits = FALSE) && !is.function(envir[[name]])
+}
 
 #' Assign a symengine variable, unshadowing a constant of the same name
 #'
