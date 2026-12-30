@@ -1083,8 +1083,6 @@ rxTest({
     .perProc <- c(
       "adjointWork",
       "adjointSsState",
-      # (held by the process once an adjoint has been solved in it)
-      "adjointKeep",
       "adjointSweep",
       "invCdfMemo",
       "gInfusionRate",
@@ -1093,7 +1091,7 @@ rxTest({
       "extraDosing",
       "subjConst"
     )
-    expect_true(all(setdiff(.perProc, c("gomega", "gsigma", "adjointKeep", "adjointSweep")) %in% names(.est)))
+    expect_true(all(setdiff(.perProc, c("gomega", "gsigma", "adjointSweep")) %in% names(.est)))
     .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
     ## the records an earlier solve of the session left are held already: they
     ## are no part of a subject's cost
