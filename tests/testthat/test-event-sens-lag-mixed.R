@@ -35,14 +35,19 @@ rxTest({
 
   test_that("the same with a right-hand side that reads tad()", {
     .cs <- c("tcl", "th", "eta")
-    .b <- "ka <- 0.5\nif (tad() > 0) ka <- 0.5 + 0.3*exp(-tad())\nd/dt(cent) = -ka*cent\nalag(cent) = 0.5 + th*eta + 0*tcl"
-    .m1 <- rxode2(.b, calcSens = .cs)
+    # tad() is 0 at the dose itself, so the switch is `>= 0`: `> 0` would be false there, and the jump of the
+    # sensitivities reads the right-hand side at the dose
+    .b <- "ka <- 0.5\nif (tad() >= 0) ka <- 0.5 + 0.3*exp(-tad())\nd/dt(cent) = -ka*cent\nalag(cent) = 0.5 + th*eta + 0*tcl"
     .m2 <- rxode2(.b, calcSens = .cs, calcSens2 = .cs)
     .ev <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 5, cmt = "cent") |> et(c(1, 4, 7, 9))
-    .f <- function(m, th) {
-      as.data.frame(rxSolve(m, c(tcl = -1, th = th, eta = 0), .ev, atol = 1e-12, rtol = 1e-12))
+    .f <- function(m, th, eta = 0) {
+      as.data.frame(rxSolve(m, c(tcl = -1, th = th, eta = eta), .ev, atol = 1e-12, rtol = 1e-12))
     }
-    .fd <- (.f(.m1, 1e-3)$rx__sens_cent_BY_eta__ - .f(.m1, -1e-3)$rx__sens_cent_BY_eta__) / 2e-3
+    # reference: the mixed difference of the state itself
+    .h <- 1e-3
+    .fd <- (.f(.m2, .h, .h)$cent - .f(.m2, .h, -.h)$cent - .f(.m2, -.h, .h)$cent + .f(.m2, -.h, -.h)$cent) /
+      (4 * .h^2)
+    expect_gt(max(abs(.fd)), 1)
     expect_equal(.f(.m2, 0)$rx__sens_cent_BY_eta_BY_th__, .fd, tolerance = 1e-5)
   })
 
