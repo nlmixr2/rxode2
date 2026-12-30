@@ -41,14 +41,19 @@ static inline void scMarkTime(void) {
   tb.lnTime[sbPm.n] = 1;
 }
 
+// Is the parser past the left-hand side of the line, whose type is `ty`?  d/dt(),
+// f(), indLin(), ... print their own left-hand side, so for them didEq stays 0.
+static inline int scIsReading(int ty) {
+  if (tb.inCond || tb.didEq == 1 || tb.curIndLin != 0) return 1;
+  return ty == TDDT || ty == FBIO || ty == ALAG || ty == RATE || ty == DUR || ty == PAST;
+}
+
 // The line being parsed reads symbol `ix`: its right-hand side, or the
 // condition of the block it opens.  The symbol it assigns is not a read.
-// (d/dt(), f(), indLin(), ... print their own left-hand side, so for them didEq stays 0.)
 static inline void scRecordRead(int ix) {
   if (ix < 0) return;
-  int n = sbPm.n, ty = sbPm.lType[n];
-  int prop = ty == TDDT || ty == FBIO || ty == ALAG || ty == RATE || ty == DUR || ty == PAST;
-  if (!tb.inCond && tb.didEq != 1 && tb.curIndLin == 0 && !prop) return;
+  int n = sbPm.n;
+  if (!scIsReading(sbPm.lType[n])) return;
   scLineEnsure(n);
   if (tb.lnRn[n] == 0) {
     tb.lnR0[n] = tb.lnRefN;

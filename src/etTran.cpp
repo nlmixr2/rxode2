@@ -2129,6 +2129,10 @@ CharacterVector rxReadFirstGet(List mv) {
   return as<CharacterVector>(mv["readFirst"]);
 }
 
+static inline void rxReadFirstKeep(CharacterVector &cls, const std::vector<std::string> &supplied) {
+  if (!supplied.empty()) cls.attr("readFirst") = supplied;
+}
+
 static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
                                            const IntegerVector& stateProp) {
   const char *off = _("use 'checkModeledRateDur=FALSE' to silence this");
@@ -5416,7 +5420,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
   // for the warning of .rxReadFirstWarn(), which a solve gives once
-  if (!readFirstIn.empty()) cls.attr("readFirst") = readFirstIn;
+  rxReadFirstKeep(cls, readFirstIn);
   tmp = lstF[0];
   if (redoId){
     Rf_setAttrib(tmp, R_ClassSymbol, wrap("factor"));
