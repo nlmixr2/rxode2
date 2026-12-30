@@ -2167,6 +2167,30 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
   return found;
 }
 
+// Attach hand-encoded record `rec` to the waiting ss record `found`: an INFRM
+// marks it, a start opens it, a stop pairs with its start.  Returns the row
+// the record links to, or -1 when it is paired.
+static int etTransClassicSsAttach(std::vector<etTransClassicSs>& wait, int found,
+                                  int rec, bool isInfrm, bool isStop,
+                                  bool fixedInf,
+                                  std::vector<std::pair<int,int>>& pairs) {
+  etTransClassicSs& w = wait[found];
+  int row = w.row;
+  if (isInfrm) {
+    w.infrm = true;
+  } else if (!isStop) {
+    w.start = true;
+    w.startRec = rec;
+    // a modeled stop is the record after its start, never paired here
+    if (!fixedInf) wait.erase(wait.begin() + found);
+  } else {
+    pairs.emplace_back(w.startRec, rec);
+    wait.erase(wait.begin() + found);
+    row = -1;
+  }
+  return row;
+}
+
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -2200,21 +2224,8 @@ static int etTransClassicSsLink(etTransClassicSsState& st, int cid,
   int found = etTransClassicSsPick(wait, base, isInfrm, amt, ii, time, fixedInf,
                                    nOpen, unknown);
   if (unknown || found == -1) return -1;
-  etTransClassicSs& w = wait[found];
-  int row = w.row;
-  if (isInfrm) {
-    w.infrm = true;
-  } else if (!isStop) {
-    w.start = true;
-    w.startRec = rec;
-    // a modeled stop is the record after its start, never paired here
-    if (!fixedInf) wait.erase(wait.begin() + found);
-  } else {
-    pairs.emplace_back(w.startRec, rec);
-    wait.erase(wait.begin() + found);
-    row = -1;
-  }
-  return row;
+  return etTransClassicSsAttach(wait, found, rec, isInfrm, isStop, fixedInf,
+                                pairs);
 }
 
 // A row that is a dose whatever its other columns hold; evidMode 0 reads
