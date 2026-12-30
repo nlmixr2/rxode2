@@ -13,4 +13,15 @@ rxTest({
       expect_equal(.a$rx__sens_x_BY_p__[2], (1 - cos(10)) / 10, tolerance = 1e-8, label = .m)
     }
   })
+
+  test_that("ros4 and ros4s do not step over a pulse that hmax resolves", {
+    .txt <- "d/dt(x) = p*exp(-10000*(t-0.4)^2)"
+    .ref <- sqrt(pi) / 100
+    .a <- .grad(.txt, c(0, 1), 1, "ros4s", hmax = 0.001, tol = 1e-9)
+    expect_equal(.a$x[2], .ref, tolerance = 1e-6)
+    expect_equal(.a$rx__sens_x_BY_p__[2], .ref, tolerance = 1e-6)
+    .m <- rxode2(.txt)
+    .r <- rxSolve(.m, c(p = 1), et(c(0, 1)), method = "ros4", hmax = 0.001, atol = 1e-9, rtol = 1e-9)
+    expect_equal(.r$x[2], .ref, tolerance = 1e-6)
+  })
 })

@@ -13,6 +13,13 @@
 #include <boost/numeric/ublas/matrix.hpp>
 
 
+// The largest step of ros4: the subject's hmax when the user gave one (a step limit taken from the data's spacing is
+// none: ros4's error control chooses its own steps), 0 for no limit
+extern double rxHmaxUserG;   // (rxData.cpp)
+static inline double rxRos4Hmax(const rx_solving_options_ind *ind) {
+  return rxHmaxUserG > 0.0 ? rxIndHmax(ind) : 0.0;
+}
+
 // ros4's system; with the model's analytic Jacobian, its sensitivity layout
 // for the block solve
 static inline std::pair<rxode2_system, rxode2_system_ros4_second>
@@ -58,7 +65,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   typedef boost::numeric::ublas::matrix<double> matrix_type;
   typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
-  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
+  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], rxRos4Hmax(ind), stepper_base_type());
 
 
   typedef boost::numeric::odeint::rosenbrock4_dense_output<error_stepper_type> dense_stepper_type;
@@ -342,7 +349,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
           state_type state(n);
           std::copy(z0, z0 + n, state.begin());
           if (rec != NULL) rxStepRecSegBegin(rec, *xp, yp, neqOde);
-          rosenbrock4_controller<decltype(stepper)> ctl(atol, rtol, stepper);
+          rosenbrock4_controller<decltype(stepper)> ctl(atol, rtol, rxRos4Hmax(ind), stepper);
           ctl.stepper().stepRec = rec;
           rxIntegrateAdaptive(ctl, system, state, *xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
           if (rec != NULL) rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
