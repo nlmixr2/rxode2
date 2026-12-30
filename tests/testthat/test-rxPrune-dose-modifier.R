@@ -115,3 +115,20 @@ rxTest({
     }
   })
 })
+
+rxTest({
+  test_that("modifiers of a.b and a_dot_b set in an if keep their own values", {
+    .m <- paste(
+      "d/dt(a.b) = 0",
+      "d/dt(a_dot_b) = 0",
+      "if (flag > 0) { f(a.b) = 0.25 }",
+      "if (flag < 0) { f(a_dot_b) = 0.5 }",
+      sep = "\n"
+    )
+    .e <- et(amt = 100, cmt = "a_dot_b") |> et(1)
+    for (.flag in c(-1, 1)) {
+      .x <- lapply(c(.m, rxPrune(.m)), function(.z) rxSolve(rxode2(.z), c(flag = .flag), .e)$a_dot_b)
+      expect_equal(.x[[2]], .x[[1]], info = .flag)
+    }
+  })
+})

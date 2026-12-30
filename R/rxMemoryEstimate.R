@@ -793,7 +793,23 @@ rxMemoryEstimate <- function(
   }
   # ros4's per-thread stepper scratch, as the method or a composite's stiff
   # secondary ("dop853+ros4")
-  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+  # ros4s (213) runs that stepper for its own steps, over the states and nBase
+  # more sensitivities, with the neq x neq Jacobian it copies them from
+  .method2 <- c(stiff, if (is.null(.ci)) NA_integer_ else .ci$stiff2)
+  if (any(.method2 == 213L, na.rm = TRUE)) {
+    .nb <- if (is.null(model)) {
+      0
+    } else if (.adjCo[2] > 0) {
+      .adjCo[1]
+    } else {
+      .mi$adjNbase
+    }
+    .sizes <- c(
+      .sizes,
+      rxMemoryRos4Components_(as.integer(neq + .nb), as.integer(cores)) +
+        max(1, cores) * 8 * (as.numeric(neq)^2 + 2 * as.numeric(neq + .nb))
+    )
+  } else if (any(.method2 == 13L, na.rm = TRUE)) {
     .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
   }
   # spline/pchip covariate knot buffers (src/approx.cpp)

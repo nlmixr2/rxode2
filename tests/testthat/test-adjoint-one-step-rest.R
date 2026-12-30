@@ -1,5 +1,16 @@
 # Where a state sits at an equilibrium the error test of the states sees nothing, while the state's sensitivities move:
 # the one-step methods with an error test (ros4s, dop853s, ...) always have a sensitivity in it (rxAdjComp.h).
+# the largest number of steps the solve takes between two records: the smallest maxsteps that solves
+.minSteps <- function(solve) {
+  .ok <- function(n) !inherits(try(suppressWarnings(suppressMessages(solve(n))), silent = TRUE), "try-error")
+  .lo <- 1L
+  .hi <- 100000L
+  while (.lo < .hi) {
+    .mid <- (.lo + .hi) %/% 2L
+    if (.ok(.mid)) .hi <- .mid else .lo <- .mid + 1L
+  }
+  .lo
+}
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
   .solve <- function(txt, ev, p, tol, method, ...) {
@@ -97,7 +108,7 @@ rxTest({
   test_that("a model in other units takes the same steps", {
     # target-mediated disposition; s = 1e-9 is mol/L for nmol/L
     .p <- c(lka = -1, lkel = -2, lkoff = -1)
-    .one <- function(s, method) {
+    .one <- function(s, method, maxsteps = 70000L) {
       .txt <- sprintf(
         paste(
           "d/dt(a) <- -exp(lka)*a",
@@ -116,7 +127,8 @@ rxTest({
         calcSens = names(.p),
         method = method,
         atol = 1e-8 * s,
-        rtol = 1e-8
+        rtol = 1e-8,
+        maxsteps = maxsteps
       )
       as.matrix(as.data.frame(.a)[, c("d", "r", "rx__sens_d_BY_lkel__", "rx__sens_r_BY_lkoff__")]) / s
     }
@@ -126,6 +138,8 @@ rxTest({
       for (.s in c(1e-9, 1e-4, 1e6)) {
         expect_equal(.one(.s, .m), .r, tolerance = 1e-10, label = paste(.m, .s))
       }
+      .n <- .minSteps(function(n) .one(1, .m, n))
+      expect_identical(.minSteps(function(n) .one(1e-9, .m, n)), .n, label = paste(.m, "steps"))
     }
   })
 

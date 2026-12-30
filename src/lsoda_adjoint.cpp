@@ -512,6 +512,7 @@ struct lsAdjProbe {
   std::vector<std::vector<int> > rest;      // per segment, in the order they open: its resting states
   std::vector<double> lip;                  // per segment: the largest |J_cc| (the Adams steps' stability)
   bool found = false;                       // some segment has one
+  bool failed = false;                      // the displaced solve failed where the solution did not have to
   size_t seg = 0; bool on = false;          // segments opened so far; the current one is displaced
   double doseMax = 1.0;                     // the subject's largest dose: the scale of a sensitivity to f()
   int n = 0; _lsoda_f f = NULL; void *data = NULL;
@@ -589,6 +590,7 @@ extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, d
   P.opt.itask = ctx->opt->itask; P.opt.tcrit = ctx->opt->tcrit;
   std::copy(y, y + P.n, P.z.begin());
   lsoda(&P.ctx, P.z.data(), t, tout);
+  if (P.ctx.state <= 0) P.failed = true;
   std::copy(P.z.begin(), P.z.begin() + P.n, y);
   ctx->state = P.ctx.state;
   if (P.ctx.error != NULL) { if (ctx->error != NULL) free(ctx->error); ctx->error = P.ctx.error; P.ctx.error = NULL; }
@@ -1138,11 +1140,11 @@ struct lsAdjSp {
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
 };
 // J for the step control of a recorded steady-state period (rxAdjComp.h), of the companion
-static std::function<const double *(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
+static std::function<rxAdjDeriv(double, double *)> lsCompJac(lsAdjSp &sp, int nBase) {
   return [&sp, nBase, J = std::vector<double>(), P = std::vector<double>()](double t, double *y) mutable {
     sp.eval(t, y);
     sp.dense(J, P, nBase);
-    return (const double *)J.data();
+    return rxAdjDeriv{J.data(), P.data(), NULL};
   };
 }
 
@@ -5975,7 +5977,26 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   } on{lsAdjTls};
   on.T.probe = &probe;
   I.start = I.again = true;
-  lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, inis, probe);
+  // the flags of the displaced solve on their own: the displacement can leave the solution's basin, and such a
+  // failure is not the solve's.  The subject is then solved as before the probe (no segment displaced).
+  rx_solving_options opP = *op;
+  lsAdjSubject(rx, &opP, opt, solveid, c_dydt_ll, c_dydt, inis, probe);
+  rx->subjects[solveid].op = op;
+  if (probe.failed) {
+    probe.rest.clear();
+    probe.seg = 0;
+    I.start = I.again = true;
+    lsAdjSubject(rx, op, opt, solveid, c_dydt_ll, c_dydt, inis, probe);
+    return;
+  }
+  if (opP.badSolve) {
+#pragma omp atomic write
+    op->badSolve = 1;
+  }
+  if (opP.naTimeInputWarn) {
+#pragma omp atomic write
+    op->naTimeInputWarn = 1;
+  }
 }
 
 static struct lsoda_opt_t lsAdjOpt(const rx_solving_options *op) {
