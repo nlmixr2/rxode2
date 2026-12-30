@@ -47,4 +47,16 @@ rxTest({
     x <- etTrans(d, m, addlKeepsCov = FALSE)
     expect_equal(nrow(etTrans(as.data.frame(x), m, addlKeepsCov = FALSE)), nrow(x))
   })
+
+  test_that("a linear covariate is interpolated at an infusion stop in the outputs too", {
+    m <- rxode2("
+      w <- wt
+      prev <- lag0(w)
+      d/dt(a) <- -0.1*a
+    ")
+    d <- data.frame(time = c(0, 4), evid = c(1, 0), amt = c(10, 0), rate = c(5, 0), wt = c(10, 50))
+    for (keeps in c(FALSE, TRUE)) {
+      expect_equal(rxSolve(m, NULL, d, covsInterpolation = "linear", addlKeepsCov = keeps)$prev, 30)
+    }
+  })
 })

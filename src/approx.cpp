@@ -1451,7 +1451,10 @@ static rxCovAt rxCovWhereAddedSorted(const rxCovCall &c, int is_locf, const doub
 static rxCovAt rxCovWhereAdded(const rxCovCall &c, int k, int is_locf, bool sampled, rxCovAt at) {
   const double *y = sampled ? NULL : c.ind->cov_ptr + c.ind->n_all_times_orig*k;
   if (!sampled && c.rx->addlKeepsCov) return rxCovWhereAddedSorted(c, is_locf, y, at);
-  if (is_locf == 0) return at;
+  if (is_locf == 0) {
+    at.naNo = true; // across the records without a value, as inside a step
+    return at;
+  }
   int j = is_locf == 2 ? -1 : rxStopTieRec(c.ind, c.op, c.idx, at.t, y);
   if (j >= 0) return sampled ? at : rxCovAtRec(at, rxCovPos, j);
   double prev = rxCovDataTimeSide(at.t, -1, c.op, at.of);
