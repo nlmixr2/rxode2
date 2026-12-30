@@ -4001,13 +4001,17 @@ static inline void _esOnYTotalBack(int id, double xout, double tR, double *y, do
   free(u);
 }
 
+// set while handleSS() gives a dose again from the reset state (par_solve.cpp)
+extern "C" int *rxSsRestarted(void);
+
 // The state just before the dose being handled with the total derivatives of
 // y(tau(p), p) (_esOnYTotal()), where the derivatives of f() are read (#2810): a
 // copy to free, or NULL when it cannot be made.
 static inline double *_esDoseY(int id, double xout, double *yp, double *IR, int cmt,
                                int neq, rx_solving_options_ind *ind) {
   double *y = _esEv3Copy(ind, yp, neq);
-  if (y != NULL && dF != NULL) _esOnYTotal(id, xout, xout, y, IR, cmt, neq, ind);
+  // the state a steady-state restart starts from does not move with the dose
+  if (y != NULL && dF != NULL && !*rxSsRestarted()) _esOnYTotal(id, xout, xout, y, IR, cmt, neq, ind);
   return y;
 }
 
@@ -4024,8 +4028,6 @@ static inline bool _ssInisBeforeDose(rx_solving_options *op, int evid) {
 }
 // x(0) of subject id at the record ind->idx (update_inis(), par_solve.cpp)
 extern "C" void rxSsInis(rx_solving_options_ind *ind, int id, double *yp);
-// set while handleSS() gives a dose again from the reset state (par_solve.cpp)
-extern "C" int *rxSsRestarted(void);
 
 // whether x(0) writes a state (inis() writes the others back from themselves)
 static inline bool _ssInisWrites(rx_solving_options_ind *ind, int id, int neq,
