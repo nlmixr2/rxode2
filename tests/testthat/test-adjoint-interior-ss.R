@@ -361,7 +361,7 @@ rxTest({
         ssRtol = 1e-12
       )
       # the dose into central comes after every observation
-      expect_equal(.s$rx__sens_central_BY_p__, c(0, 0, 0), tolerance = 1e-8, info = .ss)
+      expect_equal(.s$rx__sens_central_BY_p__, c(0, 0, 0), tolerance = 1e-8, info = paste("ss", .ss))
     }
   })
 })
