@@ -295,6 +295,25 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     if (.hasF) 2L else 1L
   }
 }
+#' Whether event data have a modeled `rate()`/`dur()` dose
+#'
+#' Mirrors `rxModeledDoseRecords()` in `src/rxData.cpp` for data not yet
+#' translated: a -1/-2 in `rate` or `dur`, or a classic evid with the modeled
+#' rate (9) or duration (8) flag.
+#'
+#' @param dat Event data with an `evid` column.
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.rxMemHasModeledDose <- function(dat) {
+  for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
+    if (any(dat[[.col]] %in% c(-1, -2))) {
+      return(TRUE)
+    }
+  }
+  .evid <- dat[["evid"]]
+  any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
+}
+
 #' Own dose and time records a solve allocates
 #'
 #' Mirrors `rxOwnRecordsAlloc()` in `src/rxData.cpp`: only data with a modeled
@@ -318,10 +337,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   if (.isRxMemSummary(dat)) {
     return(-1)
   }
-  .rate <- dat[[match("rate", tolower(names(dat)))[1L]]]
-  if (!any(.rate %in% c(-1, -2))) {
-    # classic evids carry the modeled rate/dur themselves
-    return(if (any(dat[["evid"]] >= 100, na.rm = TRUE)) -1 else 0)
+  if (!.rxMemHasModeledDose(dat)) {
+    return(0)
   }
   .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
     (is.rxEt(dat) && length(.etGroups(.rxEtEnv(dat))) > 0L)

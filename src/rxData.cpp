@@ -2507,10 +2507,10 @@ static bool rxOwnRecordsAlloc(rx_solve *rx, rx_solving_options *op, bool sharedS
   int64_t blocks = (int64_t)rx->nsim - 1 + (sharedSim0 ? 1 : 0);
   if (op->indOwnAlloc || blocks <= 0 ||
       !rxModeledDoseRecords(_globals.gevid, _globals.gall_times_n)) return false;
-  _globals.gall_timesS = (double*)calloc(2*blocks*rxOwnBlockN(rx), sizeof(double));
+  _globals.gall_timesS = (double*)rxMemCalloc(gall_timesS, 2*blocks*rxOwnBlockN(rx), sizeof(double));
   if (_globals.gall_timesS == NULL) {
     rxSolveFree();
-    (Rf_error)(_("ran out of memory"));
+    stop(_("ran out of memory")); // C++ callers: no longjmp past their objects
   }
   _globals.gamtS = _globals.gall_timesS + blocks*rxOwnBlockN(rx);
   return true;

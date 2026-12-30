@@ -487,6 +487,13 @@ rxTest({
     .grp <- et(.one, id = 1:4)
     expect_equal(.gs(.grp, nStud = 3L), 2 * 3 * (24 + 4) * 8)
     expect_equal(.gs(.grp), 2 * 1 * (24 + 4) * 8)
+    # a modeled duration in the dur column, and classic modeled evids
+    .dur <- data.frame(time = 0:2, evid = c(1, 0, 0), amt = c(10, NA, NA), dur = c(-2, 0, 0))
+    expect_equal(.gs(.dur, nStud = 3L), 2 * 2 * (3 + 1) * 8)
+    .classic <- data.frame(time = c(0, 0, 1), evid = c(90101, 70101, 0), amt = c(10, 10, NA))
+    expect_equal(.gs(.classic, nSub = 5L), 2 * 5 * (3 + 1) * 8)
+    .classic$evid[1:2] <- 10101
+    expect_equal(.gs(.classic, nStud = 3L), 0)
     # nothing is copied without a modeled dose, or with own arrays per subject
     expect_equal(.gs(et(et(amt = 100) |> et(1:5), id = 1:4), nStud = 3L), 0)
     expect_equal(.gs(.grp, nStud = 3L, indOwnAlloc = TRUE), 0)
