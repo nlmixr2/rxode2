@@ -499,7 +499,9 @@ rxode2 <- # nolint
       is.null(calcSens3) &&
       is.null(calcJac) &&
       identical(indLin, FALSE)
+    .mvBase <- NULL
     if (!.plainParse) {
+      .mvBase <- if (.isLinCmt) rxModelVars(.modelBase) else .env$.mv
       .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
                              collapseModel = collapseModel, indLin = indLin,
                              calcSens2 = calcSens2, calcSens3 = calcSens3)
@@ -566,6 +568,10 @@ rxode2 <- # nolint
                              calcSens2 = calcSens2, calcSens3 = calcSens3)
     }
     .env$eventSens <- .eventSensEffectiveMode
+    .env$.readFirst <- NULL
+    if (!is.null(.mvBase) && !identical(rxNorm(.mvBase), rxNorm(.env$.mv))) {
+      .env$.readFirst <- .rxReadFirstGenerated(.mvBase, .env$.mv)
+    }
     model <- rxNorm(.env$.mv)
     class(model) <- "rxModelText"
     .env$.model <- model
@@ -630,6 +636,9 @@ rxode2 <- # nolint
             )
           }
           .rxDll$linCmtM <- .(ifelse(exists(".linCmtM", .env), get(".linCmtM", .env), NA))
+          if (!is.null(.readFirst)) {
+            .rxDll$modVars$readFirst <- .readFirst
+          }
           assign("rxDll", .rxDll, envir = .(.env))
           assign(".mv", .rxDll$modVars, envir = .(.env))
         })

@@ -56,7 +56,10 @@ rxSolveAdjoint <- function(
   .primal <- as.data.frame(rxode2::rxSolve(object, params = params, events, returnType = "data.frame", ...))
   .obsTimes <- sort(unique(.primal$time))
   .build <- .rxAdjointSolveBuild(object, calcSens, events, adjStates = adjStates)
-  .sens <- .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol)
+  # (the solve above gave the warning)
+  .sens <- .rxReadFirstQuiet(
+    .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol)
+  )
   .sensCols <- setdiff(names(.sens), "time")
   .idx <- match(.primal$time, .sens$time)
   for (.cn in .sensCols) {

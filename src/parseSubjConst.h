@@ -43,10 +43,12 @@ static inline void scMarkTime(void) {
 
 // The line being parsed reads symbol `ix`: its right-hand side, or the
 // condition of the block it opens.  The symbol it assigns is not a read.
+// (d/dt(), f(), ... print their own left-hand side, so for them didEq stays 0.)
 static inline void scRecordRead(int ix) {
   if (ix < 0) return;
-  if (!tb.inCond && tb.didEq != 1) return;
-  int n = sbPm.n;
+  int n = sbPm.n, ty = sbPm.lType[n];
+  int prop = ty == TDDT || ty == FBIO || ty == ALAG || ty == RATE || ty == DUR || ty == PAST;
+  if (!tb.inCond && tb.didEq != 1 && !prop) return;
   scLineEnsure(n);
   if (tb.lnRn[n] == 0) {
     tb.lnR0[n] = tb.lnRefN;

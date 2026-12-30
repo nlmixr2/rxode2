@@ -5730,20 +5730,23 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
 }
 
 CharacterVector rxReadFirstGet(List mv);
-void rxReadFirstNote(const CharacterVector &readFirst, const std::string &name,
-                     std::vector<std::string> &out);
 void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied);
 
-// Warn for parameters the model reads before it assigns them (etTrans() does it
-// for the data columns)
+// Warn for parameters and simulated effects the model reads before it assigns
+// them (etTrans() does it for the data columns)
 static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat) {
-  if (rxSolveDat->fromIni) return; // the model's own default values
   CharacterVector readFirst = rxReadFirstGet(rxSolveDat->mv);
   if (readFirst.size() == 0) return;
   std::vector<std::string> in;
-  for (int j = 0; j < rxSolveDat->nmP.size(); ++j) {
-    rxReadFirstNote(readFirst, as<std::string>(rxSolveDat->nmP[j]), in);
-  }
+  auto add = [&](const CharacterVector &names) {
+    for (int j = 0; j < names.size(); ++j) {
+      std::string v = as<std::string>(names[j]);
+      if (std::find(readFirst.begin(), readFirst.end(), v) != readFirst.end()) in.push_back(v);
+    }
+  };
+  if (!rxSolveDat->fromIni) add(rxSolveDat->nmP); // not the model's own default values
+  add(rxSolveDat->omegaN);
+  add(rxSolveDat->sigmaN);
   rxReadFirstWarn(rxSolveDat->mv, in);
 }
 

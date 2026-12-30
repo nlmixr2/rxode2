@@ -11,62 +11,32 @@
 #include "parseSubjConst.h"
 #include "subjConst.h"
 
-#define rfRead 1  // read where not every path has assigned it
-#define rfConst 2 // a constant is assigned to it inside if/else/while
+#define rfRead 1  // read where not every path has assigned it (or never assigned on some path)
+#define rfConst 2 // a constant is assigned to it where that is no default: inside if/else/while, or between two reads
+#define rfAfter 4 // a constant is assigned to it after a read
+#define rfSet 8   // an expression is assigned to it
 
 typedef struct {
   int *span;  // per line: the block it opens, -1 for none
   char *flag; // per symbol: rfRead, rfConst
 } rfWorkT;
 
-// Is the name that ends the text [s, p) the function of a history read of
-// `name`: lag_<name>1( or lag0_<name>(, but not diff(), which reads the value too
-static inline int rfIsHistCall(const char *s, const char *p, const char *name) {
-  static const char *f[] = {"lag_", "lag0_", "lead_", "lead0_", "first_", "last_", NULL};
-  if (p == s || *(--p) != '(') return 0;
-  const char *e = p;
-  while (p > s && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) p--;
-  int ln = (int)strlen(name);
-  for (int k = 0; f[k] != NULL; ++k) {
-    int lf = (int)strlen(f[k]);
-    int rest = (int)(e - p) - lf - ln;
-    if (rest >= 0 && rest <= 1 && !strncmp(p, f[k], lf) && !strncmp(p + lf, name, ln)) return 1;
-  }
-  return 0;
-}
-
-// Does line i read symbol k only through lag(), lead(), first() or last()?
-static inline int rfOnlyHist(int i, int k) {
-  if (tb.lag[k] == 0) return 0;
-  sbuf nm;
-  sNull(&nm);
-  sIni(&nm);
-  doDot(&nm, tb.ss.line[k]);
-  const char *s = sbPm.line[i], *p = s;
-  int ln = (int)strlen(nm.s), hist = 0, other = 0;
-  while ((p = strstr(p, nm.s)) != NULL) {
-    int in = (p > s && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) ||
-      isalnum((unsigned char)p[ln]) || p[ln] == '_';
-    if (!in) {
-      if (rfIsHistCall(s, p, nm.s)) hist++;
-      else if (p != s || scLineLhs(i) != k) other++;
-    }
-    p += ln;
-  }
-  sFree(&nm);
-  return hist > 0 && other == 0;
-}
-
 static inline void rfLine(rfWorkT *w, int i, char *def, int inBlock) {
   for (int r = tb.lnR0[i]; r < tb.lnR0[i] + tb.lnRn[i]; ++r) {
     int k = tb.lnRef[r];
-    if (!def[k] && !(w->flag[k] & rfRead) && !rfOnlyHist(i, k)) w->flag[k] |= rfRead;
+    if (w->flag[k] & rfAfter) w->flag[k] |= rfConst;
+    if (!def[k]) w->flag[k] |= rfRead;
   }
   int ini = sbPm.lType[i] == TINI && sbPm.lProp[i] >= 0;
   int lhs = ini || sbPm.lType[i] == TMTIME ? sbPm.lProp[i] : scLineLhs(i);
   if (lhs < 0) return;
   def[lhs] = 1;
-  if (ini && inBlock) w->flag[lhs] |= rfConst;
+  if (!ini) {
+    w->flag[lhs] |= rfSet;
+    return;
+  }
+  if (inBlock) w->flag[lhs] |= rfConst;
+  else if (w->flag[lhs] & rfRead) w->flag[lhs] |= rfAfter;
 }
 
 // Lines [a, b]; def: the symbols every path so far has assigned
@@ -92,10 +62,11 @@ static void rfLines(rfWorkT *w, int a, int b, char *def, int inBlock) {
 // for a parameter with a default value (ka <- 1).
 static inline int rfIsMixed(int k, int flag) {
   int lh = tb.lh[k];
-  if (!(flag & rfRead)) return 0;
-  if (lh == notLHS) return tb.ini[k] == 1 && tb.ini0[k] == 0 && (flag & rfConst);
-  if (lh == isLHSparam) return tb.ini[k] == 1;
-  return scIsLhsKind(lh) || lh == isLhsStateExtra;
+  int isDefault = tb.ini[k] == 1 && tb.ini0[k] == 0;
+  // (wt ~ wt/70 leaves wt a parameter)
+  if (lh == notLHS) return (isDefault && (flag & rfConst)) || (flag & rfSet);
+  if (lh == isLHSparam) return isDefault;
+  return (flag & rfRead) && (scIsLhsKind(lh) || lh == isLhsStateExtra || lh == 29);
 }
 
 static inline SEXP calcReadFirst(void) {
@@ -109,7 +80,12 @@ static inline SEXP calcReadFirst(void) {
   for (int s = 0; s < tb.spN; ++s) {
     if (tb.spC[s] < nl && tb.spE[s] > tb.spC[s]) w.span[tb.spC[s]] = s;
   }
-  rfLines(&w, 0, nl - 1, w.flag + NV, 0);
+  char *def = w.flag + NV;
+  rfLines(&w, 0, nl - 1, def, 0);
+  // the output reads every variable at the end
+  for (int k = 0; k < NV; ++k) {
+    if (!def[k]) w.flag[k] |= rfRead;
+  }
   for (int k = 0; k < NV; ++k) n += rfIsMixed(k, w.flag[k]);
   SEXP ret = rxP(Rf_allocVector(STRSXP, n));
   n = 0;

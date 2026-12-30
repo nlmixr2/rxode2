@@ -2089,26 +2089,36 @@ static inline void etTransModeledCheckWarn1(const std::string& w) {
   warningR(w, Named("call.") = false);
 }
 
-// Is `name` (a data column or a parameter) a variable the model reads before it
-// assigns it (modelVars$readFirst)?  Matched as a covariate is: as written,
-// lower case or upper case; the model's name is added to `out`.
-void rxReadFirstNote(const CharacterVector &readFirst, const std::string &name,
-                     std::vector<std::string> &out) {
+// The variables of modelVars$readFirst that the columns `names` supply.  A column
+// that is a covariate supplies that parameter; one that etTrans() reads itself
+// (`own`) supplies nothing; any other one is matched as a covariate is: as
+// written, lower case or upper case.  `covCol` holds column i as i for the data
+// and as -i-1 for `iCov`.
+static void rxReadFirstCols(const CharacterVector &readFirst, const CharacterVector &names, bool icov,
+                            const std::vector<int> &covCol, const std::vector<int> &covParPos,
+                            const CharacterVector &pars, const std::vector<int> &own,
+                            std::vector<std::string> &out) {
   if (readFirst.size() == 0) return;
-  std::string lo = name, up = name;
-  std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
-  std::transform(up.begin(), up.end(), up.begin(), ::toupper);
-  // columns etTrans() reads itself
-  static const char *own[] = {"id", "time", "evid", "amt", "dv", "cmt", "ytype", "state", "var",
-    "value", "dose", "ss", "rate", "dur", "addl", "ii", "mdv", "dvid", "cens", "limit", "method"};
-  for (const char *o : own) {
-    if (lo == o) return;
-  }
-  for (int i = 0; i < readFirst.size(); ++i) {
-    std::string var = as<std::string>(readFirst[i]);
-    if (var == name || var == lo || var == up) {
-      out.push_back(var);
-      return;
+  auto in = [](const CharacterVector &x, const std::string &v) {
+    return std::find(x.begin(), x.end(), v) != x.end();
+  };
+  for (int i = 0; i < names.size(); ++i) {
+    std::string name = as<std::string>(names[i]), lo = name, up = name;
+    auto cov = std::find(covCol.begin(), covCol.end(), icov ? -i - 1 : i);
+    if (cov != covCol.end()) {
+      std::string par = as<std::string>(pars[covParPos[cov - covCol.begin()]]);
+      if (in(readFirst, par)) out.push_back(par);
+      // two names that differ in case: the other parameter took this column
+      else if (in(readFirst, name)) out.push_back(name);
+      continue;
+    }
+    if (std::find(own.begin(), own.end(), i) != own.end()) continue;
+    std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    for (const std::string &v : {name, lo, up}) {
+      if (!in(readFirst, v) || in(pars, v)) continue;
+      out.push_back(v);
+      break;
     }
   }
 }
@@ -2126,23 +2136,25 @@ void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied) {
   if (supplied.empty() || rxEtTransStrCmpQuiet) return;
   CharacterVector pars = as<CharacterVector>(mv[RxMv_params]);
   CharacterVector lhs = as<CharacterVector>(mv[RxMv_lhs]);
+  CharacterVector ini = as<NumericVector>(mv[RxMv_ini]).names();
   std::sort(supplied.begin(), supplied.end());
   supplied.erase(std::unique(supplied.begin(), supplied.end()), supplied.end());
-  std::string value = "", assign = "";
+  // set by .rxReadFirstGenerated() for a sensitivity, Jacobian or adjoint model
+  bool generated = !Rf_isNull(Rf_getAttrib(rxReadFirstGet(mv), R_NamesSymbol));
+  const char *text[3] = {
+    _("supplied values not used, since the model also assigns the variable: "),
+    _("assigned constant not used, since the variable is supplied: "),
+    _("supplied values and what the model assigns to the variable may not both be used: ")};
+  std::string names[3], msg = "";
   for (const std::string &v : supplied) {
-    // a parameter whose only assignment is a constant is not an lhs
+    // a parameter whose only assignment is a constant, or a `~` line, is not an lhs
     auto in = [&](const CharacterVector &x) { return std::find(x.begin(), x.end(), v) != x.end(); };
-    bool constOnly = in(pars) && !in(lhs);
-    std::string &out = constOnly ? assign : value;
+    bool parOnly = in(pars) && !in(lhs);
+    std::string &out = names[(generated || (parOnly && !in(ini))) ? 2 : parOnly];
     out += (out == "" ? "'" : ", '") + v + "'";
   }
-  std::string msg = "";
-  if (value != "") {
-    msg += _("supplied values not used, since the model also assigns the variable: ") + value;
-  }
-  if (assign != "") {
-    msg += (msg == "" ? "" : "\n") +
-      std::string(_("assignment inside 'if' not used, since the variable is supplied: ")) + assign;
+  for (int i = 0; i < 3; ++i) {
+    if (names[i] != "") msg += (msg == "" ? "" : "\n") + std::string(text[i]) + names[i];
   }
   msg += _("\nassign the result to a new variable instead, like 'wt2 <- wt; if (wt > 70) wt2 <- 70'");
   etTransModeledCheckWarn1(msg);
@@ -2461,12 +2473,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   // two exact 'cmt' columns are still ambiguous
   if (nExactCmt > 1) exactCmtCol = -1;
-  CharacterVector readFirst = rxReadFirstGet(mv);
-  std::vector<std::string> readFirstIn;
   // Here we are looking for the items needed
   for (i = lName.size(); i--;) {
     tmpS0= as<std::string>(lName[i]);
-    rxReadFirstNote(readFirst, tmpS0, readFirstIn);
     tmpS = as<std::string>(lName[i]);
     std::transform(tmpS.begin(), tmpS.end(), tmpS.begin(), ::tolower);
     lName[i] = tmpS;
@@ -2571,7 +2580,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (hasIcov) {
     for (i = liName.size(); i--;) {
       tmpS0= as<std::string>(liName[i]);
-      rxReadFirstNote(readFirst, tmpS0, readFirstIn);
       tmpS = as<std::string>(liName[i]);
       std::transform(tmpS.begin(), tmpS.end(), tmpS.begin(), ::tolower);
       liName[i] = tmpS;
@@ -4535,6 +4543,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (!_ini0) Rf_warningcall(R_NilValue, "%s", idWarn.c_str());
   }
+  CharacterVector readFirst = rxReadFirstGet(mv);
+  std::vector<std::string> readFirstIn;
+  rxReadFirstCols(readFirst, dName, false, covCol, covParPos, pars,
+                  {idCol, evidCol, timeCol, amtCol, cmtCol, dvCol, ssCol, rateCol, durCol, addlCol,
+                   iiCol, mdvCol, dvidCol, censCol, limitCol, methodCol}, readFirstIn);
+  rxReadFirstCols(readFirst, diName, true, covCol, covParPos, pars, {idIcovCol}, readFirstIn);
   rxReadFirstWarn(mv, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
