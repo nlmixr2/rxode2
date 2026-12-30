@@ -30,4 +30,11 @@ rxTest({
     .a <- .grad("d/dt(x) = p*(t>0)", c(0, 1e-4), 0, "ros4s", tol = 1e-8)
     expect_equal(.a$rx__sens_x_BY_p__[2], 1e-4, tolerance = 1e-3)
   })
+
+  test_that("a failure of liblsodaadj's displaced solve does not fail the solve", {
+    # at rest at 0; a displaced start beyond the unstable equilibrium 1e-6 blows up
+    .a <- .grad("d/dt(x) = p-x+1e6*x*x", c(0, 1), 0, "liblsodaadj", hmin = 1e-6, maxsteps = 500, tol = 1e-8)
+    expect_equal(.a$x, c(0, 0))
+    expect_equal(.a$rx__sens_x_BY_p__[2], 1 - exp(-1), tolerance = 0.02)
+  })
 })
