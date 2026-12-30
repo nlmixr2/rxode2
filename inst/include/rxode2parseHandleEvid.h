@@ -1362,6 +1362,27 @@ static thread_local double _rxEsSSClock = NAN;
 static inline double _esRhsT(double xout) {
   return std::isnan(_rxEsSSClock) ? xout : _rxEsSSClock;
 }
+// (unnamed namespace: each source file has its own copy of the variables above, so the linker must not merge the
+// constructors)
+namespace {
+// ... and with the dose history of the cycle (its dose at the clock's 0, solveSSCycle()), until scope exit
+struct _esCycleHist {
+  rx_solving_options_ind *ind;
+  int cmt;
+  double tlast, tlastS;
+  _esCycleHist(rx_solving_options_ind *i) : ind(std::isnan(_rxEsSSClock) ? NULL : i), cmt(-1), tlast(0.0), tlastS(0.0) {
+    if (ind == NULL) return;
+    if (ind->cmt >= 0 && ind->cmt < op_global.neq + op_global.extraCmt) cmt = ind->cmt;
+    tlast = ind->tlast; ind->tlast = ind->curShift;
+    if (cmt >= 0) { tlastS = ind->tlastS[cmt]; ind->tlastS[cmt] = ind->curShift; }
+  }
+  _esCycleHist(const _esCycleHist &) = delete;
+  ~_esCycleHist() {
+    if (ind == NULL) return;
+    ind->tlast = tlast;
+    if (cmt >= 0) ind->tlastS[cmt] = tlastS;
+  }
+};
 // The record of a lagged steady-state dose (evid): its own dose, given ahead of handleSS(), is the first of the cycles.
 // _rxEsSSLag is as it was again at scope exit
 struct _esSSLagKeep {
@@ -1373,6 +1394,7 @@ struct _esSSLagKeep {
   }
   ~_esSSLagKeep() { _rxEsSSLag = was; }
 };
+}
 
 // Covariate part of f_t: the dLagJac table holds, after the explicit time
 // partials, a slot with the parameter count (0: no block) and then
@@ -3157,6 +3179,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR, re, xout);
     }
+    _esCycleHist cycle(ind);
     _esEv3Jump(&tr, id, _esRhsT(xout), yp, y0, pre + 2 * neq, y1, IR, neq, cmt, _ES_EV3_NONE,
                tauS, gS, -1, -1, ind);
   }
@@ -3268,6 +3291,7 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
             if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yT, Lpq);
             _esEv3WinQTables(K, id, tQ, yT, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
+  _esCycleHist cycle(&(rx_global.subjects[id]));
   if (_rxEsUseCalcJac) {
     calc_jac(nj, _esRhsT(xout), yp, jac, (unsigned int) _rxEsNState);
   } else {
@@ -3314,7 +3338,11 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   size_t n1 = (size_t)ns * np, n2 = (size_t)ns * np * np2;
   double *buf = (double*) calloc(3 * n1 + 3 * n2 + (size_t)np * 2 + (size_t)neq + (size_t)ns * ns,
                                  sizeof(double));
-  double *map = _esRhsQ(id, _esRhsT(xout), yp, ns, np2);
+  double *map;
+  {
+    _esCycleHist cycle(&(rx_global.subjects[id]));
+    map = _esRhsQ(id, _esRhsT(xout), yp, ns, np2);
+  }
   if (buf == NULL || map == NULL) {
     free(buf); free(map);
     return;
@@ -3398,6 +3426,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   double *_pre = (double*) rxMemCalloc(fixed, (size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
+    _esCycleHist cycle(&(rx_global.subjects[id]));
     _esDydt(_esNj, _esRhsT(xout), yp, _pre);
     if (_ev3) {
       // the true state, as the post side's (_esEv3Copy()): with the deferred
@@ -4004,7 +4033,8 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
   double *L2 = L1 + n1, *y0 = L2 + n2, *E0 = y0 + neq;
   rxEsLag(dLagEs, id, tR, y, L1);
   if (o2) rxEsLag(d2LagEs, id, tR, y, L2);
-  if (_esLagMoves(L1, L2, cmt, np, np2, o2)) {
+  // (at third order: the lag can move with its third derivative alone)
+  if (_esLagMoves(L1, L2, cmt, np, np2, o2) || (o2 && _esEv3On())) {
     _esScale(L1, n1 + n2, sg);  // (L2 follows L1)
     memcpy(y0, y, (size_t)neq * sizeof(double));
     esSSCycleRead atDose(ind);
