@@ -65,13 +65,18 @@ struct rxAdjJet {
     const double u = 1.0 / v, d[4] = {u, -u * u, 2.0 * u * u * u, -6.0 * u * u * u * u};
     return of(*this, d);
   }
-  rxAdjJet operator*(const rxAdjJet &B) const {   // ((A + B)^2 - (A - B)^2) / 4
-    rxAdjJet C(n, 0.0);
-    for (double s : {1.0, -1.0}) {
-      rxAdjJet S(*this);
-      S.add(s, B);
-      const double d[4] = {S.v * S.v, 2.0 * S.v, 2.0, 0.0};
-      C.add(0.25 * s, of(S, d));
+  rxAdjJet operator*(const rxAdjJet &B) const {   // (term by term: the factors can differ by many orders of magnitude)
+    const rxAdjJet &A = *this;
+    rxAdjJet C(n, v * B.v);
+    for (int a = 0; a < n; ++a) {
+      C.g[a] = v * B.g[a] + g[a] * B.v;
+      for (int b = 0; b < n; ++b) {
+        C.H[(size_t)a * n + b] = v * B.h(a, b) + A.h(a, b) * B.v + g[a] * B.g[b] + g[b] * B.g[a];
+        for (int c = 0; c < n; ++c)
+          C.T[((size_t)a * n + b) * n + c] = v * B.t(a, b, c) + A.t(a, b, c) * B.v +
+            g[a] * B.h(b, c) + g[b] * B.h(a, c) + g[c] * B.h(a, b) +
+            A.h(b, c) * B.g[a] + A.h(a, c) * B.g[b] + A.h(a, b) * B.g[c];
+      }
     }
     return C;
   }
@@ -238,10 +243,11 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (j < 0) bad = "a dosing modifier that reads the time of a dose without a record";
     return lagOf(eng, j, c);
   }
-  // value(): the modifier, of record i, with the history on the subject; own: the times that this record set stand
+  // value(): the modifier, of record i, with the history on the subject; jet(h): its derivatives with the history h
+  // (the value can rest where they do not: a coefficient that is 0); own: the times that this record set stand
   // still (its steady state reads f() at the record, right after its own doses)
-  template <class E, class V>
-  std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value, bool own = false) {
+  template <class E, class V, class G>
+  std::vector<Clock> clocks(E &eng, int i, int hist, const rxAdjJet &L, V &&value, G &&jet, bool own = false) {
     std::vector<Clock> K;
     const double *h0 = jl.history(hist);
     if (h0 == NULL) return K;
@@ -257,8 +263,10 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       return v;
     };
     const double v0 = at(h);
+    const rxAdjJet J0 = jet(h);
+    auto differs = [&](const std::vector<double> &g) { return at(g) != v0 || !jet(g).same(J0); };
     auto reads = [&](const std::vector<int> &q) {   // (both sides: it can be at an extremum or at a kink)
-      return at(moved(h, q, nc, clockStep)) != v0 || at(moved(h, q, nc, -clockStep)) != v0; };
+      return differs(moved(h, q, nc, clockStep)) || differs(moved(h, q, nc, -clockStep)); };
     std::vector<rxAdjJet> last[2];   // of the dose that is the last, the first of all
     for (int q = 4; q < 4 + 2 * nc; ++q) {
       const int c = (q - 4) % nc;
@@ -304,7 +312,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     if (h0 == NULL || !((int)mod(7, c, H, 0.0).v & 1)) return fRows(c, H, L, land, t);
     std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
     const std::vector<Clock> K = clocks(eng, i, hist, ref, [&] {
-      return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); }, own);
+      return getAmt(jl.ind, jl.ind->id, c, 1.0, t, y.data()); },
+      [&](const std::vector<double> &g) { return mod(0, c, eng.mods(i, tLand, t, g.data()), 1.0); }, own);
     const std::vector<double> h(h0, h0 + lsAdjDoseLen(lsAdjNc(jl.ind, jl.op)));
     const rxAdjJet F = clocked(
       [&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
@@ -323,9 +332,12 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       std::vector<double> y(rxEffNeq(jl.ind, jl.op), 0.0);
       const int id = jl.ind->id;
       if (!clocks(eng, w.rec, w.hist, O0, [&] { return isRate ? getRate(jl.ind, id, w.c, 1.0, w.tRead, y.data()) :
-              getDur(jl.ind, id, w.c, 1.0, w.tRead, y.data()); }).empty())
+              getDur(jl.ind, id, w.c, 1.0, w.tRead, y.data()); }, [&](const std::vector<double> &g) {
+              return mod(isRate ? 2 : 3, w.c, eng.mods(w.rec, w.t0, w.tRead, g.data()), 0.0); }).empty())
         bad = "a rate() or dur() that reads the time of a dose that a direction moves";
     }
+    if (mdl && jl.rereadMoves(w, [&](int i, double t) {
+          return !mod(isRate ? 2 : 3, w.c, eng.mods(i, t, t, NULL), M.v).same(M); })) bad = rxAdjRecList::badReread;
     const double amt = w.R0 * w.D0;
     switch (w.kind) {
     case rxTanFixRate: Rt = rxAdjJet(n, w.R); D = F.times(w.D0); return;

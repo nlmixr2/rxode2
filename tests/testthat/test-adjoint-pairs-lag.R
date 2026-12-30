@@ -501,6 +501,26 @@ rxTest({
     }
   })
 
+  test_that("an f() whose value, but not its derivative, stands still with the time since a lagged dose", {
+    .M <- .mk(c("alag(depot) = exp(-0.7 + 0.4*eka)", "f(central) = 1 + ecl*tad(depot)"))
+    .e <- .doseObs(data.frame(time = c(0, 3), evid = 1, amt = 40, cmt = c("depot", "central")))
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, transform(.p3[1, ], eka = 0, ecl = 0), .e, method = .m))
+    }
+  })
+
+  test_that("an f() with an ifelse() whose other branch overflows", {
+    .M <- .mk(c(
+      "alag(central) = exp(-0.7 + 0.4*eka)",
+      "f(central) = ifelse(t > 200, exp(1000*(200 - t)), exp(0.2*ecl))"
+    ))
+    .expectPairs(.run(
+      .M,
+      .p3[1, ],
+      .doseObs(data.frame(time = c(0, 3), evid = 1, amt = 40, cmt = c("depot", "central")))
+    ))
+  })
+
   test_that("an observation where the last dose lands: the solve holds jumps of the tangents back there", {
     .M <- .mk("alag(depot) = 0.5*exp(0.4*eka)")
     .e <- data.frame(time = c(0, 4, 1, 2, 4.5), evid = c(1, 1, 0, 0, 0), amt = c(100, 60, 0, 0, 0))

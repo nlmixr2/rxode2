@@ -857,4 +857,31 @@ rxTest({
     .o$cmt[.o$evid == 210] <- "central"
     .run1(.harness, "alag(central) = exp(-0.7 + 0.4*eka)", .o[order(.o$time), ], 1e-6)
   })
+  test_that("a steady-state infusion whose lag is a whole number of intervals", {
+    .e <- .doseObs(data.frame(time = 0, evid = 1, amt = 40, rate = 20, ii = 6, ss = 1, cmt = "central"))
+    .p <- transform(.p3[1, ], eka = 0, ecl = 0)
+    for (.l in c("6*exp(0.1*eka)", "6 + 0.5*eka^2")) {
+      .M <- .mk(sprintf("alag(central) = %s", .l))
+      for (.m in c("liblsodaadj", "dop853s")) {
+        .expectPairs(.run(.M, .p, .e, method = .m))
+      }
+    }
+  })
+
+  test_that("an observation written before a steady-state dose at the last time", {
+    .M <- .mk("f(central) = exp(0.5*eka - 0.3*ecl*ecl)")
+    for (.ss in 1:2) {
+      .e <- data.frame(
+        time = c(0, 1, 4, 6, 6),
+        evid = c(1, 0, 0, 0, 1),
+        amt = c(40, 0, 0, 0, 40),
+        ii = c(0, 0, 0, 0, 8),
+        ss = c(0, 0, 0, 0, .ss),
+        cmt = c("depot", rep("central", 4))
+      )
+      for (.m in c("liblsodaadj", "dop853s")) {
+        .expectPairs(.run(.M, .p3[1, ], .e, method = .m, tieOrder = "data"))
+      }
+    }
+  })
 })
