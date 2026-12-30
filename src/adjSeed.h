@@ -627,9 +627,10 @@ struct rk4sPairCtx {
   // (row then holds K rows, output terms included); oseed: that pass's output seeds (K x nObs x nOut)
   bool all = false; const double *oseed = NULL;
   const int *setOf = NULL;   // the set of the pass that each set of the sweep is (NULL: they are the same)
-  // those of set k of the sweep at observation o
+  // those of set k of the sweep at observation o (one pair set, *pairSet >= 0: its seeds alone, without its cover)
   const double *seeds(int k, int o, size_t nObs, int nOut) const {
-    return oseed + ((setOf != NULL ? setOf[k] : k) * nObs + o) * nOut;
+    const int s = setOf == NULL ? k : rk4sAdj().pairSeedCover ? setOf[k] : 0;
+    return oseed + (s * nObs + o) * nOut;
   }
   std::function<void(const double *, double *)> outPairs;
 };

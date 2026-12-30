@@ -173,7 +173,10 @@ struct rxAdjTanWin {
   std::vector<int> more;      // more: the tangents of c among the base states
   size_t len(const rxAdjTanLay &L) const { return (size_t)nSum * (L.nA + 1) + more.size(); }   // (of one set)
   enum { Q = 0, S0, J0, S1, J1, nSum };
-  double *sum(const rxAdjTanLay &L, int k, int what) { return &sums[(size_t)k * len(L) + (size_t)what * (L.nA + 1)]; }
+  // (data() + n: without more, that of nSum is the end)
+  double *sum(const rxAdjTanLay &L, int k, int what) {
+    return sums.data() + (size_t)k * len(L) + (size_t)what * (L.nA + 1);
+  }
   void clear(const rxAdjTanLay &L, int nSet) {
     rxMemAssign(adjointSweep, sums, (size_t)nSet * len(L), 0.0);
   }
@@ -444,6 +447,8 @@ struct rxAdjRecList {
   const rxAdjPairs *pairs = NULL;    // the second-order rows (NULL: none)
   std::vector<char> skip;            // compartments whose records are no entries: tangents that have copies of a dose
   bool lagRows = false;              // a parameter or a direction can be in an alag()
+  static constexpr const char *badReread =
+    "a rate() or dur() that changes during its infusion: the solve reads it again (rateAtDoseTime, durAtDoseTime)";
   const char *why = NULL;            // why an f() or a right-hand side has no derivative at a landing time
   rxAdjRecList(rx_solve *rx_, rx_solving_options *op_, rx_solving_options_ind *ind_, int nBase_,
                const rxAdjTanLay &L_) :
@@ -700,6 +705,7 @@ struct rxAdjRecList {
     rxAdjRec e; e.t = R[i].t; e.src = R[i].src; e.c = c; e.sw = sw; e.lag = sw > 0;
     if (sw > 0) e.win = (int)W.size() - 1;
     e.seq = (int)order.size();
+    if (sw > 0) W[e.win].from = e.seq;   // (it runs from this entry on, not from the record)
     order.push_back((int)R.size()); R.push_back(e);
     return order.back();
   }
@@ -768,8 +774,7 @@ struct rxAdjRecList {
     lagRows = lagRows || op->adjDlagOff >= 0;
     periods(log_);
     winOk = log->of == ind && !log->missed; copies = false;
-    bad = winOk ? NULL : log->missed == 2 ?
-      "a rate() or dur() that changes during its infusion: the solve reads it again (rateAtDoseTime, durAtDoseTime)" :
+    bad = winOk ? NULL : log->missed == 2 ? badReread :
       "the doses this solve applied were not recorded";
     nDose = n + ind->extraDoseN[0];
     rxMemAssign(adjointSweep, R, nDose, rxAdjRec());
@@ -939,6 +944,22 @@ struct rxAdjRecList {
     clock(eng, i, hist, tLand, tRead, c, [&] { return getAmt(ind, ind->id, c, 1.0, tRead, y.data()); },
           [&](const double *b) { return op->adjDfOff >= 0 ? b + op->adjDfOff : NULL; }, D);
   }
+  // whether a data record during modeled infusion w gives other derivatives of its rate() or dur(), differs(i, t): the
+  // solve reads it again there, also where the value is the same (adjRereadCheck())
+  template <class Fn> bool rereadMoves(const rxAdjTanWin &w, Fn &&differs) const {
+    if (w.per || (w.kind != rxTanModRate && w.kind != rxTanModDur) ||
+        !modeledRereadKind(rx, w.kind == rxTanModDur ? MODELED_DUR : MODELED_RATE) ||
+        (!(rx->needSort & needSortModeledVary) && op->ncov == 0)) return false;
+    for (int i = w.rec + 1; i < ind->n_all_times; ++i) {
+      if (!rereadDataRecord(ind, ind->ix[i])) continue;
+      const double t = ind->timeThread[ind->ix[i]];
+      const bool after = t > w.t1 || isSameTime(t, w.t1);
+      if (after && !rx->nonmem) return false;
+      if (differs(i, t)) return true;
+      if (after) return false;   // (nonmem: the record that ends the interval is read)
+    }
+    return false;
+  }
   template <class E> void readWin(E &eng, rxAdjTanWin &w, bool lagF) {
     std::vector<double> land, turn;
     if (lagF) {
@@ -960,8 +981,17 @@ struct rxAdjRecList {
     // (R and D are as the solve ran them: open())
     const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), 0);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
+    std::vector<double> own;
+    if (op->adjDrateOff >= 0) {
+      const double *b = rxAdjDrateRow(op, l, nBase, L.np, w.c, isDur);
+      rxMemAssign(adjointSweep, own, b, b + L.np);
+    }
     w.derivs(L, f, !turn.empty() ? turn.data() :
              op->adjDrateOff >= 0 ? rxAdjDrateRow(op, l, nBase, L.np, 0, isDur) : NULL);
+    if (!own.empty() && rereadMoves(w, [&](int i, double t) {
+          const double *b = rxAdjDrateRow(op, eng.tab(i, t, t, NULL, 1), nBase, L.np, w.c, isDur);
+          return !std::equal(own.begin(), own.end(), b);
+        })) why = badReread;
   }
   // the dF block of entry i, read at its record (its covariates and dose history; the sweep has moved past them)
   template <class E> void readDf(E &eng, rxAdjRec &r, int i) {

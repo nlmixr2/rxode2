@@ -3337,7 +3337,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     ssY0 = LSg[lsSsSeg].y0.data();
   } else if (_lsSsKind != 0 && !ssOpens) {
     for (int i = 0; i < ind->n_all_times; ++i) {
-      if (!isObs(getEvid(ind, ind->ix[i])) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+      if (i <= _lsSsIdx || !isObs(getEvid(ind, ind->ix[i])) ||
+          fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;   // (one before the dose does not have it)
       ssY0 = getSolve(i);
       ssAtLast = true;
       break;
@@ -3570,7 +3571,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       O.evAt = lsEventsAt(ti, i, out, -1, O.seg);
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8)
+      if (ssAtLast && !has8 && i > _lsSsIdx && fabs(ti - _lsSsT) < 1e-8)
         O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
     }
     return O;
@@ -5351,6 +5352,22 @@ struct rk4sSpHold {
     rxMemAssign(adjointSweep, snapRec, (size_t)n, 0);
     snapV.clear();
   }
+  // the companion at observation record rec, with the dose history of that record, not the final one
+  void evalAt(int rec, double t, const double *z) {
+    const int idx0 = ind->idx; ind->idx = rec;
+    std::vector<double> dEnd;
+    auto sr = std::lower_bound(snapRec.begin(), snapRec.begin() + nSnap, rec);
+    const bool haveD = sr != snapRec.begin() + nSnap && *sr == rec;
+    const size_t dl = lsAdjDoseLen(snapNc);
+    if (haveD) {
+      rxMemAssign(adjointSweep, dEnd, dl, 0.0);
+      lsAdjDoseGet(ind, snapNc, dEnd.data());
+      lsAdjDoseSet(ind, snapNc, &snapV[(size_t)(sr - snapRec.begin()) * dl]);
+    }
+    sp.eval(t, z, true);
+    if (haveD) lsAdjDoseSet(ind, snapNc, dEnd.data());
+    ind->idx = idx0;
+  }
   // the output gradients (rows 2 h2Nb + nOut ..): the covers and explicit terms of output seeds (rk4sSpCover)
   void covList() {
     const rk4sAdjSt &As = rk4sAdj();
@@ -5557,22 +5574,7 @@ void rk4sSpEval(void *p, double t, const double *y) { ((rk4sSpHold *)p)->sp.eval
 extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu, int fresh) {
   rk4sSpHold *h = rk4sSpCur;
   if (h == NULL) return 0;
-  if (fresh) {
-    const int idx0 = h->ind->idx; h->ind->idx = rec;
-    // the dose history of this record, not the final one
-    std::vector<double> dEnd;
-    auto sr = std::lower_bound(h->snapRec.begin(), h->snapRec.begin() + h->nSnap, rec);
-    const bool haveD = sr != h->snapRec.begin() + h->nSnap && *sr == rec;
-    const size_t dl = lsAdjDoseLen(h->snapNc);
-    if (haveD) {
-      rxMemAssign(adjointSweep, dEnd, dl, 0.0);
-      lsAdjDoseGet(h->ind, h->snapNc, dEnd.data());
-      lsAdjDoseSet(h->ind, h->snapNc, &h->snapV[(size_t)(sr - h->snapRec.begin()) * dl]);
-    }
-    h->sp.eval(t, z, true);
-    if (haveD) lsAdjDoseSet(h->ind, h->snapNc, dEnd.data());
-    h->ind->idx = idx0;
-  }
+  if (fresh) h->evalAt(rec, t, z);
   const double *H = h->sp.H2();
   for (const rk4sSpHold::Cov &c : h->cov) {
     if (seed[c.o] == 0.0) continue;   // a zero seed adds nothing (0 * a non-finite derivative would be NaN)
@@ -5719,7 +5721,8 @@ void rk4sPairOut::seeds(const std::vector<int> &obsI) {
     ind->idx = i;
     for (size_t k = 0; k < own.size(); ++k)
       rk4sSpCover(i, t, z, pc->seeds(k, o, nObs, nOut), &own[k][o * nB], mu[k].data(), k == 0);
-    const double *H = pc->row != NULL && As.h2NOut > 0 ? E.pairs->eval(t, z) : NULL;
+    const double *H = NULL;
+    if (pc->row != NULL && As.h2NOut > 0) { rk4sSpCur->evalAt(i, t, z); H = rk4sSpCur->sp.H2(); }
     for (size_t k = 0; H != NULL && k < nSet; ++k)
       E.pairs->out(z, H, pc->seeds(k, o, nObs, nOut), mu[k].data() + np);
   }

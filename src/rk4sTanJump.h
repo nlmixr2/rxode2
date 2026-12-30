@@ -75,7 +75,7 @@ struct rk4sTanEng : rk4sTan {
   ~rk4sTanEng() { rk4sOnOf = NULL; rk4sPairCur = NULL; }
   // false: there are none
   bool setPairs(rk4sPairs *p, const rk4s_rec *r, const rksTableau &T) {
-    pairs.reset(p); recM = r;
+    pairs.reset(p); recM = r; rosOn = p != NULL;
     if (p == NULL) return false;
     tabs.push_back({-1, T});
     for (int s = 0; s < nBase; ++s) onOf.push_back(p->own(s));
@@ -328,36 +328,41 @@ struct rk4sTanEng : rk4sTan {
     for (int s = 0; s < nBase; ++s) if (!rk4sIsOn(ind, s)) F[s] = 0.0;
   }
   // A Rosenbrock step has the derivative of J in its stages, which for the pair rows would be a third derivative of the
-  // model: int lam' D2f[W_a, W_b] dt over the step by Simpson's rule on the Hermite interpolants of the costate (l1 at
-  // its end, l0 at its start) and of the states, whose error is of the order of the step's own.  Q: the step is of
-  // that interval, with nRun of its infusions
-  void rosPair(const rk4s_rec &r, size_t n, const double *l1, const double *l0, std::vector<double> &mu,
-               const rxAdjPer *Q = NULL, int nRun = 0) {
+  // model: D2f[W_a, W_b] is an input of the step instead, the quadratic through its values at the start, the middle and
+  // the end, with the weights that the stages gave them (rosStage(), which stay bounded in a stiff step).  Q: the step
+  // is of that interval, with nRun of its infusions
+  void rosPair(const rk4s_rec &r, size_t n, std::vector<double> &mu, const rxAdjPer *Q = NULL, int nRun = 0) {
     const rksTableau &T = tableau(r, n);
-    if (!T.rosenbrock) return;
+    if (!T.rosenbrock || rosV.empty()) return;
     const double h = r.h[n], t0 = r.t0[n], *k = r.composite ? &r.k[r.kOff[n]] : &r.k[(n * T.s) * (size_t)nBase];
     const StepAt at(*this, r, n, t0);
-    std::vector<double> z[3], f[2], g[2], l(nBase);
     const double *y0 = stageState(r, n, 0, T.s, nBase);
-    rxMemAssign(adjointSweep, z[0], y0, y0 + nBase); z[1] = z[0]; z[2] = z[0];
-    for (int i = 0; i < T.s; ++i) for (int s = 0; s < nBase; ++s) z[1][s] += T.b[i] * k[(size_t)i * nBase + s];
-    for (int e = 0; e < 2; ++e) {
-      const double t = rksStageT(T, ind, t0, e, h);
-      rates(n, t, z[e], Q, nRun, f[e]);
-      const double *H = pairs->eval(t, z[e].data()), *m = masked(e == 0 ? l0 : l1);
-      pairs->quad(z[e].data(), H, m, h / 6.0, mu.data() + np);
-      rxMemAssign(adjointSweep, g[e], nBase, 0.0);
-      pairs->jt(m, g[e].data());
-    }
-    for (int s = 0; s < nBase; ++s) {   // (lam' = -J'lam)
-      z[2][s] = 0.5 * (z[0][s] + z[1][s]) + h / 8.0 * (f[0][s] - f[1][s]);
-      l[s] = 0.5 * (l0[s] + l1[s]) - h / 8.0 * (g[0][s] - g[1][s]);
-    }
-    pairs->quad(z[2].data(), pairs->eval(t0 + 0.5 * h, z[2].data()), masked(l.data()), 4.0 * h / 6.0, mu.data() + np);
+    std::vector<double> y1(y0, y0 + nBase), ym(nBase);
+    for (int i = 0; i < T.s; ++i) for (int s = 0; s < nBase; ++s) y1[s] += T.b[i] * k[(size_t)i * nBase + s];
+    rosMid(n, T, t0, h, k, y0, y1, Q, nRun, ym);
+    const double *z[3] = {y0, ym.data(), y1.data()}, x[3] = {rksStageT(T, ind, t0, 0, h), t0 + 0.5 * h,
+      rksStageT(T, ind, t0, 1, h)};
+    for (int e = 0; e < 3; ++e)
+      pairs->quad(z[e], pairs->eval(x[e], z[e]), masked(&rosV[(size_t)e * nBase]), 1.0, mu.data() + np);
+    std::fill(rosV.begin(), rosV.end(), 0.0);
   }
-  void ros(size_t n, const double *l1, const double *l0, std::vector<double> &mu) override {
-    if (pairs != NULL) rosPair(*recM, n, l1, l0, mu);
+  // the state in the middle of that step: ros4's own dense output, else the Hermite interpolant
+  void rosMid(size_t n, const rksTableau &T, double t0, double h, const double *k, const double *y0,
+              const std::vector<double> &y1, const rxAdjPer *Q, int nRun, std::vector<double> &ym) {
+    for (int s = 0; s < nBase; ++s) ym[s] = 0.5 * (y0[s] + y1[s]);
+    if (T.plain) {   // (Hairer & Wanner's d2 + d3 / 2)
+      static const double d[5] = {0.1012623508344586e+02 - 0.5 * 0.6762803392801253e+00,
+        -0.7487995877610167e+01 + 0.5 * 0.6087714651680015e+01, -0.3480091861555747e+02 + 0.5 * 0.1643084320892478e+02,
+        -0.7992771707568823e+01 + 0.5 * 0.2476722511418386e+02, 0.1025137723295662e+01 - 0.5 * 0.6594389125716872e+01};
+      for (int i = 0; i < 5; ++i) for (int s = 0; s < nBase; ++s) ym[s] += 0.25 * d[i] * k[(size_t)i * nBase + s];
+      return;
+    }
+    std::vector<double> f[2];
+    rates(n, rksStageT(T, ind, t0, 0, h), std::vector<double>(y0, y0 + nBase), Q, nRun, f[0]);
+    rates(n, rksStageT(T, ind, t0, 1, h), y1, Q, nRun, f[1]);
+    for (int s = 0; s < nBase; ++s) ym[s] += h / 8.0 * (f[0][s] - f[1][s]);
   }
+  void ros(size_t n, std::vector<double> &mu) override { if (pairs != NULL) rosPair(*recM, n, mu); }
   // the constant steady state y with the costate w = J^-T lam
   void constPair(const rk4s_rec &r, const double *y, const double *w, std::vector<double> &mu) {
     const rk4sNewindScope _ni(ind, r);
@@ -547,7 +552,7 @@ static void rk4sPairIni(int r, const double *lam, double *mu, const std::vector<
   if (rk4sPairCur == NULL) return;
   rk4sTanEng &E = *rk4sPairCur;
   rx_solving_options_ind *ind = E.ind;
-  const int want = r >= 0 ? r : rk4sResetsTo(ind, ind->n_all_times, getAllTimes(ind, 0));
+  const int want = r >= 0 ? r : 0;
   auto add = [&](int k, const rk4sIniScope &at) {
     if (k != want) return;
     const std::vector<double> y(E.rec.empty() || E.rec[0].y.empty() ? std::vector<double>(E.nBase, 0.0) : E.rec[0].y);

@@ -286,3 +286,41 @@ rxTest({
     }
   })
 })
+rxTest({
+  test_that("second-order terms of a steady-state dose under equations that read the time since it", {
+    .one <- function(line, rate) {
+      .m <- rxode2(
+        paste0("d/dt(A) = -0.1*(1 + 0.1*tad0()^2)*A\n", line),
+        calcSens = "p",
+        calcSens2 = "p"
+      )
+      .e <- data.frame(time = c(10, 10.5, 11.5, 13, 15), evid = c(1, 0, 0, 0, 0), amt = c(100, 0, 0, 0, 0))
+      .e$rate <- c(rate, 0, 0, 0, 0)
+      .e$ii <- c(6, 0, 0, 0, 0)
+      .e$ss <- c(1, 0, 0, 0, 0)
+      .s <- function(p) {
+        as.data.frame(rxSolve(.m, c(p = p), .e, atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12))
+      }
+      .d <- function(h) (.s(0.1 + h)$rx__sens_A_BY_p__ - .s(0.1 - h)$rx__sens_A_BY_p__) / (2 * h)
+      expect_equal(.s(0.1)$rx__sens_A_BY_p_BY_p__, (4 * .d(1e-3) - .d(2e-3)) / 3, tolerance = 1e-6, info = line)
+    }
+    .one("dur(A) = 2*exp(p)", -2)
+    .one("rate(A) = 40*exp(p)", -1)
+    .one("dur(A) = 2*exp(p)\nalag(A) = 0.7", -2)
+  })
+
+  test_that("a third-order term of a lag whose lower derivatives are 0 at a steady-state dose", {
+    .m <- rxode2(
+      "d/dt(A) = -0.3*A\nalag(A) = 1 + p^3",
+      calcSens = "p",
+      calcSens2 = "p",
+      calcSens3 = "p"
+    )
+    .e <- data.frame(time = c(0, 2, 3.5, 5), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0))
+    .e$ii <- c(6, 0, 0, 0)
+    .e$ss <- c(1, 0, 0, 0)
+    .s <- as.data.frame(rxSolve(.m, c(p = 0), .e, atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12))
+    # A(t - alag): d3 A / dp3 = -6 dA/dt
+    expect_equal(.s$rx__sens_A_BY_p_BY_p_BY_p__, 6 * 0.3 * .s$A, tolerance = 1e-6)
+  })
+})

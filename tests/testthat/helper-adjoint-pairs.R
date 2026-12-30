@@ -247,6 +247,15 @@
       0
     )
   }
+  # the dose rows d with observations of central between them
+  .doseObs <- function(d, obs = c(1, 2.7, 4, 6.3, 7.7)) {
+    .o <- d[rep(1L, length(obs)), ]
+    .o$time <- obs
+    .o[setdiff(names(d), c("time", "cmt"))] <- 0
+    .o$cmt <- "central"
+    .r <- rbind(d, .o)
+    .r[order(.r$time), ]
+  }
   .expectPairs <- function(r, tolerance = 1e-8) {
     for (k in seq_along(r$pair)) {
       expect_true(all(is.finite(r$pair[[k]])))
