@@ -10,9 +10,24 @@
 
 ## Internal
 
+- The walk that counts a solve's output rows runs on the solve's threads.  The
+  running total is still taken in subject order, so the count does not depend on
+  the thread count.
+
 - `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9002); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
 
 ## New features
+
+- `rxSolve()` keeps the translation of an event table and reuses it when the
+  table, the model and the flags of the translation repeat, instead of
+  translating on every call.  A repeated solve of the same table is a few
+  percent faster, more as the table grows (about 10% at 8000 records); a solve
+  whose time is in the solver is unchanged.  Tables of more than 10,000
+  records, `rxEt` objects, already translated tables and any translation that
+  warns are not kept, and `options(rxode2.etTransCache = FALSE)` turns the
+  cache off.  The cache holds at most four tables and their translations for
+  the life of the session (a few MB at the largest table it keeps), which
+  `rxMemoryEstimate()` does not count.
 
 - `rxSolve(..., returnType = "matrix")` fills the matrix from the solved
   columns directly instead of converting each one into a vector first.  It no
