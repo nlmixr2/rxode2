@@ -315,12 +315,14 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     return(FALSE)
   }
   for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
-    if (any(dat[[.col]] %in% c(-1, -2))) {
+    # unclass(): an rxRateDur or rxEvid column matches as text
+    if (any(unclass(dat[[.col]]) %in% c(-1, -2))) {
       return(TRUE)
     }
   }
-  .evid <- dat[["evid"]]
-  any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
+  .evid <- unclass(dat[["evid"]])
+  is.numeric(.evid) &&
+    any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
 }
 
 #' Whether a model splits a bolus into a modeled infusion
@@ -333,7 +335,7 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     return(FALSE)
   }
   .mv <- rxModelVars(model)
-  length(.mv[["splitInfusionBolus"]]) + length(.mv[["splitBolusInfusion"]]) > 0L
+  any(c(.mv[["splitInfusionBolus"]], .mv[["splitBolusInfusion"]]) > 0)
 }
 
 #' Own dose and time records a solve allocates
@@ -849,7 +851,7 @@ rxMemoryEstimate <- function(
     nsim,
     !is.null(.ci) && .ci$nSub > 1L,
     # the solve layout holds a group once: every subject's records, and those rxSolve() adds
-    .nallTotal + .nsubPerSim * (1 + max(0, .solveMaxAllTimes - .maxAllTimes)),
+    .nallTotal + .nsubPerSim * (1 + max(0, .solveMaxAllTimes - max(0, .maxAllTimes))),
     .rxMemSplitsModeled(model)
   )
   if (.own >= 0) {

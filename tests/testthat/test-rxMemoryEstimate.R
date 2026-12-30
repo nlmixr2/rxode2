@@ -501,6 +501,13 @@ rxTest({
                       d/dt(bol) = -0.1 * bol")
     .ev <- et(amt = 100, cmt = "src") |> et(1:5) |> et(id = 1:4)
     expect_equal(as.numeric(rxMemoryEstimate(.ev, model = .split)$gall_timesS), 2 * (24 + 4) * 8)
+    # no records at all
+    .none <- .rxMemOwnRecords(as.data.frame(.ev)[0, ], FALSE, 1, FALSE, 0, TRUE)
+    expect_equal(.none, 0)
+    expect_no_error(suppressWarnings(rxMemoryEstimate(as.data.frame(.ev)[0, ], model = .split)))
+    # classed rate and evid columns
+    expect_true(.rxMemHasModeledDose(data.frame(evid = 1, rate = rxRateDur(-1))))
+    expect_true(.rxMemHasModeledDose(data.frame(evid = rxEvid(90101))))
     # one subject shares nothing in the first simulation
     .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
     expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
