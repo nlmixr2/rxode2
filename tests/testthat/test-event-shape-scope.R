@@ -427,5 +427,11 @@ rxTest({
     expect_false(isTRUE(all.equal(.on, .off)))
     expect_equal(.Call(.sh$dll$shapethr, .bA), 1L)
     expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mA)$trans), .on)
+    # restored and saved again
+    .rxEventSensShapeRestore(.bA)
+    .bA2 <- .rxEventSensShapeSave()
+    rxEventSensDeactivate()
+    expect_equal(.Call(.sh$dll$shapethr, .bA2), 1L)
+    expect_equal(.Call(.sh$dll$shapesh, rxModelVars(.mA)$trans), .on)
   })
 })

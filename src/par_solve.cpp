@@ -1850,6 +1850,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   char nm[300];
   dydtEs = (t_dydt) R_GetCCallable(lib, s_dydt);
   _rxEsOwner = dydtEs;
+  _rxEsG.es_jacSrc = NULL;
   calcJacEs = (t_calc_jac) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 4)));
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
@@ -1943,7 +1944,8 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   rxEsShape s = _rxEsG;
   s.magic = RX_ES_SHAPE_MAGIC;
   s.size = (int) sizeof(rxEsShape);
-  s.es_jacSrc = (_rxEsG.es_dydtEs == dydt_global) ? rxJacSrcDydt : NULL;
+  // a restored shape keeps the source it was saved with
+  if (rxJacSrcDydt != NULL && _rxEsG.es_dydtEs == dydt_global) s.es_jacSrc = rxJacSrcDydt;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -2580,6 +2582,7 @@ void rxUpdateFuns(SEXP trans){
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt_global;
+    _rxEsG.es_jacSrc = NULL;
     calcJacEs = calc_jac;
     // the pruned jump layout follows a registered bound model; an unregistered
     // one (e.g. the Jacobian variant an implicit method swaps in) keeps the
