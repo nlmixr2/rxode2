@@ -31,4 +31,20 @@ rxTest({
       rxSolve(m, NULL, d0, method = "rk4", tieOrder = "data")$a
     )
   })
+
+  test_that("two lagged doses at one time keep a record each at their data time", {
+    m <- rxode2("
+      alag(a) <- 1
+      prevwt <- lag(wt)
+      d/dt(a) <- -0.1*a
+    ")
+    d <- data.frame(
+      time = c(0, 1, 1, 1.5, 3), evid = c(0, 1, 1, 0, 0),
+      amt = c(0, 10, 20, 0, 0), wt = c(10, 20, 30, 40, 50)
+    )
+    expect_equal(rxSolve(m, NULL, d, addlKeepsCov = FALSE, tieOrder = "data")$prevwt, c(NA, 30, 40))
+    # and a translated table is not given more records
+    x <- etTrans(d, m, addlKeepsCov = FALSE)
+    expect_equal(nrow(etTrans(as.data.frame(x), m, addlKeepsCov = FALSE)), nrow(x))
+  })
 })

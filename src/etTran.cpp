@@ -2456,6 +2456,18 @@ static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
   return oldAdded == newAdded ? !oldHasCov : oldAdded;
 }
 
+// Can input row `row` share the record that stands for row `old` (-1: none) at
+// its data time, taking it over when it should?  A data record replaces an added
+// one, never the other way around.  With a lag() of a covariate or of time
+// (inAdded) two data rows keep a record each, as without a lag
+template <class HasCov>
+static bool etTransKnotShared(int &old, int row, const std::vector<char> &inAdded, HasCov hasCov) {
+  if (row < 0 || row == old) return true;
+  if (old >= 0 && !inAdded.empty() && !inAdded[old]) return inAdded[row] != 0;
+  if (old < 0 || etTransKnotTakes(inAdded, row, old, hasCov(old))) old = row;
+  return true;
+}
+
 // lag()/lead() of a covariate or of time count one record per input row: for a
 // model that reads one, the attribute "rxNotData" lists the other rows of the
 // table.  "rxAddedRows" does so for rxEtTransAsDataFrame_(): there a lagged dose
@@ -3202,15 +3214,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto addKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
-    if (it != knotRow.end()) {
-      // a data record replaces an added one, never the other way around
-      int old = idxInput[it->second];
-      if (row >= 0 &&
-          (old < 0 || etTransKnotTakes(inAdded, row, old, rowHasCovData(old)))) {
-        idxInput[it->second] = row;
-      }
-      return;
-    }
+    if (it != knotRow.end() && etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData)) return;
     knotRow[key] = (int)idxInput.size();
     id.push_back(kid);
     evid.push_back(8);
