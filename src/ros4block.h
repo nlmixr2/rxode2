@@ -195,13 +195,11 @@ public:
 
 private:
   // df/dt for a model whose d/dt() can depend on time: a forward difference
-  // in t from f(t, x), already in m_dxdt, using m_dxdtnew as scratch; the
-  // step in t is libode's ode_dfdt_() one, sqrt(DBL_EPSILON)*max(|t|, 1)
+  // in t from f(t, x), already in m_dxdt, using m_dxdtnew as scratch (rxFtTime1())
   template <class DerivFunc>
   void dfdtFd(DerivFunc &deriv_func, rx_solving_options_ind *ind, const state_type &x,
               time_type t, size_t n) {
-    volatile double t1 = t + std::sqrt(DBL_EPSILON) * (std::fabs(t) > 1.0 ? std::fabs(t) : 1.0);
-    double h = t1 - t;
+    const double t1 = rxFtTime1(t), h = t1 - t;
     deriv_func(x, m_dxdtnew, t1);
     for (size_t i = 0; i < n; ++i) m_dfdt[i] = (m_dxdtnew[i] - m_dxdt[i]) / h;
     if (ind->err != 0)

@@ -273,25 +273,21 @@ struct rk4sLaneScr {
   std::vector<char> act;
   std::vector<double> lamP; std::vector<const double *> lamQ;   // the costates in the layout's order
 };
-static const double rk4sLaneTol = 1e-14;   // proportional: max |v - c ref| <= tol max |v|
+static const double rk4sLaneTol = 1e-14;   // proportional: |v_j - c ref_j| <= tol |v_j| in every component
 // the lanes of the active flags act (S x nb, block 0 of an active set is on): setOf, classes and members filled; the
 // number of lanes returned, A the number of active sets
 // the class of the vector v of block r of set k among the classes so far (a new one when none fits): its factor in c
 static inline int rk4sLaneClass(int n, int r, int k, const double *v, const double *const *lamS, rk4sLaneScr &w,
                                 double &c) {
-  double vmax = 0.0;
-  for (int j = 0; j < n; ++j) vmax = std::max(vmax, std::fabs(v[j]));
   for (int q = 0; q < (int)w.clsSet.size(); ++q) {
     if (!(w.clsNorm[q] > 0.0)) continue;   // (a zero or underflowed reference norm gives no factor)
     const double *ref = lamS[w.clsSet[q]] + (size_t)w.clsBlk[q] * n;
-    double d = 0.0, dev = 0.0;
+    double d = 0.0;
     for (int j = 0; j < n; ++j) d += v[j] * ref[j];
     const double cq = d / w.clsNorm[q];
-    for (int j = 0; j < n; ++j) {   // (a NaN stays in dev)
-      const double e = std::fabs(v[j] - cq * ref[j]);
-      if (!(e <= dev)) dev = e;
-    }
-    if (dev <= rk4sLaneTol * vmax) { c = cq; return q; }
+    int j = 0;   // (a small component beside a large one counts as much; a NaN fails)
+    while (j < n && std::fabs(v[j] - cq * ref[j]) <= rk4sLaneTol * std::fabs(v[j])) ++j;
+    if (j == n) { c = cq; return q; }
   }
   double d = 0.0;
   for (int j = 0; j < n; ++j) d += v[j] * v[j];
