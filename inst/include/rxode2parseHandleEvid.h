@@ -140,11 +140,11 @@ static inline int getInfusionMateDoseNumber(rx_solving_options_ind *ind, int l) 
 // alone, so the scan still reaches it and still reports the corrupt table.
 // Doses pushed while solving are not covered (the table ends at
 // n_all_times_orig), and those keep the scans.
-static inline void rxFillInfusionPairs(rx_solving_options_ind *ind) {
-  if (ind == NULL || ind->infPair == NULL || ind->ndoses <= 0 ||
-      ind->n_all_times_orig <= 0) return;
-  int keyEvid[RX_INF_PAIR_KEYS];
-  double keyAmt[RX_INF_PAIR_KEYS];
+// Collect the distinct (evid, |amt|) infusion rates of the subject into
+// keyEvid/keyAmt; returns the count, or -1 when there are more than
+// RX_INF_PAIR_KEYS.
+static inline int rxInfPairKeys(rx_solving_options_ind *ind, int *keyEvid,
+                                double *keyAmt) {
   int nKey = 0;
   for (int j = 0; j < ind->ndoses; j++) {
     int r = ind->idose[j];
@@ -162,34 +162,50 @@ static inline void rxFillInfusionPairs(rx_solving_options_ind *ind) {
       if (keyEvid[k] == evid && keyAmt[k] == a) { seen = 1; break; }
     }
     if (seen) continue;
-    if (nKey == RX_INF_PAIR_KEYS) return;
+    if (nKey == RX_INF_PAIR_KEYS) return -1;
     keyEvid[nKey] = evid;
     keyAmt[nKey] = a;
     nKey++;
   }
-  for (int k = 0; k < nKey; k++) {
-    int sj = 0;   // the dose the start cursor has reached
-    for (int j = 0; j < ind->ndoses; j++) {
-      int r = ind->idose[j];
-      if (r < 0 || r >= ind->n_all_times_orig) continue;
-      if (getEvid(ind, r) != keyEvid[k] || getDose(ind, r) != -keyAmt[k]) continue;
-      // the stop's own start: this rate's next start that no earlier stop took
-      int sr = -1;
-      for (; sj < ind->ndoses; sj++) {
-        int c = ind->idose[sj];
-        if (c < 0 || c >= ind->n_all_times_orig) continue;
-        if (getEvid(ind, c) == keyEvid[k] && getDose(ind, c) == keyAmt[k]) {
-          sr = c;
-          sj++;
-          break;
-        }
-      }
-      if (sr < 0) break;    // no start left for this stop: the scan reports it
-      if (ind->infPair[sr] == 0 && ind->infPair[r] == 0) {
-        ind->infPair[sr] = r - sr;
-        ind->infPair[r] = sr - r;
+  return nKey;
+}
+
+// Pair the starts and stops of one infusion rate (evid, amt) in dose order.
+static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
+                                 double amt) {
+  int sj = 0;   // the dose the start cursor has reached
+  for (int j = 0; j < ind->ndoses; j++) {
+    int r = ind->idose[j];
+    if (r < 0 || r >= ind->n_all_times_orig) continue;
+    if (getEvid(ind, r) != evid || getDose(ind, r) != -amt) continue;
+    // the stop's own start: this rate's next start that no earlier stop took
+    int sr = -1;
+    for (; sj < ind->ndoses; sj++) {
+      int c = ind->idose[sj];
+      if (c < 0 || c >= ind->n_all_times_orig) continue;
+      if (getEvid(ind, c) == evid && getDose(ind, c) == amt) {
+        sr = c;
+        sj++;
+        break;
       }
     }
+    if (sr < 0) break;    // no start left for this stop: the scan reports it
+    if (ind->infPair[sr] == 0 && ind->infPair[r] == 0) {
+      ind->infPair[sr] = r - sr;
+      ind->infPair[r] = sr - r;
+    }
+  }
+}
+
+static inline void rxFillInfusionPairs(rx_solving_options_ind *ind) {
+  if (ind == NULL || ind->infPair == NULL || ind->ndoses <= 0 ||
+      ind->n_all_times_orig <= 0) return;
+  int keyEvid[RX_INF_PAIR_KEYS];
+  double keyAmt[RX_INF_PAIR_KEYS];
+  int nKey = rxInfPairKeys(ind, keyEvid, keyAmt);
+  if (nKey < 0) return;
+  for (int k = 0; k < nKey; k++) {
+    rxInfPairRate(ind, keyEvid[k], keyAmt[k]);
   }
 }
 
