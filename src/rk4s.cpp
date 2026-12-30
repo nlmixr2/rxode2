@@ -8431,8 +8431,10 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
 // stage states (nRec) + the frozen J for the backward transpose.
 // df/dt of a non-autonomous Rosenbrock step: a difference in t with rxRosenbrock4's step d, taken
 // just inside the step (t + d, t + 2d) so a covariate value that jumps at the step start (a record
-// or dose there) does not enter it; the transpose differentiates F_X / F_p over the same times
-static inline void rksFtTimes(double t, double *t1, double *t2) {
+// or dose there) does not enter it; the transpose differentiates F_X / F_p over the same times.  Steps taken by ros4
+// itself are transposed over ros4's times
+static inline void rksFtTimes(double t, double *t1, double *t2, bool ros4Fwd = false) {
+  if (ros4Fwd) { *t1 = t; *t2 = rxFtTime1(t); return; }   // the steps are ros4's own: its difference
   double d = std::sqrt(DBL_EPSILON) * (std::fabs(t) > 1.0 ? std::fabs(t) : 1.0);
   volatile double a = t + d, b = t + 2.0 * d;
   *t1 = a; *t2 = b;
@@ -8714,7 +8716,7 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rk4sDsDydt = prev; rk4sDsRec = prevRec; rk4sDsNq = prevNq;
     return;
   }
-  if (T.plain && !ind->delayHistOn && xout != xp)
+  if (T.plain && xout != xp)
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
@@ -8883,8 +8885,9 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
 static inline void rksFtJac(int cSub, double t0, const double *y0, int nBase, int np, int fxOff, int fpOff,
                             double *Ascratch, int eff, rx_solving_options_ind *ind, double *ftx, double *ftp,
                             rxAdjHeapVec &work,     // work: the caller's, reused across steps
+                            bool ros4Fwd,
                             const rk4s_rec *cx = NULL, size_t cxn = 0) {   // cx: the step's record state
-  double t1, t2; rksFtTimes(t0, &t1, &t2);
+  double t1, t2; rksFtTimes(t0, &t1, &t2, ros4Fwd && !ind->delayHistOn);
   size_t nx = (size_t)nBase * nBase;
   if (work.size() < nx + (size_t)nBase * np) rxAdjResize(work, nx + (size_t)nBase * np);
   double *fx2 = work.data(), *fp2 = fx2 + nx;
@@ -9732,7 +9735,7 @@ struct rk4sSsIc {
       }
       if (!P.Ftx.empty())
         rksFtJac(cSub, R->t0[n], &R->a[(n*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind,
-                 &P.Ftx[n*nfx], &P.Ftp[n*nfp], ftWork);
+                 &P.Ftx[n*nfx], &P.Ftp[n*nfp], ftWork, Tss.plain);
       if (P.rosen) {
         double invhg = 1.0/(h*Tss.gamma); const double *Jn = &R->J[n*nfx];
         double *Wn = &P.Wf[n*nfx]; int *pn = &P.pivf[n*nBase];
@@ -10347,7 +10350,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   for (size_t n = 0; n < nStep; ++n) if (ftAt(n)) {
     rxAdjCovStepScope _cs(rec.t0[n], rec.h[n]);
     rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, &Ftx[n*nfx],
-             &Ftp[n*nfp], ftWork, &rec, n);
+             &Ftp[n*nfp], ftWork, T.plain, &rec, n);
   }
   // dJ/dtheta and dJ/dy are mostly literal zeros in the generated model (all of dJ/dy for a model linear in
   // its states): keep the entries that are nonzero at some step (zero at every step contributes exactly 0)
@@ -10863,7 +10866,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     }
     if (Tm.rosenbrock && rksHasFt(Tm)) {
       rxAdjResize(P.Ftx, nfx); rxAdjResize(P.Ftp, nfp);
-      rksFtJac(cSub, rec.t0[nn], &rec.a[P.aOff], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, P.Ftx.data(), P.Ftp.data(), ftWork, &rec, nn);
+      rksFtJac(cSub, rec.t0[nn], &rec.a[P.aOff], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, P.Ftx.data(),
+               P.Ftp.data(), ftWork, Tm.plain, &rec, nn);
     }
     if (Tm.rosenbrock) {
       P.Wlu.resize(nfx); P.piv.resize(n);

@@ -24,4 +24,10 @@ rxTest({
     .r <- rxSolve(.m, c(p = 1), et(c(0, 1)), method = "ros4", hmax = 0.001, atol = 1e-9, rtol = 1e-9)
     expect_equal(.r$x[2], .ref, tolerance = 1e-6)
   })
+
+  test_that("ros4s differentiates the df/dt difference ros4 takes", {
+    # a switch at the start: the difference at time 0 is part of the step
+    .a <- .grad("d/dt(x) = p*(t>0)", c(0, 1e-4), 0, "ros4s", tol = 1e-8)
+    expect_equal(.a$rx__sens_x_BY_p__[2], 1e-4, tolerance = 1e-3)
+  })
 })
