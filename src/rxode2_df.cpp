@@ -153,6 +153,11 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
   int cur = ind->ix[i];
   if (isInfusionUnpaired(ind, cur)) return -1;
   int mate = getInfusionMateRecord(ind, cur);
+  // only a record AFTER this one can stop the infusion it starts, the same
+  // guard the other readers of the pairing apply.  The walk reaches this with
+  // a stop record of its own when a modeled alag() moves a later dose past it,
+  // and the pairing then answers with that stop's start, which is earlier.
+  if (mate != -1 && mate <= cur) mate = -1;
   if (mate != -1) {
 #pragma omp atomic write
     *dullRate = 0;

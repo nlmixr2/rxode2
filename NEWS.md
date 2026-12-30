@@ -782,11 +782,17 @@
   paired up front, per subject, so each is one read where the scans walked
   every dose of the subject for every infusion record; `etTrans()`'s own
   pairing of the infusions those scans would pair wrongly (#1348) stands.  One
-  subject with 4000 data-table infusions solves in 0.006 s rather than 0.190 s,
+  subject with 4000 data-table infusions solves in 0.007 s rather than 0.184 s,
   and the time now grows with the number of infusions rather than its square.
   Modeled rate and duration infusions (`rate = -1`, `rate = -2`), and any model
   that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...), keep the
   scans.
+
+- `rxSolve(addDosing = TRUE, subsetNonmem = FALSE)` now reports `amt` and
+  `rate` of `0` for the stop record of two overlapping same-rate infusions
+  (the pairing of #1348), where it reported the negated rate before.  That is
+  what it already reported for the same record in data whose infusions
+  `etTrans()` does not pair, so the two agree now.
 
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its

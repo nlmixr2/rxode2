@@ -138,7 +138,8 @@ static inline int getInfusionMateDoseNumber(rx_solving_options_ind *ind, int l) 
 // infusions the scans would pair wrongly (nlmixr2/rxode2#1348) and its
 // RX_INF_UNPAIRED marks both stand.  A stop with no start of its own is left
 // alone, so the scan still reaches it and still reports the corrupt table.
-// Doses pushed while solving are not covered (the table ends at
+// A stop preceding its rate's first start is skipped, because both scans skip
+// it too.  Doses pushed while solving are not covered (the table ends at
 // n_all_times_orig), and those keep the scans.
 // Collect the distinct (evid, |amt|) infusion rates of the subject into
 // keyEvid/keyAmt; returns the count, or -1 when there are more than
@@ -173,8 +174,19 @@ static inline int rxInfPairKeys(rx_solving_options_ind *ind, int *keyEvid,
 // Pair the starts and stops of one infusion rate (evid, amt) in dose order.
 static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
                                  double amt) {
-  int sj = 0;   // the dose the start cursor has reached
+  // the scans look for a stop only after this rate's first start
+  int j0 = -1;
   for (int j = 0; j < ind->ndoses; j++) {
+    int c = ind->idose[j];
+    if (c < 0 || c >= ind->n_all_times_orig) continue;
+    if (getEvid(ind, c) == evid && getDose(ind, c) == amt) {
+      j0 = j;
+      break;
+    }
+  }
+  if (j0 < 0) return;   // this rate never starts: every stop is the scan's
+  int sj = j0;  // the dose the start cursor has reached
+  for (int j = j0; j < ind->ndoses; j++) {
     int r = ind->idose[j];
     if (r < 0 || r >= ind->n_all_times_orig) continue;
     if (getEvid(ind, r) != evid || getDose(ind, r) != -amt) continue;
@@ -190,7 +202,7 @@ static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
       }
     }
     if (sr < 0) break;    // no start left for this stop: the scan reports it
-    if (ind->infPair[sr] == 0 && ind->infPair[r] == 0) {
+    if (r > sr && ind->infPair[sr] == 0 && ind->infPair[r] == 0) {
       ind->infPair[sr] = r - sr;
       ind->infPair[r] = sr - r;
     }

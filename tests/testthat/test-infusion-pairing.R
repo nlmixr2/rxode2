@@ -187,4 +187,74 @@ rxTest({
     .last <- vapply(split(.s$amount, .s$id), function(.a) .a[length(.a)], numeric(1))
     expect_equal(unname(.last), rep(3000, 25), tolerance = 1e-8)
   })
+
+  test_that("the reported amt and dur of an infusion stop record do not move", {
+    # a modeled alag() moves a later bolus past an infusion's stop, which
+    # desyncs rxDfWalkNmAmt()'s dose counter from the record walk, so
+    # rxDfInfusionStop() is reached with a stop record of its own.  It must
+    # keep answering as it does without the pairing table.
+    .m <- rxode2({
+      d/dt(cent) <- 0
+      d/dt(peri) <- 0
+      alag(cent) <- 1.6
+    })
+    .d <- data.frame(
+      id = 1L,
+      time = c(0, 21.8, 22.9, 45),
+      amt = c(NA, 100, 50, NA),
+      dur = c(NA, 2, 0, NA),
+      evid = c(0L, 1L, 1L, 0L),
+      cmt = c(1L, 2L, 1L, 1L)
+    )
+    .s <- rxSolve(.m, c(), .d, addDosing = TRUE, subsetNonmem = FALSE)
+    expect_equal(.s$time, c(0, 21.8, 23.8, 24.5, 45))
+    expect_equal(.s$amt, c(NA, 100, 0, -50, NA))
+    expect_equal(.s$dur, c(NA, 2, 0, NA, NA))
+  })
+
+  test_that("a subject with more than 32 distinct rates still pairs correctly", {
+    # past RX_INF_PAIR_KEYS the fill writes nothing and the scans do it all
+    .m <- rxode2({
+      d/dt(cent) <- -cl * cent
+      amount <- cent
+    })
+    .rate <- seq(10, by = 3, length.out = 40)
+    .d <- data.frame(
+      id = 1L,
+      time = seq(0, by = 5, length.out = 40),
+      amt = .rate * 2,
+      rate = .rate,
+      evid = 1L,
+      cmt = "cent"
+    )
+    .o <- data.frame(
+      id = 1L,
+      time = c(0.5, 1000),
+      amt = NA_real_,
+      rate = NA_real_,
+      evid = 0L,
+      cmt = "cent"
+    )
+    .ev <- rbind(.d, .o)
+    .ev <- .ev[order(.ev$time), ]
+    .s <- rxSolve(.m, c(cl = 0), .ev, cores = 1L)
+    expect_equal(.s$amount[nrow(.s)], sum(.rate * 2))
+  })
+
+  test_that("a pushed infusion reports what it reported before", {
+    # a model that pushes doses is left to the scans, so every reported
+    # column keeps its value, the negative duration of the data infusion
+    # at t = 1 included -- this branch deliberately does not change it.
+    .m <- rxode2({
+      d/dt(central) <- 0
+      cp <- central
+      if (t < 1e-8) {
+        infuseDur(25, 0.5, central, 2, 1, 0)
+      }
+    })
+    .ev <- et(amt = 100, dur = 2, time = 1, cmt = "central") |> et(c(0, 6))
+    .s <- rxSolve(.m, .ev, addDosing = TRUE, subsetNonmem = FALSE)
+    expect_equal(.s$dur, c(NA, 3, NA, -0.5, NA, 0, NA, NA))
+    expect_equal(.s$amt, c(NA, 150, NA, -25, NA, 0, NA, NA))
+  })
 })
