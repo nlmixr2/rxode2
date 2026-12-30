@@ -2050,6 +2050,21 @@ static inline void etTransModeledCheckSplit(etTransModeledCheck& chk,
   }
 }
 
+// Add one chunk's counts to another's, for a table translated in chunks.
+static inline void etTransModeledCheckMerge(etTransModeledCheck& chk,
+                                            const etTransModeledCheck& add) {
+  for (std::map<int, int>::const_iterator it = add.notRequested.begin();
+       it != add.notRequested.end(); ++it) chk.notRequested[it->first] += it->second;
+  for (std::map<int, int>::const_iterator it = add.rateMissing.begin();
+       it != add.rateMissing.end(); ++it) chk.rateMissing[it->first] += it->second;
+  for (std::map<int, int>::const_iterator it = add.durMissing.begin();
+       it != add.durMissing.end(); ++it) chk.durMissing[it->first] += it->second;
+  for (std::map<int, int>::const_iterator it = add.splitBolus.begin();
+       it != add.splitBolus.end(); ++it) chk.splitBolus[it->first] += it->second;
+  for (std::map<int, int>::const_iterator it = add.splitNoInf.begin();
+       it != add.splitNoInf.end(); ++it) chk.splitNoInf[it->first] += it->second;
+}
+
 static inline void etTransModeledCheckAdd(etTransModeledCheck& chk,
                                           const IntegerVector& stateProp,
                                           int cmt, int rateI, int splitSrc) {
@@ -2797,10 +2812,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // does input row r carry time-varying covariate data (a covariate knot)?
   // A translated table's implied records (addl repeats, steady-state
   // companions, infusion stops) carry none.
+  // which covariate columns this asks about, settled once: it was comparing
+  // the name of every one of them against "cmt" again on every row it saw
+  std::vector<unsigned char> covDataCol(covCol.size(), 0);
+  for (size_t c = 0; c < covCol.size(); ++c) {
+    int cc = covCol[c];
+    covDataCol[c] = (cc >= 0 && as<std::string>(lName[cc]) != "cmt") ? 1 : 0;
+  }
   auto rowHasCovData = [&](int r) -> bool {
     for (size_t c = 0; c < covCol.size(); ++c) {
       int cc = covCol[c];
-      if (cc < 0 || as<std::string>(lName[cc]) == "cmt") continue;
+      if (!covDataCol[c]) continue;
       SEXP col = inData[cc];
       switch (TYPEOF(col)) {
       case REALSXP: if (!ISNA(REAL(col)[r])) return true; break;
@@ -2858,7 +2880,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // the covariates of input row `row`, or none for -1; a knot first added
   // without covariates, or read back from a translated table with none, takes
   // those of a later call that has them.
-  auto addKnot = [&](int kid, double ktime, int row) {
+  auto etAddKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
     if (it != knotRow.end()) {
@@ -3285,7 +3307,153 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<unsigned char> allIdSeen(nIdSeen, 0);
   std::vector<unsigned char> obsIdSeen(nIdSeen, 0);
   std::vector<unsigned char> zeroIdSeen(nIdSeen, 0);
-  for (int i = 0; i < inTime.size(); i++) {
+
+  // a comma inside a macro argument would split it, so the pair has a name
+  typedef std::pair<int, int> etRowPair;
+  // ---- the state the row loop mutates -----------------------------------
+  // The loop runs either once over every row, writing into etTrans()'s own
+  // variables, or once per chunk of whole subjects on its own thread, each
+  // writing into its own copy, merged in chunk order afterwards.  Both run the
+  // same body: everything it mutates is reached through references bound from
+  // this one list, so a parallel run cannot drift from a serial one.
+#define ET_ROW_STATE(_)                                                 \
+  _(std::vector<int>, id)                                               \
+  _(std::vector<int>, evid)                                             \
+  _(std::vector<int>, cmtF)                                             \
+  _(std::vector<double>, time)                                          \
+  _(std::vector<double>, amt)                                          \
+  _(std::vector<double>, ii)                                           \
+  _(std::vector<double>, dv)                                           \
+  _(std::vector<double>, limit)                                         \
+  _(std::vector<int>, cens)                                             \
+  _(std::vector<int>, idxInput)                                         \
+  _(std::vector<int>, addlCovDose)                                      \
+  _(std::vector<char>, recImplied)                                      \
+  _(std::vector<int>, doseRow)                                          \
+  _(std::vector<int>, allId)                                            \
+  _(std::vector<int>, obsId)                                            \
+  _(std::vector<int>, zeroId)                                           \
+  _(std::vector<unsigned char>, allIdSeen)                              \
+  _(std::vector<unsigned char>, obsIdSeen)                              \
+  _(std::vector<unsigned char>, zeroIdSeen)                             \
+  _(std::vector<int>, obsAmtDoseRows)                                   \
+  _(std::vector<int>, mdvNaNoDoseRows)                                  \
+  _(std::vector<int>, ssUnknownRows)                                    \
+  _(std::vector<int>, ssIi0Rows)                                        \
+  _(std::vector<etRowPair>, infPairs)                           \
+  _(std::vector<etRowPair>, addlParents)                     \
+  _(std::vector<int>, infClassic)                                       \
+  _(etTransModeledCheck, modeledChk)                                    \
+  _(int, nobs)                                                          \
+  _(int, ndose)                                                         \
+  _(int, nid)                                                           \
+  _(int, mxCmt)                                                         \
+  _(int, lastId)                                                        \
+  _(int, cmt)                                                           \
+  _(double, lastTime)                                                   \
+  _(double, maxShift)                                                   \
+  _(double, rate)                                                       \
+  _(double, dur)                                                        \
+  _(bool, allBolus)                                                     \
+  _(bool, allInf)                                                       \
+  _(bool, anyClassicEvid)                                               \
+  _(bool, censNone)                                                     \
+  _(bool, doWarnNeg)                                                    \
+  _(bool, hasModeledRateDur)                                            \
+  _(bool, hasReset)                                                     \
+  _(bool, isSorted)                                                     \
+  _(bool, swapDvLimit)                                                  \
+  _(bool, warnCensNA)                                                   \
+  _(bool, warnNaTime)                                                   \
+  /* per-row scratch the body writes: each chunk needs its own */       \
+  _(int, flg)                                                           \
+  _(int, cid)                                                           \
+  _(int, rateI)                                                         \
+  _(int, ccens)                                                         \
+  _(int, cmt100)                                                        \
+  _(int, cmt99)                                                         \
+  _(int, cevid)                                                         \
+  _(int, nevid)                                                         \
+  _(int, caddl)                                                         \
+  _(int, tmpCmt)                                                        \
+  _(int, j)                                                             \
+  _(double, ctime)                                                      \
+  _(double, cii)                                                        \
+  _(double, camt)                                                       \
+  _(double, cdv)                                                        \
+  _(double, climit)
+
+  struct etRowState {
+#define ET_ROW_STATE_REF(T, N) T &N;
+    ET_ROW_STATE(ET_ROW_STATE_REF)
+#undef ET_ROW_STATE_REF
+    // set when a chunk reaches something only the serial run may do: a
+    // message, or the lagged-dose knot table
+    int raised;
+  };
+
+  // a chunk's own copy of that state
+  struct etRowOwn {
+#define ET_ROW_STATE_OWN(T, N) T N;
+    ET_ROW_STATE(ET_ROW_STATE_OWN)
+#undef ET_ROW_STATE_OWN
+  };
+
+  auto etBind = [](etRowOwn &K) {
+    etRowState S = {
+#define ET_ROW_STATE_BINDK(T, N) K.N,
+      ET_ROW_STATE(ET_ROW_STATE_BINDK)
+#undef ET_ROW_STATE_BINDK
+      0
+    };
+    return S;
+  };
+
+  etRowState etStateSerial = {
+#define ET_ROW_STATE_BIND(T, N) N,
+    ET_ROW_STATE(ET_ROW_STATE_BIND)
+#undef ET_ROW_STATE_BIND
+    0
+  };
+
+  // A message belongs to the serial run alone: R is not reentrant and the
+  // golden tests pin the text and its order.  A chunk that wants one records
+  // that and stops, and the whole table is translated again serially, so the
+  // text exists in one place only.  The same goes for addKnot(), which dedups
+  // lagged-dose knots on a table-wide map and rewrites an earlier record.
+#define stop(...) do {                                                  \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    ::Rcpp::stop(__VA_ARGS__);                                          \
+  } while (0)
+#define Rf_warningcall(...) do {                                        \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    (::Rf_warningcall)(__VA_ARGS__);                                    \
+  } while (0)
+#define Rprintf(...) do {                                               \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    (::Rprintf)(__VA_ARGS__);                                           \
+  } while (0)
+#define REprintf(...) do {                                              \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    (::REprintf)(__VA_ARGS__);                                          \
+  } while (0)
+#define print(...) do {                                                 \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    (Rcpp::print)(__VA_ARGS__);                                         \
+  } while (0)
+#define addKnot(...) do {                                               \
+    if (etNoR) { S.raised = 1; return false; }                          \
+    etAddKnot(__VA_ARGS__);                                             \
+  } while (0)
+
+  // Translate input rows [iLo, iHi) into S.  Returns false when a chunk hit
+  // something the serial run has to do instead.
+  auto etXlateRows = [&](int iLo, int iHi, etRowState &S, bool etNoR) -> bool {
+#define ET_ROW_STATE_LOCAL(T, N) T &N = S.N;
+    ET_ROW_STATE(ET_ROW_STATE_LOCAL)
+#undef ET_ROW_STATE_LOCAL
+    for (int i = iLo; i < iHi; i++) {
+
     if (idCol == -1) cid = 1;
     else cid = inId[i];
     /* Guard: reject NA IDs here, before any idLvl[cid-1] access.
@@ -3696,6 +3864,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           }
         }
         if (!goodCmt) {
+          // this path builds an R list to print before it stops
+          if (etNoR) { S.raised = 1; return false; }
           IntegerVector dvidDF(curDvid.size());
           for (int j = dvidDF.size(); j--;){
             dvidDF[j] = j+1;
@@ -4127,7 +4297,222 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         if (ctime > addlStop) break;
       }
     }
+    }
+    return true;
+  };
+#undef stop
+#undef Rf_warningcall
+#undef Rprintf
+#undef REprintf
+#undef print
+#undef addKnot
+
+  // ---- translate the input rows ------------------------------------------
+  // The rows are translated in chunks of whole subjects, each on its own thread
+  // and into its own copy of the state, then merged in chunk order: a chunk's
+  // records follow every record of the chunks before it, which is the order a
+  // serial run emits them in.  Three things make a chunk self-contained.  The
+  // sortedness test at the top of the body resets at every id change, so a
+  // chunk that begins at one needs nothing from the chunk before it.  A new id
+  // emits this model's mtime records, so a subject may not be split across two
+  // chunks -- which also means the id column has to be grouped by subject for
+  // such chunks to exist.  And the first-record reset test asks whether
+  // anything has been emitted yet, which a chunk cannot see; it is told, and
+  // the one table where that answer would be wrong is translated serially.
+  // A chunk that reaches anything only the serial run may do stops the chunk:
+  // a message, since R is not reentrant and the golden tests pin the text and
+  // its order, or the lagged-dose knot table, which dedups on a table-wide map
+  // and rewrites an earlier record.  Then the whole table is translated again
+  // serially, so every message comes from the one place it always did.
+  const int etNrow = (int)inTime.size();
+  // chunk c holds the input rows [etCut[c], etCut[c+1])
+  std::vector<int> etCut;
+  int etThreads = getRxThreads((int64_t)etNrow, true);
+  // RXODE2_ETTRANS_PAR=force chunks any table with more than one subject, so
+  // that the golden tests can be run over the chunked path; =off never chunks.
+  static const char *etParEnv = getenv("RXODE2_ETTRANS_PAR");
+  static const int etParForce = (etParEnv != NULL && !strcmp(etParEnv, "force"));
+  static const int etParOff = (etParEnv != NULL && !strcmp(etParEnv, "off"));
+  if (etParForce && etThreads < 2) etThreads = 2;
+  if (!etParOff && etThreads > 1 && (etParForce || etNrow >= 20000) &&
+      idCol != -1) {
+    // are the subjects grouped, so that cutting at an id change gives whole
+    // ones?  One pass and one flag per level: an id met again after another
+    // id came between them is not.
+    bool etGrouped = true;
+    std::vector<unsigned char> etClosed(nIdSeen, 0);
+    for (int i = 0; i < etNrow; i++) {
+      const int cur = inId[i];
+      if (cur < 0 || cur >= nIdSeen) { etGrouped = false; break; }
+      if (i > 0 && cur != inId[i-1]) etClosed[inId[i-1]] = 1;
+      if (etClosed[cur]) { etGrouped = false; break; }
+    }
+    if (etGrouped) {
+      const int etWant = etParForce ? 1 : etNrow / etThreads;
+      etCut.push_back(0);
+      for (int i = 1; i < etNrow; i++) {
+        if (inId[i] != inId[i-1] && i - etCut.back() >= etWant) etCut.push_back(i);
+      }
+      etCut.push_back(etNrow);
+    }
   }
+  const int etNchunk = etCut.empty() ? 0 : (int)etCut.size() - 1;
+  bool etDone = false;
+  if (etNchunk > 1) {
+    std::vector<etRowOwn> etChunk(etNchunk);
+    std::vector<int> etRaised(etNchunk, 0);
+    for (int c = 0; c < etNchunk; c++) {
+      etRowOwn &K = etChunk[c];
+      // what a serial run starts from; the rest is zero already
+      K.lastId = NA_INTEGER;
+      K.lastTime = NA_REAL;
+      K.allBolus = true;
+      K.allInf = true;
+      K.censNone = true;
+      K.isSorted = true;
+      K.allIdSeen = std::vector<unsigned char>(nIdSeen, 0);
+      K.obsIdSeen = std::vector<unsigned char>(nIdSeen, 0);
+      K.zeroIdSeen = std::vector<unsigned char>(nIdSeen, 0);
+      K.tmpCmt = cmt1;
+      // "something came before this chunk", which the first-record reset test
+      // reads; taken back off the totals in the merge, and checked there
+      if (c > 0) { K.nobs = 1; K.ndose = 1; }
+      const size_t cRes = (size_t)(etCut[c+1] - etCut[c]) + 256;
+      K.id.reserve(cRes);
+      K.evid.reserve(cRes);
+      K.cmtF.reserve(cRes);
+      K.time.reserve(cRes);
+      K.amt.reserve(cRes);
+      K.ii.reserve(cRes);
+      K.dv.reserve(cRes);
+      K.limit.reserve(cRes);
+      K.cens.reserve(cRes);
+      K.idxInput.reserve(cRes);
+      K.addlCovDose.reserve(cRes);
+      K.recImplied.reserve(cRes);
+      K.doseRow.reserve(cRes);
+    }
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(etThreads) schedule(static)
+#endif
+    for (int c = 0; c < etNchunk; c++) {
+      etRowState S = etBind(etChunk[c]);
+      if (!etXlateRows(etCut[c], etCut[c+1], S, true)) etRaised[c] = 1;
+    }
+    bool etSerialInstead = false;
+    long long etPrior = 0;   // records emitted before chunk c
+    for (int c = 0; c < etNchunk; c++) {
+      if (etRaised[c]) { etSerialInstead = true; break; }
+      // the chunk was told something came before it: if nothing did, the
+      // first-record reset test it ran was the wrong one
+      if (c > 0 && etPrior == 0) { etSerialInstead = true; break; }
+      etPrior += (etChunk[c].nobs - (c > 0 ? 1 : 0)) +
+        (etChunk[c].ndose - (c > 0 ? 1 : 0));
+    }
+    if (!etSerialInstead) {
+      for (int c = 0; c < etNchunk; c++) {
+        etRowOwn &K = etChunk[c];
+        // where this chunk's records land, which its stored output rows move by
+        const int off = (int)id.size();
+        id.insert(id.end(), K.id.begin(), K.id.end());
+        evid.insert(evid.end(), K.evid.begin(), K.evid.end());
+        cmtF.insert(cmtF.end(), K.cmtF.begin(), K.cmtF.end());
+        time.insert(time.end(), K.time.begin(), K.time.end());
+        amt.insert(amt.end(), K.amt.begin(), K.amt.end());
+        ii.insert(ii.end(), K.ii.begin(), K.ii.end());
+        dv.insert(dv.end(), K.dv.begin(), K.dv.end());
+        limit.insert(limit.end(), K.limit.begin(), K.limit.end());
+        cens.insert(cens.end(), K.cens.begin(), K.cens.end());
+        idxInput.insert(idxInput.end(), K.idxInput.begin(), K.idxInput.end());
+        addlCovDose.insert(addlCovDose.end(), K.addlCovDose.begin(),
+                           K.addlCovDose.end());
+        recImplied.insert(recImplied.end(), K.recImplied.begin(),
+                          K.recImplied.end());
+        doseRow.insert(doseRow.end(), K.doseRow.begin(), K.doseRow.end());
+        // these hold output rows, so they move with the records
+        for (size_t q = 0; q < K.infPairs.size(); ++q) {
+          infPairs.emplace_back(K.infPairs[q].first + off,
+                                K.infPairs[q].second + off);
+        }
+        for (size_t q = 0; q < K.addlParents.size(); ++q) {
+          addlParents.emplace_back(K.addlParents[q].first + off,
+                                   K.addlParents[q].second + off);
+        }
+        for (size_t q = 0; q < K.infClassic.size(); ++q) {
+          infClassic.push_back(K.infClassic[q] + off);
+        }
+        // these hold input rows, which the chunks took in ascending order
+        obsAmtDoseRows.insert(obsAmtDoseRows.end(), K.obsAmtDoseRows.begin(),
+                              K.obsAmtDoseRows.end());
+        mdvNaNoDoseRows.insert(mdvNaNoDoseRows.end(), K.mdvNaNoDoseRows.begin(),
+                               K.mdvNaNoDoseRows.end());
+        ssUnknownRows.insert(ssUnknownRows.end(), K.ssUnknownRows.begin(),
+                             K.ssUnknownRows.end());
+        ssIi0Rows.insert(ssIi0Rows.end(), K.ssIi0Rows.begin(),
+                         K.ssIi0Rows.end());
+        // first appearance stays first appearance: a chunk's own order is the
+        // serial order, and the first chunk to see a subject comes first
+        for (size_t q = 0; q < K.allId.size(); ++q) {
+          const int v = K.allId[q];
+          if (!allIdSeen[v]) { allIdSeen[v] = 1; allId.push_back(v); }
+        }
+        for (size_t q = 0; q < K.obsId.size(); ++q) {
+          const int v = K.obsId[q];
+          if (!obsIdSeen[v]) { obsIdSeen[v] = 1; obsId.push_back(v); }
+        }
+        for (size_t q = 0; q < K.zeroId.size(); ++q) {
+          const int v = K.zeroId[q];
+          if (!zeroIdSeen[v]) { zeroIdSeen[v] = 1; zeroId.push_back(v); }
+        }
+        etTransModeledCheckMerge(modeledChk, K.modeledChk);
+        nobs += K.nobs - (c > 0 ? 1 : 0);
+        ndose += K.ndose - (c > 0 ? 1 : 0);
+        mxCmt = max2(mxCmt, K.mxCmt);
+        maxShift = max2(maxShift, K.maxShift);
+        allBolus = allBolus && K.allBolus;
+        allInf = allInf && K.allInf;
+        censNone = censNone && K.censNone;
+        isSorted = isSorted && K.isSorted;
+        anyClassicEvid = anyClassicEvid || K.anyClassicEvid;
+        doWarnNeg = doWarnNeg || K.doWarnNeg;
+        hasModeledRateDur = hasModeledRateDur || K.hasModeledRateDur;
+        hasReset = hasReset || K.hasReset;
+        swapDvLimit = swapDvLimit || K.swapDvLimit;
+        warnCensNA = warnCensNA || K.warnCensNA;
+        warnNaTime = warnNaTime || K.warnNaTime;
+        // what the row loop leaves behind for the passes after it is the last
+        // row's, which is the last chunk's
+        if (c == etNchunk - 1) {
+          lastId = K.lastId;
+          lastTime = K.lastTime;
+          cmt = K.cmt;
+          rate = K.rate;
+          dur = K.dur;
+          flg = K.flg;
+          cid = K.cid;
+          rateI = K.rateI;
+          ccens = K.ccens;
+          cmt100 = K.cmt100;
+          cmt99 = K.cmt99;
+          cevid = K.cevid;
+          nevid = K.nevid;
+          caddl = K.caddl;
+          tmpCmt = K.tmpCmt;
+          j = K.j;
+          ctime = K.ctime;
+          cii = K.cii;
+          camt = K.camt;
+          cdv = K.cdv;
+          climit = K.climit;
+        }
+      }
+      nid = (int)allId.size();
+      etDone = true;
+    }
+  }
+  if (!etDone) etXlateRows(0, etNrow, etStateSerial, false);
+#undef ET_ROW_STATE
+
   // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
   // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
   // Under the two mixed directives, a plain bolus record is split so the
