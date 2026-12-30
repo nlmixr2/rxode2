@@ -1,0 +1,20 @@
+rxTest({
+  test_that("a dose written out beside another dose at its time is still split", {
+    m <- rxode2("
+      d/dt(a) <- 0
+      d/dt(b) <- 0
+      d/dt(z) <- 0
+      splitBolus(a, a, b)
+    ")
+    d <- data.frame(
+      time = c(0, 2, 2, 2, 2, 3), evid = c(101, 301, 301, 301, 201, 0),
+      amt = c(100, 1, 1, 1, 7, 0), addl = c(1, 0, 0, 0, 0, 0), ii = c(2, 0, 0, 0, 0, 0)
+    )
+    d2 <- d
+    d2$addl <- 0
+    d2$ii <- 0
+    d2 <- rbind(d2[1, ], data.frame(time = 2, evid = 101, amt = 100, addl = 0, ii = 0), d2[-1, ])
+    expect_equal(rxSolve(m, NULL, d, addlKeepsCov = FALSE)$b, 207)
+    expect_equal(rxSolve(m, NULL, d2, addlKeepsCov = FALSE)$b, 207)
+  })
+})

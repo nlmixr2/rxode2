@@ -2368,46 +2368,56 @@ static std::pair<int, int> etCoTimedRun(const std::vector<int> &id, const std::v
   return std::make_pair(first, last);
 }
 
-// Whether a record at record j's subject and time is its copy into compartment
-// cmt, with the infusion flag whI (bolusToo: or a bolus) and flag wh0.  The
-// compartment comes from the evid: a translated table without a CMT column has
-// none of its own
-static bool etTransCopyNear(int j, int cmt, int whI, int wh0, bool bolusToo, const std::vector<int> &id,
-                            const std::vector<double> &time, const std::vector<int> &evid,
-                            const std::vector<int> &idxInput, const IntegerVector &inEvid) {
+// The record at record j's subject and time that is its copy into compartment
+// cmt, with its amount, the infusion flag whI (bolusToo: or a bolus) and flag
+// wh0, and not yet in taken; -1 when there is none.  The compartment comes from
+// the evid: a translated table without a CMT column has none of its own
+static int etTransCopyNear(int j, int cmt, int whI, int wh0, bool bolusToo, const std::vector<char> &taken,
+                           const std::vector<int> &id, const std::vector<double> &time,
+                           const std::vector<int> &evid, const std::vector<double> &amt,
+                           const std::vector<double> &ii, const std::vector<int> &idxInput,
+                           const IntegerVector &inEvid) {
   std::pair<int, int> run = etCoTimedRun(id, time, j);
   for (int q = run.first; q < run.second; ++q) {
-    if (q == j || !etTransInternalRow(q, idxInput, inEvid)) continue;
+    if (q == j || taken[q] || amt[q] != amt[j] || ii[q] != ii[j] ||
+        !etTransInternalRow(q, idxInput, inEvid)) continue;
     int wq, cq, w100q, wIq, w0q;
     getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-    if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return true;
+    if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return q;
   }
-  return false;
+  return -1;
 }
 
 // For a table without marks: whether dose record j of a translated table has a
 // copy for every target of the split directive at its time (the sort puts them
-// before or after it).  In raw data a dose to a target at the source's time is
-// the user's own
+// before or after it).  A copy belongs to one dose only (taken).  In raw data a
+// dose to a target at the source's time is the user's own
 template <class LagBolus>
 static bool etTransCopiesNearby(int j, int splitKind, const IntegerVector &cmts, const std::vector<int> &id,
                                 const std::vector<double> &time, const std::vector<int> &evid,
+                                const std::vector<double> &amt, const std::vector<double> &ii,
                                 const std::vector<int> &idxInput, const IntegerVector &inEvid,
-                                LagBolus tangentLagBolus) {
+                                LagBolus tangentLagBolus, std::vector<char> &taken) {
   if (!etTransInternalRow(j, idxInput, inEvid)) return false;
   int splitN = cmts.size(), wh, c, wh100, whI, wh0;
   getWh(evid[j], &wh, &c, &wh100, &whI, &wh0);
   bool fixedInf = splitKind == 1 && (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR);
-  int nOther = 0; // (a target equal to the source is the source's own record)
+  std::vector<int> found; // (a target equal to the source is the source's own record)
   for (int k = 1; k < splitN; ++k) {
     if (cmts[k] == cmts[0]) continue;
-    ++nOther;
     // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop
     // are boluses there, at every translation)
     bool lagBolus = fixedInf && tangentLagBolus(cmts[k] - 1);
-    if (!etTransCopyNear(j, cmts[k], whI, wh0, lagBolus, id, time, evid, idxInput, inEvid)) return false;
+    int q = etTransCopyNear(j, cmts[k], whI, wh0, lagBolus, taken, id, time, evid, amt, ii, idxInput, inEvid);
+    if (q < 0) break;
+    taken[q] = 1; // two targets can be one compartment
+    found.push_back(q);
   }
-  return nOther > 0;
+  int nOther = 0;
+  for (int k = 1; k < splitN; ++k) nOther += cmts[k] != cmts[0];
+  if ((int)found.size() == nOther) return nOther > 0;
+  for (int q : found) taken[q] = 0;
+  return false;
 }
 
 // For a model with lag() of a covariate or of time: by input row, the records a
@@ -4528,6 +4538,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     mxCmt = 0;
     bool ssPromoteWarned = false;
     const int splitId = etTransSplitId(splitKind, splitCmts);
+    std::vector<char> splitTaken(evid.size(), 0); // copies already matched to their dose
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
       if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
@@ -4553,7 +4564,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      _("the table's doses were split by another split directive; use the untranslated data"));
       }
       if (!splitKnown && splitThis && anyClassicEvid) {
-        splitDone = etTransCopiesNearby(j, splitKind, splitCmts, id, time, evid, idxInput, inEvid, tangentLagBolus);
+        splitDone = etTransCopiesNearby(j, splitKind, splitCmts, id, time, evid, amt, ii, idxInput, inEvid,
+                                        tangentLagBolus, splitTaken);
       }
       if (splitDone) splitThis = false;
       // does this record get promoted to modeled infusion pairs, and to how many targets
