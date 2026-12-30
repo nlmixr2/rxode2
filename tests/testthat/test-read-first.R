@@ -151,6 +151,88 @@ rxTest({
     expect_no_warning(rxSolve(rxode2(m, calcSens = "tk"), p, d))
   })
 
+  # number of warnings about supplied values
+  nWarn <- function(expr) {
+    n <- 0L
+    withCallingHandlers(suppressMessages(expr), warning = function(e) {
+      n <<- n + grepl("not used, since|may not both be used", conditionMessage(e))
+      invokeRestart("muffleWarning")
+    })
+    n
+  }
+
+  test_that("a continuous adjoint of an input that is assigned once gives one warning (#3210)", {
+    ev <- et(amt = 100, cmt = "center") |> et(1:3)
+    p <- c(tk = -2, WT = 80)
+    m <- "%s <- WT/2\nk <- exp(tk)*%s/70\nd/dt(center) <- -k*center\ncp <- center*%s"
+    once <- sprintf(m, "WT", "WT", "WT")
+    new <- sprintf(m, "w", "w", "w")
+    grad <- function(x) .rxAdjointGradEvalC(.rxAdjointGradBuild(x, "tk", "center", ev), p, 1:3, c(50, 40, 30))
+    expect_equal(nWarn(rxSolveAdjoint(once, p, ev, "tk")), 1L)
+    expect_equal(nWarn(rxSolveAdjoint(new, p, ev, "tk")), 0L)
+    expect_equal(nWarn(grad(once)), 1L)
+    expect_equal(nWarn(grad(new)), 0L)
+    # the matrix exponential of an ODE model is a generated model too
+    d$cmt <- 1
+    expect_equal(nWarn(rxSolve(rxode2(once), p["tk"], d, method = "indLin")), 1L)
+    expect_equal(nWarn(rxSolve(rxode2(new), p["tk"], d, method = "indLin")), 0L)
+  })
+
+  test_that("only an assignment above the read counts in a generated model", {
+    after <- function(...) .rxReadAfterAssign(paste(c(...), collapse = "\n"), c("WT", "beta"))
+    expect_equal(after("WT = WT/2", "d/dt(a) = -WT*a"), "WT")
+    expect_equal(after("WT ~ WT/2", "k = WT"), "WT")
+    expect_equal(after("d/dt(a) = -WT*a", "WT = WT/2"), character(0))
+    for (x in c("param(WT, tk)", "locf(WT, HT)", "if (WT) {y = 1}")) {
+      expect_equal(after(x, "d/dt(a) = -WT*a", "WT = WT/2"), character(0))
+    }
+    expect_equal(after("beta = beta/2", "k = beta(2, 3)"), character(0))
+    d$cmt <- 1
+    m <- "WT <- WT/70\nd/dt(center) <- -exp(tk)*WT*center"
+    expect_equal(nWarn(rxSolveAdjointRk4(rxode2(m), d, c(tk = -2), "tk")), 0L)
+    expect_equal(nWarn(rxSolve(rxode2(paste0("locf(WT, HT)\n", m), calcSens = "tk"), c(tk = -2, HT = 170), d)), 0L)
+  })
+
+  test_that("an indLin() line assigns its own variable", {
+    expect_equal(readFirst("matExp()\nout <- WT\ncmt(a)\nk_a_output <- 0.1\nindLin(a) <- ka"), character(0))
+    expect_equal(
+      readFirst("matExp()\nif (HT > 1) {ka <- 1}\ncmt(a)\nk_a_output <- 0.1\nindLin(a) <- ka"),
+      "ka"
+    )
+  })
+
+  test_that("one warning per solve, whatever was translated or supplied before", {
+    m <- mod("if (WT > 70) {WT <- 70}")
+    d1 <- cbind(id = 1, d)
+    set.seed(1)
+    ht <- data.frame(id = 1, HT = 170)
+    expect_equal(nWarn(rxSolve(m, d1, iCov = ht)), 1L)
+    for (i in 1:3) {
+      expect_equal(nWarn(rxSolve(m, d1)), 1L)
+    }
+    expect_equal(nWarn(etTrans(d1, m)), 1L)
+    doses <- et(amt = 100, id = 1)
+    doses$WT <- 80
+    expect_equal(nWarn(rxSolve(m, doses, iCov = ht)), 1L)
+    # in the data and in params
+    for (x in c("if (WT > 70) {WT <- 70}", "WT <- WT/2\nWT <- WT*3", "WT ~ WT/70")) {
+      expect_equal(nWarn(rxSolve(mod(x), c(WT = 60), d)), 1L)
+    }
+    # the column supplies wt
+    expect_equal(nWarn(rxSolve(rxode2("if (x > 1) {WT <- 5}\nout <- WT\nd/dt(a) <- -wt*a"), c(x = 2), d)), 0L)
+  })
+
+  test_that("the warning as an error leaves the model free", {
+    m <- rxode2("WT <- WT/2\nWT <- WT*3\nd/dt(center) <- -0.1 * center\nout <- WT # lock")
+    op <- options(warn = 2)
+    on.exit(options(op))
+    expect_error(rxSolve(m, c(WT = 60), d[, 1:3]), "supplied values not used")
+    options(op)
+    f <- rxDll(m)
+    suppressMessages(rxDelete(m))
+    expect_false(file.exists(f))
+  })
+
   test_that("a covariate changed once, a default and a new name give no warning", {
     for (x in c("WT <- WT/70", "WT <- 5", "w <- WT\nif (WT > 70) {w <- 70}")) {
       expect_no_warning(rxSolve(mod(x), d))

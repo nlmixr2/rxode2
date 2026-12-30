@@ -2108,8 +2108,8 @@ static void rxReadFirstCols(const CharacterVector &readFirst, const CharacterVec
     if (cov != covCol.end()) {
       std::string par = as<std::string>(pars[covParPos[cov - covCol.begin()]]);
       if (in(readFirst, par)) out.push_back(par);
-      // two names that differ in case: the other parameter took this column
-      else if (in(readFirst, name)) out.push_back(name);
+      // both PEAK and peak are columns and parameters, and PEAK took both
+      else if (name != par && in(readFirst, name) && in(names, par)) out.push_back(name);
       continue;
     }
     if (std::find(own.begin(), own.end(), i) != own.end()) continue;
@@ -2127,37 +2127,6 @@ static void rxReadFirstCols(const CharacterVector &readFirst, const CharacterVec
 CharacterVector rxReadFirstGet(List mv) {
   if (!mv.containsElementNamed("readFirst")) return CharacterVector(0);
   return as<CharacterVector>(mv["readFirst"]);
-}
-
-// One warning for the supplied names a solve does not combine with what the
-// model assigns to them (#3212)
-void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied) {
-  // quiet: the solve translates again, with 'iCov'
-  if (supplied.empty() || rxEtTransStrCmpQuiet) return;
-  CharacterVector pars = as<CharacterVector>(mv[RxMv_params]);
-  CharacterVector lhs = as<CharacterVector>(mv[RxMv_lhs]);
-  CharacterVector ini = as<NumericVector>(mv[RxMv_ini]).names();
-  std::sort(supplied.begin(), supplied.end());
-  supplied.erase(std::unique(supplied.begin(), supplied.end()), supplied.end());
-  // set by .rxReadFirstGenerated() for a sensitivity, Jacobian or adjoint model
-  bool generated = !Rf_isNull(Rf_getAttrib(rxReadFirstGet(mv), R_NamesSymbol));
-  const char *text[3] = {
-    _("supplied values not used, since the model also assigns the variable: "),
-    _("assigned constant not used, since the variable is supplied: "),
-    _("supplied values and what the model assigns to the variable may not both be used: ")};
-  std::string names[3], msg = "";
-  for (const std::string &v : supplied) {
-    // a parameter whose only assignment is a constant, or a `~` line, is not an lhs
-    auto in = [&](const CharacterVector &x) { return std::find(x.begin(), x.end(), v) != x.end(); };
-    bool parOnly = in(pars) && !in(lhs);
-    std::string &out = names[(generated || (parOnly && !in(ini))) ? 2 : parOnly];
-    out += (out == "" ? "'" : ", '") + v + "'";
-  }
-  for (int i = 0; i < 3; ++i) {
-    if (names[i] != "") msg += (msg == "" ? "" : "\n") + std::string(text[i]) + names[i];
-  }
-  msg += _("\nassign the result to a new variable instead, like 'wt2 <- wt; if (wt > 70) wt2 <- 70'");
-  etTransModeledCheckWarn1(msg);
 }
 
 static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
@@ -4549,7 +4518,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                   {idCol, evidCol, timeCol, amtCol, cmtCol, dvCol, ssCol, rateCol, durCol, addlCol,
                    iiCol, mdvCol, dvidCol, censCol, limitCol, methodCol}, readFirstIn);
   rxReadFirstCols(readFirst, diName, true, covCol, covParPos, pars, {idIcovCol}, readFirstIn);
-  rxReadFirstWarn(mv, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
   if (!obsAmtDoseRows.empty()) {
@@ -5447,6 +5415,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
+  // for the warning of .rxReadFirstWarn(), which a solve gives once
+  if (!readFirstIn.empty()) cls.attr("readFirst") = readFirstIn;
   tmp = lstF[0];
   if (redoId){
     Rf_setAttrib(tmp, R_ClassSymbol, wrap("factor"));

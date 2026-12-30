@@ -5730,24 +5730,32 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
 }
 
 CharacterVector rxReadFirstGet(List mv);
-void rxReadFirstWarn(const List &mv, std::vector<std::string> supplied);
 
-// Warn for parameters and simulated effects the model reads before it assigns
-// them (etTrans() does it for the data columns)
-static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat) {
+// Warn for the data columns (etTrans() lists them), parameters and simulated
+// effects that the model reads before it assigns them
+static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat, const RObject &ev1) {
   CharacterVector readFirst = rxReadFirstGet(rxSolveDat->mv);
   if (readFirst.size() == 0) return;
-  std::vector<std::string> in;
+  CharacterVector in;
   auto add = [&](const CharacterVector &names) {
     for (int j = 0; j < names.size(); ++j) {
       std::string v = as<std::string>(names[j]);
       if (std::find(readFirst.begin(), readFirst.end(), v) != readFirst.end()) in.push_back(v);
     }
   };
+  SEXP data = Rf_getAttrib(Rf_getAttrib(ev1, R_ClassSymbol), Rf_install("readFirst"));
+  if (!Rf_isNull(data)) add(data);
   if (!rxSolveDat->fromIni) add(rxSolveDat->nmP); // not the model's own default values
   add(rxSolveDat->omegaN);
   add(rxSolveDat->sigmaN);
-  rxReadFirstWarn(rxSolveDat->mv, in);
+  if (in.size() == 0) return;
+  Function warn = getRxFn(".rxReadFirstWarn");
+  try {
+    warn(rxSolveDat->mv, in);
+  } catch (...) { // options(warn = 2)
+    rxSolveFree();
+    throw;
+  }
 }
 
 // Setup the parameter order and covariate from the dataset and input parameters
@@ -5871,7 +5879,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     rxSolveFree();
     stop(errStr);
   }
-  rxSolve_readFirstWarn(rxSolveDat);
+  rxSolve_readFirstWarn(rxSolveDat, ev1);
 }
 
 static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat);
