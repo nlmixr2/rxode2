@@ -2125,6 +2125,16 @@ static inline bool etTransClassicSsFits(const etTransClassicSs& w, bool isInfrm,
   return ii == 0.0 && !w.start && amt == w.amt && time == w.time;
 }
 
+// Drop the ss records of `base` that a stop (amt < 0) fits: its owner is not known
+static void etTransClassicSsDropStop(std::vector<etTransClassicSs>& wait, int base,
+                                     double amt, double ii, double time) {
+  wait.erase(std::remove_if(wait.begin(), wait.end(),
+                            [&](const etTransClassicSs& w) {
+                              return w.base == base &&
+                                etTransClassicSsFits(w, false, amt, ii, time, true);
+                            }), wait.end());
+}
+
 // Index in `wait` of the ss record that a hand-encoded record takes, or -1.
 // Sets `unknown` when a stop's owner is not known and the fitting ss records
 // are dropped from `wait`.
@@ -2140,7 +2150,7 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
     }
     if (!isStop) {
       // a start goes to the ss record whose INFRM it follows, when there is one
-      if (found == -1 || (isInfrm ? false : wait[k].infrm && !wait[found].infrm)) {
+      if (found == -1 || (!isInfrm && wait[k].infrm && !wait[found].infrm)) {
         found = (int)k;
       }
       if (isInfrm || wait[k].infrm) break;
@@ -2148,11 +2158,7 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
     }
     if (found != -1 || nOpen != 1) {
       // whose stop this is is not known: leave these ss records unpaired
-      wait.erase(std::remove_if(wait.begin(), wait.end(),
-                                [&](const etTransClassicSs& w) {
-                                  return w.base == base &&
-                                    etTransClassicSsFits(w, false, amt, ii, time, true);
-                                }), wait.end());
+      etTransClassicSsDropStop(wait, base, amt, ii, time);
       unknown = true;
       return -1;
     }
