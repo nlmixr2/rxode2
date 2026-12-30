@@ -236,3 +236,15 @@ rxTest({
     expect_error(rxSolve(s, c(tr = 1), change, method = "dop853", dense = TRUE))
   })
 })
+rxTest({
+  test_that("a steady-state modeled infusion that a later ss = 1 dose cancelled is not read again", {
+    .e <- data.frame(time = c(0, 1, 2, 3, 5, 7), evid = c(1, 0, 1, 0, 0, 0), amt = c(60, 0, 30, 0, 0, 0))
+    .e$rate <- c(-1, 0, 0, 0, 0, 0)
+    .e$ii <- c(12, 0, 12, 0, 0, 0)
+    .e$ss <- c(1, 0, 1, 0, 0, 0)
+    .e$wt <- c(1, 1, 1, 0, 0, 0)
+    .m <- rxode2("rate(A) = 10*wt*exp(0.1*k)\nd/dt(A) = -exp(k)*A", calcSens = "k")
+    .s <- function(...) suppressWarnings(rxSolve(.m, c(k = -1), .e, returnType = "data.frame", ...))
+    expect_equal(.s(rateAtDoseTime = FALSE), .s(rateAtDoseTime = TRUE))
+  })
+})

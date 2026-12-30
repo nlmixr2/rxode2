@@ -2648,7 +2648,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     ssY0 = LSg[lsSsSeg].y0.data();
   } else if (_lsSsKind != 0 && _lsSsT > LSg.back().t0 + 1e-9) {
     for (int i = 0; i < ind->n_all_times; ++i) {
-      if (!isObs(getEvid(ind, ind->ix[i])) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+      if (i <= _lsSsIdx || !isObs(getEvid(ind, ind->ix[i])) ||
+          fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;   // (one before the dose does not have it)
       ssY0 = getSolve(i);
       ssAtLast = true;
       break;
@@ -3440,7 +3441,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore));
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
+      if (ssAtLast && !has8 && i > _lsSsIdx && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti))
+        O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
     }
     return O;
   };
