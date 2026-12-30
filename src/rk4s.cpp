@@ -8439,6 +8439,8 @@ static inline void rksFtTimes(double t, double *t1, double *t2, bool ros4Fwd = f
   volatile double a = t + d, b = t + 2.0 * d;
   *t1 = a; *t2 = b;
 }
+// the steps of T's records are ros4's own (rks_plain_take; with delay() ros4s takes its fixed steps)
+static inline bool rksRos4Steps(const rksTableau &T, const rx_solving_options *op) { return T.plain && !op->hasDelay; }
 static inline bool rksHasFt(const rksTableau &T) {
   for (int i = 0; i < T.s; ++i) if (T.rd[i] != 0.0) return true;
   return false;
@@ -8716,7 +8718,7 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rk4sDsDydt = prev; rk4sDsRec = prevRec; rk4sDsNq = prevNq;
     return;
   }
-  if (T.plain && xout != xp)
+  if (T.plain && !ind->delayHistOn && xout != xp)
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
@@ -8887,7 +8889,7 @@ static inline void rksFtJac(int cSub, double t0, const double *y0, int nBase, in
                             rxAdjHeapVec &work,     // work: the caller's, reused across steps
                             bool ros4Fwd,
                             const rk4s_rec *cx = NULL, size_t cxn = 0) {   // cx: the step's record state
-  double t1, t2; rksFtTimes(t0, &t1, &t2, ros4Fwd && !ind->delayHistOn);
+  double t1, t2; rksFtTimes(t0, &t1, &t2, ros4Fwd);
   size_t nx = (size_t)nBase * nBase;
   if (work.size() < nx + (size_t)nBase * np) rxAdjResize(work, nx + (size_t)nBase * np);
   double *fx2 = work.data(), *fp2 = fx2 + nx;
@@ -9735,7 +9737,7 @@ struct rk4sSsIc {
       }
       if (!P.Ftx.empty())
         rksFtJac(cSub, R->t0[n], &R->a[(n*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind,
-                 &P.Ftx[n*nfx], &P.Ftp[n*nfp], ftWork, Tss.plain);
+                 &P.Ftx[n*nfx], &P.Ftp[n*nfp], ftWork, rksRos4Steps(Tss, op));
       if (P.rosen) {
         double invhg = 1.0/(h*Tss.gamma); const double *Jn = &R->J[n*nfx];
         double *Wn = &P.Wf[n*nfx]; int *pn = &P.pivf[n*nBase];
@@ -10350,7 +10352,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   for (size_t n = 0; n < nStep; ++n) if (ftAt(n)) {
     rxAdjCovStepScope _cs(rec.t0[n], rec.h[n]);
     rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, &Ftx[n*nfx],
-             &Ftp[n*nfp], ftWork, T.plain, &rec, n);
+             &Ftp[n*nfp], ftWork, rksRos4Steps(T, op), &rec, n);
   }
   // dJ/dtheta and dJ/dy are mostly literal zeros in the generated model (all of dJ/dy for a model linear in
   // its states): keep the entries that are nonzero at some step (zero at every step contributes exactly 0)
@@ -10867,7 +10869,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     if (Tm.rosenbrock && rksHasFt(Tm)) {
       rxAdjResize(P.Ftx, nfx); rxAdjResize(P.Ftp, nfp);
       rksFtJac(cSub, rec.t0[nn], &rec.a[P.aOff], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, P.Ftx.data(),
-               P.Ftp.data(), ftWork, Tm.plain, &rec, nn);
+               P.Ftp.data(), ftWork, rksRos4Steps(Tm, op), &rec, nn);
     }
     if (Tm.rosenbrock) {
       P.Wlu.resize(nfx); P.piv.resize(n);
