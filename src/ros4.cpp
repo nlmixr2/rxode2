@@ -11,14 +11,26 @@
 #include <boost/numeric/odeint/stepper/rosenbrock4_dense_output.hpp>
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
+#include <numeric>
 
 
-// ros4's system; with the model's analytic Jacobian, its sensitivity layout
-// for the block solve
+// The largest step of ros4: the subject's hmax when the user gave one (a step limit taken from the data's spacing is
+// none: ros4's error control chooses its own steps), 0 for no limit
+extern double rxHmaxUserG;   // (rxData.cpp)
+static inline double rxRos4Hmax(const rx_solving_options_ind *ind) {
+  return rxHmaxUserG > 0.0 ? rxIndHmax(ind) : 0.0;
+}
+
+// ros4's system: a forward-sensitivity model with the plain states' Jacobian
+// as a block system (blk, the caller's); one with the whole analytic Jacobian
+// with its layout for the block solve of that
 static inline std::pair<rxode2_system, rxode2_system_ros4_second>
-rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, t_calc_jac jac, int *neq, int neqOde) {
+rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, t_calc_jac jac, int *neq, int neqOde, rxSensBlk &blk) {
+  // (a Jacobian of the caller's own is not the installed model's)
+  const bool block = jac == rxJacFor(c_dydt) && rxSensBlkSetup(blk, jac, neqOde);
   auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
-  if (jac != NULL) {
+  if (block) sys.second.blk = &blk;
+  if (sys.second.blk == NULL && jac != NULL) {
     const int *pl = rxRos4LayTls;  // a peer's own layout (ind_solve_peer())
     sys.second.blkN = pl != NULL ? pl[0] : rxRos4BlkN;
     sys.second.blkMax = pl != NULL ? pl[1] : rxRos4BlkMax;
@@ -58,7 +70,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   typedef boost::numeric::ublas::matrix<double> matrix_type;
   typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
-  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
+  error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], rxRos4Hmax(ind), stepper_base_type());
 
 
   typedef boost::numeric::odeint::rosenbrock4_dense_output<error_stepper_type> dense_stepper_type;
@@ -70,7 +82,8 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // a kept step far longer than the relaxation it skips (Robertson)
   keep.acrossDoses = false;
 
-  auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  rxSensBlk blk;
+  auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde, blk);
   
   double *yp;
   
@@ -258,9 +271,9 @@ extern "C" void par_ros4(rx_solve *rx){
 }
 
 // ros4 with the adjoint's sensitivity (rxAdjComp.h) in its error test: the system of z = (y, d), its Jacobian
-// ((J(y), 0), (J'(y)[v] + J(y) W, J(y))), v = d + W y, and the stepper.  J'(y)[v] is a directional difference: an error
-// in it, or none where J(y + eps v) does not exist, costs d some of its order, never the states anything.  One
-// factorization of J(y)'s own blocks serves both
+// ((J(y), 0), (J'(y)[v] + J(y) W + J_p(y) c, J(y))), v = d + W y, and the stepper.  J'(y)[v] is a directional
+// difference: an error in it, or none where J(y + eps v) does not exist, costs d some of its order, never the states
+// anything.  One factorization of J(y)'s own blocks serves both
 struct ros4CompRhs {
   rxode2_system sys; rxAdjComp *C; int nAll; double xout_ = 0.0; int sign_ = 1;
   template <class State, class Deriv> void operator()(const State &x, Deriv &dx, const double t) {
@@ -273,7 +286,33 @@ struct ros4CompRhs {
 struct ros4CompJac {
   rxode2_system_ros4_second sys; rxAdjComp *C; int nAll;
   rx_solving_options_ind *ind; int blkN = 0, blkMax = 0; bool nonAuto = true;
-  std::vector<double> J, y;
+  t_calc_jac calc_jac = NULL; t_dydt dydt = NULL; int *neq = NULL; rxSensBlk *blk = NULL;   // no block system
+  std::vector<double> J, y, f0, f1;
+  // F_p(y) c of each row
+  void forcing(double t, std::vector<double> &out) {
+    const double *Fp = C->jac(t, y.data()).Fp;
+    const int np = (int)C->c.size();
+    for (int i = 0; i < C->n; ++i) out[i] = std::inner_product(C->c.begin(), C->c.end(), Fp + (size_t)i * np, 0.0);
+  }
+  // J_p(y) c = d(F_p c)/dy, which a model without dJ/dp has by differences of F_p only: ros4 needs it as it is, an
+  // inexact Jacobian leaves it a method of order 1
+  template <class State> void addForcing(const State &x, const double t, double *A) {
+    const int n = C->n, N = nAll + n;
+    rxMemResize(ros4Work, f0, n);
+    rxMemResize(ros4Work, f1, n);
+    std::copy(&x[0], &x[0] + nAll, y.begin());
+    forcing(t, f0);
+    for (int j = 0; j < n; ++j) {
+      const double yj = y[j], del = std::sqrt(DBL_EPSILON) * std::max(std::fabs(yj), C->relFloor());
+      y[j] = yj + del;
+      forcing(t, f1);
+      y[j] = yj;
+      for (int i = 0; i < n; ++i) {
+        const double h = (f1[i] - f0[i]) / del;
+        if (R_FINITE(h)) A[(size_t)(nAll + i) * N + j] += h;
+      }
+    }
+  }
   template <class State, class Matrix, class Dfdt> void operator()(const State &x, Matrix &jac, const double t,
                                                                    Dfdt &dfdt) {
     const int n = C->n, N = nAll + n;
@@ -285,13 +324,17 @@ struct ros4CompJac {
     rxJacobianDense(sys.calc_jac, sys.dydt, sys.neq, t, y.data(), J.data(), nAll, ind);
     const double eps = C->eps(&x[0], &x[nAll]);
     for (int i = 0; i < n; ++i) y[i] += eps * (x[nAll + i] + C->w[i] * x[i]);
-    const double *Je = eps > 0.0 ? C->jac(t, y.data()) : NULL;
+    const rxAdjDeriv D = C->jac(t, y.data());
+    const int np = (int)C->c.size();
     for (int i = 0; i < nAll; ++i) std::copy(&J[(size_t)i * nAll], &J[(size_t)i * nAll] + nAll, A + (size_t)i * N);
     for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
-      const double a = J[(size_t)i * nAll + j], h = Je != NULL ? (Je[(size_t)i * n + j] - a) / eps : 0.0;
+      const double a = J[(size_t)i * nAll + j];
+      double h = eps > 0.0 ? (D.J[(size_t)i * n + j] - a) / eps : 0.0;
+      for (int p = 0; D.Jp != NULL && p < np; ++p) h += D.Jp[((size_t)i * n + j) * np + p] * C->c[p];
       A[(size_t)(nAll + i) * N + j] = (R_FINITE(h) ? h : 0.0) + a * C->w[j];
       A[(size_t)(nAll + i) * N + nAll + j] = a;
     }
+    if (D.Jp == NULL) addForcing(x, t, A);
     std::fill(dfdt.begin(), dfdt.end(), 0.0);
   }
 };
@@ -325,7 +368,8 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
   typedef boost::numeric::ublas::vector<double> state_type;
   using boost::numeric::odeint::rosenbrock4_controller;
 
-  auto sys = rxRos4System(ind, c_dydt, jac, neq, neqOde);
+  rxSensBlk blk;
+  auto sys = rxRos4System(ind, c_dydt, jac, neq, neqOde, blk);
   if (neqOde > 0) {
       const double atol = ind->atol2[0], rtol = ind->rtol2[0];
       double dt = ros4FirstStep(*dt0, op, ind);
@@ -339,7 +383,7 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
           state_type state(n);
           std::copy(z0, z0 + n, state.begin());
           if (rec != NULL) rxStepRecSegBegin(rec, *xp, yp, neqOde);
-          rosenbrock4_controller<decltype(stepper)> ctl(atol, rtol, stepper);
+          rosenbrock4_controller<decltype(stepper)> ctl(atol, rtol, rxRos4Hmax(ind), stepper);
           ctl.stepper().stepRec = rec;
           rxIntegrateAdaptive(ctl, system, state, *xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
           if (rec != NULL) rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
@@ -399,7 +443,8 @@ int rxRos4DenseSegment(rx_solve *rx, rx_solving_options *op, rx_solving_options_
   typedef boost::numeric::odeint::rosenbrock4_dense_output<error_stepper_type> dense_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], maxdt, stepper_base_type());
   dense_stepper_type dense_stepper(stepper);
-  auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  rxSensBlk blk;
+  auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde, blk);
 
   double dt = (ind->autoHcur > 0.0) ? ind->autoHcur : (op->HMIN > 0.0 ? op->HMIN : 1e-4);
   sys.first.xout_ = xout;

@@ -146,6 +146,17 @@ rxTest({
   })
 })
 
+# the largest number of steps the solve takes between two records: the smallest maxsteps that solves
+.minSteps <- function(solve) {
+  .ok <- function(n) !inherits(try(suppressWarnings(suppressMessages(solve(n))), silent = TRUE), "try-error")
+  .lo <- 1L
+  .hi <- 100000L
+  while (.lo < .hi) {
+    .mid <- (.lo + .hi) %/% 2L
+    if (.ok(.mid)) .hi <- .mid else .lo <- .mid + 1L
+  }
+  .lo
+}
 rxTest({
   test_that("ros4s takes ros4's own steps: a stiff lagged bolus, and time that starts at 1000", {
     skip_on_cran()
@@ -179,5 +190,15 @@ rxTest({
     for (.n in c("rx__sens_central_BY_lka__", "rx__sens_central_BY_lcl__")) {
       expect_equal(.late[[.n]], .ref[[.n]], tolerance = 1e-7, label = .n)
     }
+    # ros4's steps, not fixed ones: about as many as the plain ros4 solve takes at these tolerances
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*central"
+    .e <- et(amt = 100, cmt = "depot") |> et(c(0.5, 2, 8))
+    .p <- c(lka = 0.3, lcl = -2)
+    .m <- rxode2(.txt)
+    .ros4 <- .minSteps(function(n) rxSolve(.m, .p, .e, method = "ros4", atol = 1e-10, rtol = 1e-10, maxsteps = n))
+    .ros4s <- .minSteps(function(n) {
+      rxSolveAdjointRk4(.txt, .e, .p, names(.p), method = "ros4s", atol = 1e-10, rtol = 1e-10, maxsteps = n)
+    })
+    expect_equal(.ros4s / .ros4, 1, tolerance = 0.1)
   })
 })

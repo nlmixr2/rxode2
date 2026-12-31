@@ -720,3 +720,9 @@ rxUdfUi.obs <- function(fun) {
 .rxPushedDoseResolve <- function() {
   TRUE
 }
+
+# Marker for estimation packages: getIndCmt() / setIndCmt() reach the data rows also
+# after a solve that pushed doses (src/rx2api.c)
+.rxCmtByDataRow <- function() {
+  TRUE
+}

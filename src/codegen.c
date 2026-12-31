@@ -2098,7 +2098,7 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
           nState, nLhs, nPar);
   sAppend(&sbOut, "#define RXG_NEQ1 %d\n#define RXG_NLHS1 %d\n#define RXG_NPAR1 %d\n",
           nState > 0 ? nState : 1, nLhs > 0 ? nLhs : 1, nPar > 0 ? nPar : 1);
-  sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (found_jac == 1 && good_jac == 1) ? 1 : 0);
+  sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (rxJacGiven() && !rxJacPlainGiven()) ? 1 : 0);
   sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
   sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
   sFree(&keyHdr);

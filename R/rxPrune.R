@@ -250,9 +250,10 @@
 ## others 0) and is copied to the modifier after each assignment.
 .rxPruneModRe <- "^(alag|lag|f|F|rate|dur|mtime)[(]"
 
+## The one name of a modifier's helper: only the parenthesis is replaced, so
+## two modifiers (a.b, a_b, a_dot_b) never share one
 .rxPruneModHelper <- function(lhs) {
-  # (a.b and a_b are two names)
-  paste0("rx_", gsub("[^A-Za-z0-9]+", "_", gsub(".", "_dot_", sub("[)]$", "", lhs), fixed = TRUE)))
+  paste0("rx_", sub("(", "_", sub("[)]$", "", lhs), fixed = TRUE))
 }
 
 ## Modifiers assigned anywhere inside an if/else of the quoted model

@@ -86,7 +86,25 @@ rxTest({
     .check(.rate, .cs, .p, rbind(.before, .ev(-1)), 2)
     .check(.rate, "ke", .p, rbind(.before, .ev(-1)), 3)
     .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "tl"), .p, .ev(-1), 3)
-    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "ke"), .p, rbind(.before, .ev(-1)), 3)
+    # alag() also moves the time rate() reads the state
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("trate", "tl"), .p, rbind(.before, .ev(-1)), 3)
+    .check(paste0(.rate, "\nalag(depot) <- exp(tl)"), c("tl", "ke", "b"), .p, rbind(.before, .ev(-1)), 2)
+  })
+
+  test_that("a lag that only its third derivative moves: rate() reads the state at the moved time", {
+    .txt <- paste0("rate(depot) <- exp(trate) + central\nalag(depot) <- 0.5 + tl^3", .body)
+    .m2 <- rxode2(.txt, calcSens = "tl", calcSens2 = "tl", eventSens = "jump")
+    .m3 <- rxode2(.txt, calcSens = "tl", calcSens2 = "tl", calcSens3 = "tl", eventSens = "jump")
+    .before <- data.frame(id = 1, time = 0, evid = 1, amt = 20, rate = 0, ss = 0, ii = 0, cmt = 1)
+    .ss <- .ev(-1)
+    .ss$time[2] <- 3.8 # not at the lagged start
+    .dose <- .ss
+    .dose$amt[1] <- 10
+    .dose$ss[1] <- 0
+    for (.e in list(.ss, .dose)) {
+      .p0 <- c(.p[names(.p) != "tl"], tl = 0)
+      expect_lt(.err(.m3, .m2, .col("tl", "tl", "tl"), .col("tl", "tl"), "tl", .p0, rbind(.before, .e)), 1e-6)
+    }
   })
 
   test_that("data rate with alag(): first to third order", {

@@ -40,6 +40,9 @@ using namespace Rcpp;
 
 extern int fastFactorDataHasNa;
 
+// the number of threads rxode2 itself is set to (src/forder.cpp)
+extern "C" int getRxThreads(const int64_t n, const bool throttle);
+
 SEXP convertId_(SEXP x);
 
 // The first ten of `rows`, then "... (N more)", for a message naming rows
@@ -2186,6 +2189,50 @@ static inline void etTransModeledCheckWarn1(const std::string& w) {
   warningR(w, Named("call.") = false);
 }
 
+// The variables of modelVars$readFirst that the columns `names` supply.  A column
+// that is a covariate supplies that parameter; one that etTrans() reads itself
+// (`own`) supplies nothing; any other one is matched as a covariate is: as
+// written, lower case or upper case.  `covCol` holds column i as i for the data
+// and as -i-1 for `iCov`.
+static void rxReadFirstCols(const CharacterVector &readFirst, const CharacterVector &names, bool icov,
+                            const std::vector<int> &covCol, const std::vector<int> &covParPos,
+                            const CharacterVector &pars, const std::vector<int> &own,
+                            std::vector<std::string> &out) {
+  if (readFirst.size() == 0) return;
+  auto in = [](const CharacterVector &x, const std::string &v) {
+    return std::find(x.begin(), x.end(), v) != x.end();
+  };
+  for (int i = 0; i < names.size(); ++i) {
+    std::string name = as<std::string>(names[i]), lo = name, up = name;
+    auto cov = std::find(covCol.begin(), covCol.end(), icov ? -i - 1 : i);
+    if (cov != covCol.end()) {
+      std::string par = as<std::string>(pars[covParPos[cov - covCol.begin()]]);
+      if (in(readFirst, par)) out.push_back(par);
+      // both PEAK and peak are columns and parameters, and PEAK took both
+      else if (name != par && in(readFirst, name) && in(names, par)) out.push_back(name);
+      continue;
+    }
+    if (std::find(own.begin(), own.end(), i) != own.end()) continue;
+    std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    for (const std::string &v : {name, lo, up}) {
+      if (!in(readFirst, v) || in(pars, v)) continue;
+      out.push_back(v);
+      break;
+    }
+  }
+}
+
+// modelVars$readFirst; none for a model compiled before it existed
+CharacterVector rxReadFirstGet(List mv) {
+  if (!mv.containsElementNamed("readFirst")) return CharacterVector(0);
+  return as<CharacterVector>(mv["readFirst"]);
+}
+
+static inline void rxReadFirstKeep(CharacterVector &cls, const std::vector<std::string> &supplied) {
+  if (!supplied.empty()) cls.attr("readFirst") = supplied;
+}
+
 static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
                                            const IntegerVector& stateProp) {
   const char *off = _("use 'checkModeledRateDur=FALSE' to silence this");
@@ -2368,46 +2415,56 @@ static std::pair<int, int> etCoTimedRun(const std::vector<int> &id, const std::v
   return std::make_pair(first, last);
 }
 
-// Whether a record at record j's subject and time is its copy into compartment
-// cmt, with the infusion flag whI (bolusToo: or a bolus) and flag wh0.  The
-// compartment comes from the evid: a translated table without a CMT column has
-// none of its own
-static bool etTransCopyNear(int j, int cmt, int whI, int wh0, bool bolusToo, const std::vector<int> &id,
-                            const std::vector<double> &time, const std::vector<int> &evid,
-                            const std::vector<int> &idxInput, const IntegerVector &inEvid) {
+// The record at record j's subject and time that is its copy into compartment
+// cmt, with its amount, the infusion flag whI (bolusToo: or a bolus) and flag
+// wh0, and not yet in taken; -1 when there is none.  The compartment comes from
+// the evid: a translated table without a CMT column has none of its own
+static int etTransCopyNear(int j, int cmt, int whI, int wh0, bool bolusToo, const std::vector<char> &taken,
+                           const std::vector<int> &id, const std::vector<double> &time,
+                           const std::vector<int> &evid, const std::vector<double> &amt,
+                           const std::vector<double> &ii, const std::vector<int> &idxInput,
+                           const IntegerVector &inEvid) {
   std::pair<int, int> run = etCoTimedRun(id, time, j);
   for (int q = run.first; q < run.second; ++q) {
-    if (q == j || !etTransInternalRow(q, idxInput, inEvid)) continue;
+    if (q == j || taken[q] || amt[q] != amt[j] || ii[q] != ii[j] ||
+        !etTransInternalRow(q, idxInput, inEvid)) continue;
     int wq, cq, w100q, wIq, w0q;
     getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-    if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return true;
+    if (cq + 1 == cmt && w0q == wh0 && (wIq == whI || (bolusToo && wIq == 0))) return q;
   }
-  return false;
+  return -1;
 }
 
 // For a table without marks: whether dose record j of a translated table has a
 // copy for every target of the split directive at its time (the sort puts them
-// before or after it).  In raw data a dose to a target at the source's time is
-// the user's own
+// before or after it).  A copy belongs to one dose only (taken).  In raw data a
+// dose to a target at the source's time is the user's own
 template <class LagBolus>
 static bool etTransCopiesNearby(int j, int splitKind, const IntegerVector &cmts, const std::vector<int> &id,
                                 const std::vector<double> &time, const std::vector<int> &evid,
+                                const std::vector<double> &amt, const std::vector<double> &ii,
                                 const std::vector<int> &idxInput, const IntegerVector &inEvid,
-                                LagBolus tangentLagBolus) {
+                                LagBolus tangentLagBolus, std::vector<char> &taken) {
   if (!etTransInternalRow(j, idxInput, inEvid)) return false;
   int splitN = cmts.size(), wh, c, wh100, whI, wh0;
   getWh(evid[j], &wh, &c, &wh100, &whI, &wh0);
   bool fixedInf = splitKind == 1 && (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR);
-  int nOther = 0; // (a target equal to the source is the source's own record)
+  std::vector<int> found; // (a target equal to the source is the source's own record)
   for (int k = 1; k < splitN; ++k) {
     if (cmts[k] == cmts[0]) continue;
-    ++nOther;
     // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop
     // are boluses there, at every translation)
     bool lagBolus = fixedInf && tangentLagBolus(cmts[k] - 1);
-    if (!etTransCopyNear(j, cmts[k], whI, wh0, lagBolus, id, time, evid, idxInput, inEvid)) return false;
+    int q = etTransCopyNear(j, cmts[k], whI, wh0, lagBolus, taken, id, time, evid, amt, ii, idxInput, inEvid);
+    if (q < 0) break;
+    taken[q] = 1; // two targets can be one compartment
+    found.push_back(q);
   }
-  return nOther > 0;
+  int nOther = 0;
+  for (int k = 1; k < splitN; ++k) nOther += cmts[k] != cmts[0];
+  if ((int)found.size() == nOther) return nOther > 0;
+  for (int q : found) taken[q] = 0;
+  return false;
 }
 
 // For a model with lag() of a covariate or of time: by input row, the records a
@@ -2444,6 +2501,18 @@ static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
   bool oldAdded = !inAdded.empty() && inAdded[old];
   bool newAdded = !inAdded.empty() && inAdded[row];
   return oldAdded == newAdded ? !oldHasCov : oldAdded;
+}
+
+// Can input row `row` share the record that stands for row `old` (-1: none) at
+// its data time, taking it over when it should?  A data record replaces an added
+// one, never the other way around.  With a lag() of a covariate or of time
+// (inAdded) two data rows keep a record each, as without a lag
+template <class HasCov>
+static bool etTransKnotShared(int &old, int row, const std::vector<char> &inAdded, HasCov hasCov) {
+  if (row < 0 || row == old) return true;
+  if (old >= 0 && !inAdded.empty() && !inAdded[old]) return inAdded[row] != 0;
+  if (old < 0 || etTransKnotTakes(inAdded, row, old, hasCov(old))) old = row;
+  return true;
 }
 
 // lag()/lead() of a covariate or of time count one record per input row: for a
@@ -2598,6 +2667,18 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   IntegerVector statePropSplit = IntegerVector::create();
   if (TYPEOF(mv[RxMv_stateProp]) == INTSXP) {
     statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
+  }
+  // Every tangent* predicate below requires a state named rx_as_ (or rx_sg_,
+  // for the lagged-infusion bolus), so a model with none makes all of them
+  // false and the post-translation passes that act only on them do nothing.
+  bool anyTangentState = false;
+  if (statePropSplit.size() > 0 && statePropSplit.hasAttribute("names")) {
+    CharacterVector nmS0 = statePropSplit.attr("names");
+    for (int iq = 0; iq < nmS0.size() && !anyTangentState; ++iq) {
+      std::string nmq = std::string(CHAR(STRING_ELT(nmS0, iq)));
+      anyTangentState = nmq.compare(0, 6, "rx_as_") == 0 ||
+        nmq.compare(0, 6, "rx_sg_") == 0;
+    }
   }
   // an adjoint tangent copy of a moving infusion window: the state is named rx_as_<state>_<eta> and declares BOTH rate() and dur()
   // (a user's own model may declare both for one compartment; only a tangent state is marked)
@@ -3108,17 +3189,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // per input row, so a std::find() linear scan makes the row loop below cost
   // O(rows * subjects) -- at a fixed 120000 rows, going from 100 to 12000
   // subjects cost 12.6x.  The vectors stay (their size, and the order they are
-  // iterated in for the warnings, are both used); the sets alongside them make
-  // the membership test O(1) and are kept in step at every push_back.
+  // iterated in for the warnings, are both used); the per-level flag vectors
+  // alongside them (allIdSeen/obsIdSeen/zeroIdSeen, built just before the
+  // translation loop) make the membership test an array read.
   std::vector<int> allId;
   allId.reserve(resSize);
-  std::unordered_set<int> allIdSet;
   std::vector<int> obsId;
   obsId.reserve(resSize);
-  std::unordered_set<int> obsIdSet;
   std::vector<int> zeroId;
   zeroId.reserve(resSize);
-  std::unordered_set<int> zeroIdSet;
   // (id, time) of every lagged-dose knot emitted, and its row, so a
   // re-translated table's own knots and its dose records never emit the same
   // knot twice
@@ -3192,15 +3271,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto addKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
-    if (it != knotRow.end()) {
-      // a data record replaces an added one, never the other way around
-      int old = idxInput[it->second];
-      if (row >= 0 &&
-          (old < 0 || etTransKnotTakes(inAdded, row, old, rowHasCovData(old)))) {
-        idxInput[it->second] = row;
-      }
-      return;
-    }
+    if (it != knotRow.end() && etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData)) return;
     knotRow[key] = (int)idxInput.size();
     id.push_back(kid);
     evid.push_back(8);
@@ -3581,6 +3652,44 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // - Loops over the input dataset
   // - Changes nonmem-style evid to classic rxode events
   // - adds infusion endings and additional doses
+  // The common case appends one record per input row, so size the output
+  // buffers once instead of letting thirteen vectors double their way up.
+  {
+    size_t nRes = (size_t)inTime.size();
+    if (nRes > 0) {
+      id.reserve(nRes);
+      evid.reserve(nRes);
+      cmtF.reserve(nRes);
+      time.reserve(nRes);
+      amt.reserve(nRes);
+      ii.reserve(nRes);
+      dv.reserve(nRes);
+      limit.reserve(nRes);
+      cens.reserve(nRes);
+      idxInput.reserve(nRes);
+      addlCovDose.reserve(nRes);
+      recImplied.reserve(nRes);
+      doseRow.reserve(nRes);
+    }
+  }
+  // 'cid' is a level of the 'id' factor, so first-appearance membership is a
+  // flag indexed by the level, not a hash lookup once per record.  The
+  // allId/obsId/zeroId vectors keep the push order they had.
+  // 'id' may not be NA (rejected above), so every cid is a level >= 1; with no
+  // id column every record is cid 1 whatever the level count, so size by the
+  // largest cid the loop can see rather than by the levels alone.
+  int maxCid = idLvl.size() < 1 ? 1 : (int)idLvl.size();
+  if (idCol == -1) {
+    if (maxCid < 1) maxCid = 1;
+  } else {
+    for (int q = 0; q < inId.size(); ++q) {
+      if (inId[q] > maxCid) maxCid = inId[q];
+    }
+  }
+  const int nIdSeen = maxCid + 1;
+  std::vector<unsigned char> allIdSeen(nIdSeen, 0);
+  std::vector<unsigned char> obsIdSeen(nIdSeen, 0);
+  std::vector<unsigned char> zeroIdSeen(nIdSeen, 0);
   for (int i = 0; i < inTime.size(); i++) {
     if (idCol == -1) cid = 1;
     else cid = inId[i];
@@ -3637,9 +3746,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     else cii = inIi[i];
     if (ISNA(cii)) cii=0.0;
 
-    if (allIdSet.find(cid) == allIdSet.end()) {
+    if (!allIdSeen[cid]) {
       allId.push_back(cid);
-      allIdSet.insert(cid);
+      allIdSeen[cid] = 1;
       // New ID
       // Add mtime records
       for (j = nMtime; j--;) {
@@ -3875,9 +3984,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           cevid=2;
         }
         if ((cevid == 0 || (cevid == 2 && evid2isObs)) &&
-            obsIdSet.find(cid) == obsIdSet.end()) {
+            !obsIdSeen[cid]) {
           obsId.push_back(cid);
-          obsIdSet.insert(cid);
+          obsIdSeen[cid] = 1;
         }
       } else {
         if (mdvCol != -1 && (inMdv[i] == 0 || IntegerVector::is_na(inMdv[i]))) {
@@ -3955,9 +4064,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
       }
       if ((cevid == 0 || (cevid == 2 && evid2isObs)) &&
-          obsIdSet.find(cid) == obsIdSet.end()) {
+          !obsIdSeen[cid]) {
         obsId.push_back(cid);
-        obsIdSet.insert(cid);
+        obsIdSeen[cid] = 1;
       }
       if (caddl > 0) {
         Rf_warningcall(R_NilValue, "%s", _("'addl' is ignored with observations"));
@@ -4014,9 +4123,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         cmtF.push_back(cmt);
         time.push_back(ctime);
         if (ctime == 0){
-          if (zeroIdSet.find(cid) == zeroIdSet.end()){
+          if (!zeroIdSeen[cid]){
             zeroId.push_back(cid);
-            zeroIdSet.insert(cid);
+            zeroIdSeen[cid] = 1;
           }
         }
         amt.push_back(NA_REAL);
@@ -4068,9 +4177,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       break;
     case 2:
       cevid = 2;
-      if ((cevid == 0 || (cevid == 2 && evid2isObs)) && obsIdSet.find(cid) == obsIdSet.end()){
+      if ((cevid == 0 || (cevid == 2 && evid2isObs)) && !obsIdSeen[cid]){
         obsId.push_back(cid);
-        obsIdSet.insert(cid);
+        obsIdSeen[cid] = 1;
       }
       if (flg == 30){
         rateI = 0;
@@ -4091,9 +4200,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         cmtF.push_back(cmt);
         time.push_back(ctime);
         if (ctime == 0){
-          if (zeroIdSet.find(cid) == zeroIdSet.end()){
+          if (!zeroIdSeen[cid]){
             zeroId.push_back(cid);
-            zeroIdSet.insert(cid);
+            zeroIdSeen[cid] = 1;
           }
         }
         amt.push_back(NA_REAL);
@@ -4144,9 +4253,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       time.push_back(ctime);
       hasReset = true;
       if (ctime == 0){
-        if (zeroIdSet.find(cid) == zeroIdSet.end()){
+        if (!zeroIdSeen[cid]){
           zeroId.push_back(cid);
-          zeroIdSet.insert(cid);
+          zeroIdSeen[cid] = 1;
         }
       }
       amt.push_back(NA_REAL);
@@ -4191,9 +4300,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       time.push_back(ctime);
       hasReset = true;
       if (ctime == 0){
-        if (zeroIdSet.find(cid) == zeroIdSet.end()){
+        if (!zeroIdSeen[cid]){
           zeroId.push_back(cid);
-          zeroIdSet.insert(cid);
+          zeroIdSeen[cid] = 1;
         }
       }
       amt.push_back(NA_REAL);
@@ -4430,9 +4539,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         bool covKnot = rep == 0 && !addlKeepsCov && lagCmt;
         if (covKnot || lagState) addKnot(cid, ctime, covKnot ? (int)i : -1);
         if (rep == 0 && ctime == 0){
-          if (zeroIdSet.find(cid) == zeroIdSet.end()){
+          if (!zeroIdSeen[cid]){
             zeroId.push_back(cid);
-            zeroIdSet.insert(cid);
+            zeroIdSeen[cid] = 1;
           }
         }
         if (ctime > addlStop) break;
@@ -4528,6 +4637,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     mxCmt = 0;
     bool ssPromoteWarned = false;
     const int splitId = etTransSplitId(splitKind, splitCmts);
+    std::vector<char> splitTaken(evid.size(), 0); // copies already matched to their dose
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
       if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
@@ -4553,7 +4663,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                      _("the table's doses were split by another split directive; use the untranslated data"));
       }
       if (!splitKnown && splitThis && anyClassicEvid) {
-        splitDone = etTransCopiesNearby(j, splitKind, splitCmts, id, time, evid, idxInput, inEvid, tangentLagBolus);
+        splitDone = etTransCopiesNearby(j, splitKind, splitCmts, id, time, evid, amt, ii, idxInput, inEvid,
+                                        tangentLagBolus, splitTaken);
       }
       if (splitDone) splitThis = false;
       // does this record get promoted to modeled infusion pairs, and to how many targets
@@ -4713,7 +4824,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // (or never split by this model's own directive) keeps the mark.
   // the start / stop records of a fixed infusion into a tangent state of a lagged window (rx_as_*, declares alag() and f()) are boluses of the
   // rate and of minus the rate, at every translation (the first translation may not know the target's properties)
-  if (statePropSplit.size() > 0) {
+  if (anyTangentState) {
     for (int j = 0; j < (int)evid.size(); ++j) {
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
@@ -4721,7 +4832,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         evid[j] = ((cq / 100) * 100000) + ((cq % 100) + 1) * 100 + w0q;
     }
   }
-  if (statePropSplit.size() > 0 && splitInfusion.size() >= 2) {
+  if (anyTangentState && splitInfusion.size() >= 2) {
     // (again at every translation: a table translated before the target's properties were known)
     for (int j = 0; j < (int)evid.size(); ++j) {
       int wq, cq, w100q, wIq, w0q;
@@ -4738,7 +4849,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
-  if (hasModeledRateDur && statePropSplit.size() > 0) {
+  if (hasModeledRateDur && anyTangentState) {
     for (int j = 0; j < (int)evid.size(); ++j) {
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
@@ -4780,7 +4891,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (obsId.size() != allId.size()){
       std::string idWarn = "IDs without observations dropped:";
       for (j = allId.size(); j--;){
-        if (obsIdSet.find(allId[j]) == obsIdSet.end()){
+        if (!obsIdSeen[allId[j]]){
           idWarn = idWarn + " " +as<std::string>(idLvl[allId[j]-1]);
           doseId.push_back(allId[j]);
           doseIdSet.insert(allId[j]);
@@ -4797,11 +4908,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (zeroId.size() != allId.size()) {
     std::string idWarn = "IDs without zero-time start at the first observed time:";
     for (j = allId.size(); j--;){
-      if (zeroIdSet.find(allId[j]) == zeroIdSet.end()){
+      if (!zeroIdSeen[allId[j]]){
         bool skipIt=false;
         if (!keepDosingOnly){
           // Excluded from list
-          if (obsIdSet.find(allId[j]) == obsIdSet.end()){
+          if (!obsIdSeen[allId[j]]){
             skipIt=true;
           }
         }
@@ -4829,6 +4940,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (!_ini0) Rf_warningcall(R_NilValue, "%s", idWarn.c_str());
   }
+  CharacterVector readFirst = rxReadFirstGet(mv);
+  std::vector<std::string> readFirstIn;
+  rxReadFirstCols(readFirst, dName, false, covCol, covParPos, pars,
+                  {idCol, evidCol, timeCol, amtCol, cmtCol, dvCol, ssCol, rateCol, durCol, addlCol,
+                   iiCol, mdvCol, dvidCol, censCol, limitCol, methodCol}, readFirstIn);
+  rxReadFirstCols(readFirst, diName, true, covCol, covParPos, pars, {idIcovCol}, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
   if (!obsAmtDoseRows.empty()) {
@@ -4858,48 +4975,85 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   REprintf("  Time7: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
   _lastT0 = clock();
 #endif
-  IntegerVector ivId = wrap(id);
-  NumericVector nvTime = wrap(time);
-  IntegerVector ivEvid = clone(wrap(evid));
+  // The tie key of every translated record, and the records of a subject that
+  // is dropped (they sort after every kept record and are cut off below).
+  std::vector<int> sortKey(evid.begin(), evid.end());
+  std::vector<unsigned char> dropRow(id.size(), 0);
 
   // tieOrder="data": a constant key, so the stable sort keeps the order the
   // records were emitted in, which is the row order of inData
   bool dataTieOrder = (tieOrder == "data");
   if (!keepDosingOnly && doseId.size() > 0) {
 #define sortID if (dataTieOrder) {              \
-      ivEvid[j] = 0;                            \
-    } else if (ivEvid[j]==3){                   \
-      ivEvid[j] = NA_INTEGER+1;                 \
+      sortKey[j] = 0;                           \
+    } else if (sortKey[j]==3){                  \
+      sortKey[j] = NA_INTEGER+1;                \
     } else if (amt[j] == 0){                    \
-      ivEvid[j] = NA_INTEGER+2;                 \
+      sortKey[j] = NA_INTEGER+2;                \
     } else {                                    \
-      ivEvid[j] = -etTransModeledStopKey(ivEvid[j]); \
+      sortKey[j] = -etTransModeledStopKey(sortKey[j]); \
     }
-    for (int j = ivId.size(); j--; ){
-      if (!(doseIdSet.find(ivId[j]) == doseIdSet.end())){
-        ivId[j] = NA_INTEGER; // Drop
+    for (int j = (int)id.size(); j--; ){
+      if (!(doseIdSet.find(id[j]) == doseIdSet.end())){
+        dropRow[j] = 1; // Drop
       }
       // Duplicated below for speed.
       sortID
         }
   } else {
-    for (int j = ivEvid.size(); j--; ){
+    for (int j = (int)sortKey.size(); j--; ){
       sortID
         }
   }
 #undef sortID
-  Function order3  = getRxFn(".order3");
   Function order1  = getRxFn(".order1");
-  IntegerVector ord;
   IntegerVector ordI;
-  ord = order3(ivId, nvTime, ivEvid);
-  ord = ord - 1;
-  idxOutput = as<std::vector<int>>(ord);
-  while (idxOutput.size() > 0 && IntegerVector::is_na(ivId[idxOutput.back()])) {
-    idxOutput.pop_back();
+  // Order the records by (id, time, tie key), stably.  Every record carries
+  // its subject's level of the 'id' factor, so the first key is a counting
+  // sort over the levels and each subject's block is then ordered on its own
+  // -- one subject at a time, over rxode2's own thread count.  The emitted
+  // order of a subject's records is a few already-ordered runs (the
+  // observations, then each dose series), which is what timsort merges in
+  // linear time.
+  {
+    const int nRec = (int)id.size();
+    int maxId = (int)idLvl.size();
+    for (int j = 0; j < nRec; ++j) if (id[j] > maxId) maxId = id[j];
+    const int dropB = maxId + 1;
+    std::vector<int> start(maxId + 3, 0);
+    for (int j = 0; j < nRec; ++j) start[(dropRow[j] ? dropB : id[j]) + 1]++;
+    for (int b = 1; b <= maxId + 2; ++b) start[b] += start[b - 1];
+    std::vector<int> fill(start.begin(), start.end());
+    std::vector<int> ord2(nRec);
+    for (int j = 0; j < nRec; ++j) {
+      ord2[fill[dropRow[j] ? dropB : id[j]]++] = j;
+    }
+    const int nKeep = start[dropB];
+    const double *timeP = time.data();
+    const int *keyP = sortKey.data();
+    int *ordP = ord2.data();
+    const int nthr = getRxThreads((int64_t)nRec, true);
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(nthr) schedule(dynamic)
+#endif
+    for (int b = 1; b <= maxId; ++b) {
+      int s0 = start[b], e0 = start[b + 1];
+      if (e0 - s0 > 1) {
+        SORT(ordP + s0, ordP + e0,
+             [timeP, keyP](int ia, int ib) {
+               double ta = timeP[ia], tb = timeP[ib];
+               bool na = ISNAN(ta), nb = ISNAN(tb);
+               if (na != nb) return nb;  // NA/NaN last, as na.last=TRUE
+               if (!na && ta != tb) return ta < tb;
+               return keyP[ia] < keyP[ib];
+             });
+      }
+    }
+    idxOutput = std::vector<int>(ord2.begin(), ord2.begin() + nKeep);
   }
   if (hasModeledRateDur) {
     // only needed when RATE=-1/-2 is present; see issue #1218
+    IntegerVector ivEvid = wrap(sortKey);
     etTransPairModeledRateDur(idxOutput, id, time, evid, ivEvid, idLvl);
   }
   if (hasIcov) {
@@ -5726,6 +5880,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
+  // for the warning of .rxReadFirstWarn(), which a solve gives once
+  rxReadFirstKeep(cls, readFirstIn);
   tmp = lstF[0];
   if (redoId){
     Rf_setAttrib(tmp, R_ClassSymbol, wrap("factor"));

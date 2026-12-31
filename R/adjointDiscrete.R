@@ -24,6 +24,7 @@
 #' @keywords internal
 .rxDiscreteAdjointBuild <- function(object, calcSens) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -375,15 +376,7 @@
   .lhsNm <- sub("=.*$", "", model$..lhs)
   .outConst <- unname(.lhs0[!.isStr & names(.lhs0) %in% mv$lhs & !(names(.lhs0) %in% .lhsNm)])
   # covariate interpolation and dose-splitting declarations
-  .decl <- sub(
-    ";[[:space:]]*$",
-    "",
-    grep(
-      "^(locf|linear|nocb|midpoint|splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]",
-      .norm,
-      value = TRUE
-    )
-  )
+  .decl <- .rxDirectiveLines(mv)
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
   # a model time keeps its place among the ODEs (`mtAt`: how many of them precede it), its value written in the
@@ -704,6 +697,7 @@
   # assignments, each activated only when the data flags that dose.  A numeric
   # default such as `k <- 0.5` stays symbolic so the solve can override it;
   # other constants (`z <- 5; if (t > 1) z <- 2`) are substituted.
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- .rxLoadPrune(object, doConst = rxode2::rxModelVars(object)$params, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -2248,7 +2242,7 @@
   }
   .rxAdjointRefuseLinCmt(object)
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
-  .ret <- list(model = .rxAdjointCompile(.ex$text), info = .ex)
+  .ret <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
@@ -2507,7 +2501,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
     # (tangent states jump at the doses only where the engine transposes that)
     .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
-    .hit <- list(model = .m, np = .ex$np)
+    .hit <- list(model = .rxReadFirstSet(.m, object), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(

@@ -981,9 +981,7 @@ names.rxEt <- function(x) {
       .newEnv$ids <- sort(unique(as.integer(.sub$id)))
       .newEnv$nobs <- sum(.sub$evid == 0L, na.rm = TRUE)
       .newEnv$ndose <- sum(.sub$evid != 0L, na.rm = TRUE)
-      for (.ii in .newEnv$ids) {
-        .newEnv$chunks[[.ii]] <- .sub[.sub$id == .ii, , drop = FALSE]
-      }
+      .newEnv$chunks <- .etChunksById(.sub, .newEnv$ids) # nolint
     } else {
       .newEnv$ids <- 1L
       .newEnv$nobs <- 0L
@@ -2156,10 +2154,7 @@ etExpand <- function(et) {
     .expanded <- .etExpandAddl(.mat, .env) # nolint
     .newEnv$groups <- list()
     if (nrow(.expanded) > 0L) {
-      .ids <- unique(as.integer(.expanded$id))
-      for (.i in .ids) {
-        .newEnv$chunks[[.i]] <- .expanded[.expanded$id == .i, , drop = FALSE]
-      }
+      .newEnv$chunks <- .etChunksById(.expanded, unique(as.integer(.expanded$id))) # nolint
     }
   }
   .newEnv$units <- .env$units

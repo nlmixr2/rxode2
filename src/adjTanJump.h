@@ -160,6 +160,7 @@ struct rxAdjTanWin {
   int from = -1, last = INT_MAX;
   double t0 = 0.0, t1 = R_PosInf;   // the times the input runs between (t1: also a record that cancels it)
   bool per = false;   // the infusion of a steady state's interval (rxAdjPer)
+  bool pushed = false;   // one of a lagged steady-state dose: the solve runs it at a fixed rate and reads it once
   bool live = false;  // a parameter moves it (read())
   // the time f(), rate() and dur() are read at: the landing time for f() of a fixed duration (atLand), which moves with
   // the lag, else the dose's data time
@@ -554,6 +555,7 @@ struct rxAdjRecList {
   // fixed duration's f() is read where the regimen lands, not at the record or (a lag longer than ii) at this start
   void openSs(const rxAdjHit &h, int kind, double t) {
     open(h.c, kind, h.ss.start, h.ss.stop, t, h.ss.rateOn, h.ss.dur, h.hist);
+    W.back().pushed = h.ss.lag > 0.0;
     if (h.ss.lag > 0.0 && W.back().atLand) W.back().tRead = h.t + h.ss.lag;
   }
   // the interval of the steady state of h, entry i, as entries
@@ -947,7 +949,7 @@ struct rxAdjRecList {
   // whether a data record during modeled infusion w gives other derivatives of its rate() or dur(), differs(i, t): the
   // solve reads it again there, also where the value is the same (adjRereadCheck())
   template <class Fn> bool rereadMoves(const rxAdjTanWin &w, Fn &&differs) const {
-    if (w.per || (w.kind != rxTanModRate && w.kind != rxTanModDur) ||
+    if (w.per || w.pushed || (w.kind != rxTanModRate && w.kind != rxTanModDur) ||
         !modeledRereadKind(rx, w.kind == rxTanModDur ? MODELED_DUR : MODELED_RATE) ||
         (!(rx->needSort & needSortModeledVary) && op->ncov == 0)) return false;
     for (int i = w.rec + 1; i < ind->n_all_times; ++i) {
