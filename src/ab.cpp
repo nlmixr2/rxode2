@@ -49,12 +49,12 @@ RX_TLS_OBJ(static, std::vector<abRecCall>, abAdjCalls);
 // delay() models: the record of the steps rk4s_dde reverses through the history (t0/h per step, the start and end
 // states, the record-state snapshots); NULL when not recording
 static thread_local rk4s_rec              *abAdjDde    = NULL;
-// the base state just before each dose record (by sorted position) when a modeled alag()
-// moves it: the lag term needs f(x-) at the landing time, and a replace has lost x-
+// the base state just before each dose record (by sorted position) when a modeled alag() moves it (the lag term needs
+// f(x-) at the landing time, and a replace has lost x-), or with delay() (the jump that arrives later)
 RX_TLS_OBJ(static, std::vector<std::vector<double> >, abAdjPre);
 
 static inline void abAdjSavePre(rx_solving_options *op, rx_solving_options_ind *ind, int i, const double *yp) {
-  if (!abAdjActive || op->adjDlagOff < 0 || !isDose(getEvid(ind, ind->ix[i]))) return;
+  if (!abAdjActive || (op->adjDlagOff < 0 && !op->hasDelay) || !isDose(getEvid(ind, ind->ix[i]))) return;
   if ((int)abAdjPre.size() <= i) rxMemResize(adjointSweep, abAdjPre, i + 1);
   rxMemAssign(adjointSweep, abAdjPre[i], yp, yp + op->adjNbase);
 }
