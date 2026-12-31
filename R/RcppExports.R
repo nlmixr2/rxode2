@@ -821,6 +821,10 @@ rxSolveSetup <- function() {
     .Call(`_rxode2_rxSolveSetup`)
 }
 
+rxNTimeCopies_ <- function() {
+    .Call(`_rxode2_rxNTimeCopies_`)
+}
+
 rxSolveFromRaw_ <- function(obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits) {
     .Call(`_rxode2_rxSolveFromRaw_`, obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits)
 }
@@ -1282,6 +1286,22 @@ rxMemoryAdjCompanion_ <- function(mv, method) {
 #' @noRd
 rxMemoryRos4Components_ <- function(neq, cores) {
     .Call(`_rxode2_rxMemoryRos4Components_`, neq, cores)
+}
+
+#' Report the byte size of the implicit methods' block system
+#'
+#' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+#' plain states' Jacobian, the couplings, the work vectors, and at most 8
+#' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+#' per thread: a steady state solves inside the record loop.
+#'
+#' @param neq Number of ODE states, sensitivities included.
+#' @param nPlain Number of ODE states without the sensitivities.
+#' @param cores Number of parallel OMP threads.
+#' @return Named numeric vector with \code{sensBlkWork} bytes.
+#' @noRd
+rxMemorySensBlkComponents_ <- function(neq, nPlain, cores) {
+    .Call(`_rxode2_rxMemorySensBlkComponents_`, neq, nPlain, cores)
 }
 
 #' Report the byte sizes of the spline/pchip covariate knot buffers

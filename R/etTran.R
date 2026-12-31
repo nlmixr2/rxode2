@@ -301,7 +301,7 @@ etTrans <- function(
   tieOrder <- match.arg(tieOrder)
   checkmate::assertLogical(addlDropPastObs, any.missing = FALSE, len = 1)
   inData <- .etTransInData(inData)
-  .Call(
+  .ret <- .Call(
     `_rxode2_etTrans`,
     inData,
     obj,
@@ -320,6 +320,9 @@ etTrans <- function(
     checkModeledRateDur,
     addlDropPastObs
   )
+  # (a solve gives this warning itself)
+  .rxReadFirstWarn(rxModelVars(obj), attr(class(.ret), "readFirst"))
+  .ret
 }
 
 # The columns of an event table for C++; other data are returned as they are
@@ -578,7 +581,7 @@ etTransEvid <- function(data) {
   }
   .warned <- FALSE
   .ret <- withCallingHandlers(
-    etTrans(
+    .rxReadFirstQuiet(etTrans(
       inData,
       obj,
       addCmt,
@@ -595,7 +598,7 @@ etTransEvid <- function(data) {
       resetCancelsPending,
       checkModeledRateDur,
       addlDropPastObs
-    ),
+    )),
     warning = function(w) {
       .warned <<- TRUE
       NULL
