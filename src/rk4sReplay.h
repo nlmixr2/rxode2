@@ -2,29 +2,32 @@
 // taken interval by interval instead of solving the subject again.  Included by rk4s.cpp.
 //
 // A plain solve tests its states only (est's inner solve: the plain states and their eta tangents), so a recorded step is
-// a proposal: it is taken when the sensitivity of rxAdjComp.h passes the test of the reversal's own solve on it.  d has
-// the plain states only: the tangents are sensitivities that the solve did test.  Where it does not pass, the
+// a proposal: the sensitivity of rxAdjComp.h goes along, and the steps are taken as long as its error stays within
+// what the reversal's own solve allows (rxAdjCompTol a step, over all steps) and the method is stable on them.  d has
+// the plain states only: the tangents are sensitivities that the solve did test.  Where that ends, the
 // reversal's own solve goes on from the start of that step; the record's later intervals then start from other states and
 // are solved too.  The companion's values at the stages, which the reversal reads, go to the record on the way.
 #ifndef RK4S_REPLAY_H
 #define RK4S_REPLAY_H
-static rk4sBlkLay rk4sBlkLayOf(int nBase, void *spH);
 struct rk4sReplay {
   rxStepReplay rp;
   rk4sSpPat P; rk4sRosTen H;
   int nH = 0; void *sp = NULL;
   rxAdjComp C;                                     // the sensitivity, of the P.n plain states
+  double sum = 0.0;                                // the scaled errors of the steps taken
   bool off = false;                                // some step was not taken: the gradient made steps of its own
   std::vector<double> kd, z, dHi, dLo, M, L, ft, cp;
   std::vector<int> piv;
   std::vector<double> v, u, y, f0, f1; double pr = 0.0;   // the power iteration of the stability cap (rks_rho_est)
 
   // whether the record of this subject at this point can be taken (sp: the companion; key: rxAdjSolveKey)
-  bool open(int sub, int method, const std::vector<double> &key, void *spH, const rk4sBlkLay &blk, int nBase, int np) {
+  bool open(int sub, int method, const std::vector<double> &key, void *spH, int nBase, int np) {
     rp.R = rxStepKeepGet(sub, method, key.data(), key.size());
     if (rp.R == NULL) return false;
-    bool ok = spH != NULL && blk.on() && rp.R->nq == nBase && rp.R->ny == nBase && rk4sSpBlkPattern(spH, blk, np, P);
-    for (int i = 0; ok && i < P.n; ++i) ok = P.at[i] == i;
+    rk4sBlkLay blk;   // (no blocks, or not the plain states first: all states are one)
+    blk.n = nBase; blk.nb = 1;
+    if (spH != NULL && rk4sCompN(spH, nBase) < nBase) blk = rk4sBlkLayOf(nBase, spH);
+    bool ok = spH != NULL && rp.R->nq == nBase && rp.R->ny == nBase && rk4sSpBlkPattern(spH, blk, np, P);
     if (ok && method == RX_STEP_REC_ROS4) {
       rk4sSpTen T;
       rk4sSpTenGet(spH, T);
@@ -51,8 +54,8 @@ struct rk4sReplay {
     const rksStepSys sys = {NULL, NULL, 0, &C, ind};
     return sys.err(C.d.data(), dHi.data(), dLo.data(), C.atol, C.rtol, T, h, kd.data());
   }
-  // whether an explicit step of size h from the stage state a stays inside the method's stability region, in which the
-  // reversal's own steps are kept (rks_do_steps_adaptive()).  The companion holds J at a.
+  // whether an explicit step of size h from the stage state a stays inside the method's stability region (T.stabArg
+  // holds 0.85 times its radius, the margin of a step that is still to be made).  The companion holds J at a.
   bool stable(const rksTableau &T, rx_solving_options_ind *ind, t_dydt dydt, int *neq, double t, double h, const double *a,
               int nq) {
     if (!(T.stabRe > 0.0)) return true;
@@ -62,7 +65,8 @@ struct rk4sReplay {
       for (int e = C.rs[i]; e < C.rs[i + 1]; ++e) if (C.col[e] < P.n) r += std::fabs(C.jv[C.slot[e]]);
       norm = std::max(norm, r);
     }
-    if (std::fabs(h) * norm <= *std::min_element(T.stabArg, T.stabArg + 91)) return true;   // (|lambda| <= the norm)
+    const double hm = 0.85 * std::fabs(h);
+    if (hm * norm <= *std::min_element(T.stabArg, T.stabArg + 91)) return true;   // (|lambda| <= the norm)
     if (v.empty()) {
       rxMemResize(adjointSweep, v, nq); rxMemResize(adjointSweep, u, nq); rxMemResize(adjointSweep, y, nq);
       rxMemResize(adjointSweep, f0, nq); rxMemResize(adjointSweep, f1, nq);
@@ -76,7 +80,7 @@ struct rk4sReplay {
     pr = 0.0;   // (an event may have moved the state)
     const double rho = rks_rho_est(dydt, neq, nq, nq, t0, a, f0.data(), v.data(), u.data(), &pr, y.data(), f1.data(), 3,
                                    &ang);
-    return std::fabs(h) * rho <= (ang <= 90.0 ? T.stabArg[(int)ang] : 0.85 * T.stabRe);
+    return hm * rho <= (ang <= 90.0 ? T.stabArg[(int)ang] : 0.85 * T.stabRe);
   }
   // ... of a Rosenbrock step with the stage vectors g: the method on (y, d), whose matrix has J(y) for d and L =
   // d(J (d + w y) + F_p c)/dy between them.  The companion's second derivatives at the start go to hv
@@ -117,7 +121,8 @@ struct rk4sReplay {
     rksAddTerms(T.b, s, 1.0, n, C.d.data(), kd.data(), dHi.data());
     double e = 0.0;   // (the last stage vector is ros4's error estimate)
     for (int i = 0; i < n; ++i) {
-      const double r = kd[(size_t)(s - 1) * n + i] / C.scale(std::max(std::fabs(C.d[i]), std::fabs(dHi[i])));
+      const double r = kd[(size_t)(s - 1) * n + i] /
+        (C.atol + C.rtol * std::max(std::fabs(C.d[i]), std::fabs(dHi[i])));
       e += r * r;
     }
     return std::sqrt(e / n);
@@ -162,7 +167,10 @@ struct rk4sReplay {
       const double t = R.t0[g.n1], h = R.h[g.n1], *a = &R.a[g.n1 * sq];
       const double err = T.rosenbrock ? tryRos(T, ind, t, h, a, &R.k[g.n1 * sq], nq, nonAuto, rec->hv)
                                       : tryExplicit(T, ind, t, h, a, nq);
-      if (!(err <= 1.0) || (!T.rosenbrock && !stable(T, ind, dydt, neq, t, h, a, nq))) break;
+      // (the sum over the record's steps is bounded, not each one: their size was chosen for the states)
+      if (!(sum + err <= rxAdjCompTol * (double)R.nStep()) ||
+          (!T.rosenbrock && !stable(T, ind, dydt, neq, t, h, a, nq))) break;
+      sum += err;
       std::swap(C.d, dHi);
       rec->jv.insert(rec->jv.end(), C.jv.begin(), C.jv.begin() + (size_t)T.s * nJ);
       hMax = std::max(hMax, std::fabs(h));
@@ -196,7 +204,7 @@ struct rk4sReplayScope {
     if (op->adjoint == 0 || not_ || method == 0 || op->stiff2 > 0 || op->hasDelay || !rxStepKeepAsk(8, sub)) return;
     std::vector<double> key;
     rxAdjSolveKey(key, rx, op, ind);
-    if (R_.open(sub, method, key, spH, rk4sBlkLayOf(op->adjNbase, spH), op->adjNbase, op->adjNp)) rk4sReplayCur = &R_;
+    if (R_.open(sub, method, key, spH, op->adjNbase, op->adjNp)) rk4sReplayCur = &R_;
   }
   ~rk4sReplayScope() { rk4sReplayCur = NULL; if (sub >= 0) rxStepKeepSpend(sub, R.complete()); }
 };

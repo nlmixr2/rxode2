@@ -284,7 +284,7 @@ struct rk4sFx0 {
 // bit-identical to their class's; proportional ones differ by rounding only (the test is rk4sLaneTol).  F_p^T is
 // formed once per step over the stages, so its sums differ from the single-set pass by rounding only.
 struct rk4sLaneScr {
-  std::vector<double> Y, Y0, KB, AB, MU, MJ;   // KB: the stage kb of every stage (stage i at i * m)
+  std::vector<double> Y, Y0, KB, AB, MU, MJ, G;   // KB: the stage kb of every stage (stage i at i * m)
   struct Mem { int r, cls, ai; double c; };   // a member: block r of the active set ai is c times class cls's vector
   std::vector<Mem> mem;                       // ordered by block
   std::vector<int> setOf, clsSet, clsBlk;   // set of each block-0 lane; (set, block) holding each class's vector
@@ -575,9 +575,11 @@ static inline void rk4sLuSolveTMulti(const double *W, int n, const int *piv, dou
 // block, listed for block 0 and equal in every block (rk4sRosTenLay() checks the places, rk4sRosTenEq() the values of
 // other slots); cross: a in block r, c in block 0
 struct rk4sRosTen {
-  struct E { int a, b, c, k; };       // a, c: the row within the block; k: the slot of the value
+  struct E { int a, b, c, k, g = 0; };   // a, c: the row within the block; k: the slot of the value; g: its pair
   std::vector<E> own;
   std::vector<std::vector<E> > cross, par;   // by block r (cross: r >= 1); par: c is the parameter
+  std::vector<std::pair<int, int> > pair;   // the pairs (a, b) of all entries, those with b in block 0 first (n0)
+  int n0 = 0;
   std::vector<std::pair<int, int> > eq;      // slots of blocks >= 1 that have to hold the value of block 0's slot
   std::vector<int> same;               // the first parameter with the entries of p (the others have none in par)
 };
@@ -591,6 +593,24 @@ static inline void rk4sRosParSame(int np, rk4sRosTen &H) {
   for (std::vector<rk4sRosTen::E> &v : H.par)
     v.erase(std::remove_if(v.begin(), v.end(), [&](const rk4sRosTen::E &e) { return H.same[e.c] != e.c; }), v.end());
 }
+// the entries' pairs (a, b), numbered
+static inline void rk4sRosPairs(const rk4sSpPat &P, rk4sRosTen &H) {
+  H.pair.clear();
+  auto each = [&](auto fn) {
+    for (rk4sRosTen::E &e : H.own) fn(e);
+    for (std::vector<std::vector<rk4sRosTen::E> > *l : {&H.cross, &H.par})
+      for (std::vector<rk4sRosTen::E> &v : *l) for (rk4sRosTen::E &e : v) fn(e);
+  };
+  for (int pass = 0; pass < 2; ++pass) {
+    each([&](rk4sRosTen::E &e) {
+      if ((P.pos[e.b] < P.n) != (pass == 0)) return;
+      const std::pair<int, int> p(e.a, e.b);
+      e.g = (int)(std::find(H.pair.begin(), H.pair.end(), p) - H.pair.begin());
+      if (e.g == (int)H.pair.size()) H.pair.push_back(p);
+    });
+    if (pass == 0) H.n0 = (int)H.pair.size();
+  }
+}
 // false when some block's own entries are not block 0's (the lanes would not serve them)
 static inline bool rk4sRosTenLay(const rk4sSpPat &P, const rk4sSpTen &T, int nBase, rk4sRosTen &H) {
   const int n = P.n;
@@ -600,15 +620,15 @@ static inline bool rk4sRosTenLay(const rk4sSpPat &P, const rk4sSpTen &T, int nBa
   std::vector<int> nOwn((size_t)P.nb, 0);
   for (size_t t = 0; t < T.jpQ.size(); ++t) {
     const int ab = T.jpQ[t] / P.np, a = ab / nBase;
-    H.par[blkOf(a)].push_back({rowOf(a), ab % nBase, T.jpQ[t] % P.np, T.jpK[t]});
+    H.par[blkOf(a)].push_back({rowOf(a), ab % nBase, T.jpQ[t] % P.np, T.jpK[t], 0});
   }
   rk4sRosParSame(P.np, H);
   for (int pass = 0; pass < 2; ++pass) for (size_t t = 0; t < T.jyQ.size(); ++t) {
     const int c = T.jyQ[t] % nBase, ab = T.jyQ[t] / nBase, a = ab / nBase, b = ab % nBase, r = blkOf(a);
     if ((r == 0) != (pass == 0)) continue;   // (block 0 first)
     if (r == 0 && (blkOf(c) != 0 || blkOf(b) != 0)) return false;
-    if (r == 0) H.own.push_back({rowOf(a), b, rowOf(c), T.jyK[t]});
-    else if (blkOf(c) == 0) H.cross[r].push_back({rowOf(a), b, rowOf(c), T.jyK[t]});
+    if (r == 0) H.own.push_back({rowOf(a), b, rowOf(c), T.jyK[t], 0});
+    else if (blkOf(c) == 0) H.cross[r].push_back({rowOf(a), b, rowOf(c), T.jyK[t], 0});
     else if (blkOf(c) != r) return false;
     else {
       auto same = [&](const rk4sRosTen::E &e) {
@@ -625,52 +645,44 @@ static inline bool rk4sRosTenLay(const rk4sSpPat &P, const rk4sSpTen &T, int nBa
     for (const rk4sRosTen::E &e : H.own) want += P.at[(size_t)r * n + e.a] >= 0 && P.at[(size_t)r * n + e.c] >= 0;
     if (nOwn[r] != want) return false;
   }
+  rk4sRosPairs(P, H);
   return true;
 }
 static inline bool rk4sRosTenEq(const rk4sRosTen &H, const double *Hv) {
   return std::all_of(H.eq.begin(), H.eq.end(), [&](const std::pair<int, int> &e) {
     return std::fabs(Hv[e.first] - Hv[e.second]) <= 1e-9 * (1.0 + std::fabs(Hv[e.second])); });
 }
-// d(row e.c, stride ds)[lane to[u]] += H_e sum_i k_i[e.b] R_i(row e.a)[lane from[u]] c[u] for the entries E and nm lanes
-// (R_i at i * m, k_i at i * nBase)
-template <int NU>
-static inline void rk4sRosTerms(const std::vector<rk4sRosTen::E> &E, int sN, int m, int nBase, const double *Hv,
-                                const double *k, const double *R, int L2, const int *from, const int *to,
-                                const double *c, int nm, double *D, int ds) {
-  const int NN = NU > 0 ? NU : nm;
-  for (const rk4sRosTen::E &e : E) {
-    double f[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    const double *kb = k + e.b, *sr = R + (size_t)e.a * L2;
-    for (int i = 0; i < sN; ++i, kb += nBase, sr += m) for (int u = 0; u < NN; ++u) f[u] += *kb * sr[from[u]];
-    double *d = D + (size_t)e.c * ds;
-    for (int u = 0; u < NN; ++u) d[to[u]] += (Hv[e.k] * c[u]) * f[u];
-  }
-}
-// ... of all blocks: what the step's matrix reads (own, cross into Y, par into MJ)
+// What the step's matrix reads, transposed: every entry of H adds H_e G_e to row c (own, cross: w.Y; par: w.MJ), G_e =
+// sum_i k_i[b] R_i[row a] over the stages, formed once for each pair (a, b) on all lanes (b in a block r >= 1: on the
+// classes' lanes, which are the ones that read it)
 static inline void rk4sLaneRosTen(const rk4sSpPat &P, const rk4sRosTen &H, int sN, int A2, int nBase, const double *Hv,
                                   const double *k, rk4sLaneScr &w) {
   const int L2 = w.L2, m = w.m;
-  int from[8], to[8]; double c[8];
-  auto run = [&](const std::vector<rk4sRosTen::E> &E, int nm, double *D, int ds) {
-    if (E.empty()) return;
-    rk4sWithCount<8>(nm, [&](auto NU) {
-      rk4sRosTerms<NU>(E, sN, m, nBase, Hv, k, w.KB.data(), L2, from, to, c, nm, D, ds);
-    });
-  };
-  for (int q0 = 0; q0 < L2; q0 += 8) {
-    const int nm = std::min(8, L2 - q0), n0 = std::min(nm, A2 - q0);
-    for (int u = 0; u < nm; ++u) { from[u] = to[u] = q0 + u; c[u] = 1.0; }
-    run(H.own, nm, w.Y.data(), L2);
-    if (n0 > 0) run(H.par[0], n0, w.MJ.data(), A2);
-  }
-  for (int r = 1; r < P.nb; ++r) for (int u0 = w.gOff[r]; u0 < w.gOff[r + 1]; u0 += 8) {
-    const int nm = std::min(8, w.gOff[r + 1] - u0);
-    for (int u = 0; u < nm; ++u) {
-      const rk4sLaneScr::Mem &x = w.mem[u0 + u];
-      from[u] = A2 + x.cls; to[u] = x.ai; c[u] = x.c;
+  rxMemResize(adjointSweep, w.G, H.pair.size() * L2);
+  double c[rk4sMaxTerms]; const double *p[rk4sMaxTerms];
+  for (int g = 0; g < (int)H.pair.size(); ++g) {
+    const int from = g < H.n0 ? 0 : A2;
+    for (int i = 0; i < sN; ++i) {
+      c[i] = k[(size_t)i * nBase + H.pair[g].second];
+      p[i] = w.KB.data() + (size_t)i * m + (size_t)H.pair[g].first * L2 + from;
     }
-    run(H.cross[r], nm, w.Y.data(), L2);
-    run(H.par[r], nm, w.MJ.data(), A2);
+    rk4sSumTerms(&w.G[(size_t)g * L2 + from], L2 - from, c[0], p[0], sN - 1, c + 1, p + 1);
+  }
+  auto all = [&](const std::vector<rk4sRosTen::E> &E, int nm, double *D, int ds) {   // lane by lane
+    for (const rk4sRosTen::E &e : E) {
+      const double v = Hv[e.k], *G = &w.G[(size_t)e.g * L2]; double *d = D + (size_t)e.c * ds;
+      int q = 0;
+      for (; q + 2 <= nm; q += 2) rk4sSt(d + q, rk4sLd(d + q) + v * rk4sLd(G + q));
+      if (q < nm) d[q] += v * G[q];
+    }
+  };
+  all(H.own, L2, w.Y.data(), L2);
+  all(H.par[0], A2, w.MJ.data(), A2);
+  for (int r = 1; r < P.nb; ++r) for (int u = w.gOff[r]; u < w.gOff[r + 1]; ++u) {   // the members' classes to their sets
+    const rk4sLaneScr::Mem &x = w.mem[u];
+    const double *G = w.G.data() + A2 + x.cls; double *Y = w.Y.data() + x.ai, *J = w.MJ.data() + x.ai;
+    for (const rk4sRosTen::E &e : H.cross[r]) Y[(size_t)e.c * L2] += (Hv[e.k] * x.c) * G[(size_t)e.g * L2];
+    for (const rk4sRosTen::E &e : H.par[r]) J[(size_t)e.c * A2] += (Hv[e.k] * x.c) * G[(size_t)e.g * L2];
   }
 }
 // One Rosenbrock step transposed for the S sets on the lanes of rk4sLaneStep().  W is block lower triangular with

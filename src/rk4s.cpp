@@ -17,6 +17,7 @@
 #include "adjRecCtx.h"
 #include "adjLagRead.h"
 #include "rk4sBlk.h"
+#include "adjSsPeriod.h"
 // (-O2 does not vectorize before gcc 12; the reversal and the recorded forward are plain double loops, results as
 // scalar)
 #include "dop853Tab.h"
@@ -8948,9 +8949,19 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
                     rxAdjComp *comp);
 // The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
 // have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
+static rk4sBlkLay rk4sBlkLayOf(int nBase, void *spH);
+// The states that comp's sensitivity has: the plain ones of a block model, which come first (its tangents are
+// sensitivities that the error test sees as states, and they read the same Jacobian), else all nRec
+static inline int rk4sCompN(void *sp, int nRec) {
+  const rk4sBlkLay l = rk4sBlkLayOf(nRec, sp);
+  bool first = l.on();
+  for (int i = 0; first && !l.at.empty() && i < l.n; ++i) first = l.at[i] == i;
+  return first ? l.n : nRec;
+}
 // comp's derivatives of the companion, row by row on its nonzero values
 static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec) {
   void *sp = rec->sp;
+  nRec = rk4sCompN(sp, nRec);
   rec->comp.nJ = rk4sSpRows(sp, nRec, rec->comp.rs, rec->comp.col, rec->comp.slot);
   rec->comp.on = ind->on;
   rec->comp.jac = [sp](double t, double *u) { rk4sSpEval(sp, t, u); return rxAdjDeriv{rk4sSpJv(sp), NULL, NULL}; };
@@ -8977,7 +8988,7 @@ static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, co
     rk4sCompDense(rec, ind, op, nRec);
   }
   if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
-    rec->comp.restart(ind, nRec, op->adjNp, y, atol, rtol);
+    rec->comp.restart(ind, rec->comp.rs.empty() ? nRec : (int)rec->comp.rs.size() - 1, op->adjNp, y, atol, rtol);
   return &rec->comp;
 }
 // The interval's steps are ros4's, with the sensitivity in its error test; ros4 writes them (rxStepRec.h).  The step
@@ -10441,9 +10452,7 @@ struct rk4sSsIc {
   // one recorded period with everything its transpose needs
   struct Period {
     rk4s_ss1Ev *E = NULL; size_t N = 0; rxAdjTape FXs, FPs; StiffPeriod sp;
-    // the period reversed from the unit costate of state k (periodRow(); have[k]: done): row k of M and of its
-    // parameter sums
-    std::vector<double> M, B; std::vector<char> have;
+    rxAdjSsPeriod per;   // its reversal as a matrix
     rk4sTanEng &te() const { return *E->te; }
     rxAdjRecList &jl() const { return E->te->jl; }
     // the n infusions that run in a step (stage costate kb)
@@ -10608,47 +10617,20 @@ struct rk4sSsIc {
     E.te->jl.perClose(E.pr.per, 0, mu);
     if (E.te->pairs != NULL && E.te->jl.perLive(E.pr.per)) E.te->pairs->close(E.pr.per.win, 0, mu + np);
   }
-  // the period transposed on the unit costate of state k, once: rows k of P.M and P.B
-  void periodRow(Period &P, int k) {
-    if (P.have.empty()) {
-      rxMemAssign(adjointSweep, P.have, (size_t)nBase, 0);
-      rxMemAssign(adjointSweep, P.M, (size_t)nfx, 0.0); rxMemAssign(adjointSweep, P.B, (size_t)nBase*nMu, 0.0);
-    }
-    if (P.have[k]) return;
-    std::vector<double> nu(nBase, 0.0), mu(nMu, 0.0);
-    nu[k] = 1.0;
-    perClear(*P.E);
-    backPeriod(P, nu, mu); perClose(*P.E, mu.data());
-    std::copy(nu.begin(), nu.end(), P.M.begin() + (size_t)k*nBase);
-    std::copy(mu.begin(), mu.end(), P.B.begin() + (size_t)k*nMu);
-    P.have[k] = 1;
+  // the period transposed on one costate, with the sums of its infusion (rxAdjSsPeriod's rows)
+  auto reversal(const Period &P) {
+    return [this, &P](std::vector<double> &nu, std::vector<double> &mu) {
+      perClear(*P.E); backPeriod(P, nu, mu); perClose(*P.E, mu.data());
+    };
   }
-  // nu := M^T nu, to += nu
-  void periodStep(Period &P, std::vector<double> &nu, std::vector<double> &to) {
-    std::vector<double> next(nBase, 0.0);
-    for (int k = 0; k < nBase; ++k) {
-      if (nu[k] == 0.0) continue;
-      periodRow(P, k);
-      to[k] += nu[k];
-      ros_axpy(next.data(), nu[k], &P.M[(size_t)k*nBase], nBase);
-    }
-    nu.swap(next);
-  }
-  // the geometric series w = sum_j (M^T)^j nu over the period, its parameter sums w B into muAcc.  A period is
-  // reversed once for each state (its transpose is linear in the costate), whatever the number of periods and of
-  // costates.  false: a costate stays (I - M is singular) or decays too slowly, exactS() has the answer
+  // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc. false: a costate stays
+  // (I - M is singular) or decays too slowly, exactS() has the answer
   bool series(Period &P, std::vector<double> &nu, std::vector<double> &muAcc) {
     rk4sSsSettle settle;
-    int st = 0;
     perOpen(*P.E, nu, muAcc);
     perClose(*P.E, muAcc.data());
-    std::vector<double> w(nBase, 0.0);
-    for (int git = 0; git < maxGeo && st == 0; ++git) {
-      periodStep(P, nu, w);
-      st = settle.next(nu.data(), nBase);
-    }
-    for (int k = 0; k < nBase; ++k) if (w[k] != 0.0) ros_axpy(muAcc.data(), w[k], &P.B[(size_t)k*nMu], nMu);
-    return st > 0;
+    return P.per.series(nu, muAcc, maxGeo, reversal(P),
+                        [&](const std::vector<double> &v) { return settle.next(v.data(), nBase); }) > 0;
   }
   // the costate nu at the state the search started from: the model's initial conditions
   void toStart(const double *nu, double *muAcc, const adjSsSearch &q) const {
@@ -10705,7 +10687,8 @@ struct rk4sSsIc {
   }
   void loadPeriod(rk4s_ss1Ev &E, Period &P, std::vector<double> &Ascratch) {
     rk4sNewindScope _ni(cxInd, E.rec);
-    P.E = &E; P.N = E.rec.nStep(); P.have.clear();
+    P.E = &E; P.N = E.rec.nStep();
+    P.per.clear(); P.per.n = nBase; P.per.nMu = nMu;
     E.te->Hr = NULL;   // (another record than the one whose second derivatives are kept)
     if (stiff()) { precomputeStiff(cxSub, cxInd, cxOp, &E.rec, P.sp, Ascratch); return; }
     P.FXs = rxAdjTape(sN); P.FPs = rxAdjTape(sN);    // sized by the period's steps: heap
@@ -10849,10 +10832,10 @@ struct rk4sSsIc {
     Period P;
     loadPeriod(E, P, Ascratch);
     for (int k = 0; k < nBase; ++k) {
-      periodRow(P, k);
-      for (int j = 0; j < nBase; ++j) A[k*nBase+j] = (j == k ? 1.0 : 0.0) - P.M[(size_t)k*nBase+j];
+      P.per.row(k, reversal(P));
+      for (int j = 0; j < nBase; ++j) A[k*nBase+j] = (j == k ? 1.0 : 0.0) - P.per.M[(size_t)k*nBase+j];
     }
-    b.swap(P.B);
+    b.swap(P.per.B);
   }
   // S += A^-1 b, A factored (the rows of the rest states come from the search's periods)
   void solveRows(const std::vector<double> &A, const std::vector<int> &piv, const std::vector<double> &b,
@@ -11176,7 +11159,7 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
       rk4sSpEval(spH, t, &rec.a[(n * s + i) * nBase]);
       if (side != 0.0) ind->delayTOff -= side;
       const double *Jv = rk4sSpJv(spH);
-      if (!rk4sSpDiagEq(spP, Jv)) return false;
+      if (i == 0 && !rk4sSpDiagEq(spP, Jv)) return false;
       std::copy(Jv, Jv + nJ, &JV[(n * s + i) * nJ]);
       each(n, i);
     }
@@ -11189,7 +11172,7 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
   const size_t nJ = (size_t)spP.nJ, nSt = rec.nStep() * (size_t)T.s;
   if (rec.jv.size() != nSt * nJ) return rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [](size_t, int) {});
   std::swap(JV, rec.jv);   // (the step control's, or a replayed record's)
-  for (size_t i = 0; i < nSt; ++i) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;
+  for (size_t i = 0; i < nSt; i += T.s) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;   // (each step's start)
   return true;
 }
 
