@@ -24,6 +24,7 @@
 #' @keywords internal
 .rxDiscreteAdjointBuild <- function(object, calcSens) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -387,15 +388,7 @@
   .lhsNm <- sub("=.*$", "", model$..lhs)
   .outConst <- unname(.lhs0[!.isStr & names(.lhs0) %in% mv$lhs & !(names(.lhs0) %in% .lhsNm)])
   # covariate interpolation and dose-splitting declarations
-  .decl <- sub(
-    ";[[:space:]]*$",
-    "",
-    grep(
-      "^(locf|linear|nocb|midpoint|splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]",
-      .norm,
-      value = TRUE
-    )
-  )
+  .decl <- .rxDirectiveLines(mv)
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
   .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
@@ -580,6 +573,7 @@
   # assignments, each activated only when the data flags that dose.  A numeric
   # default such as `k <- 0.5` stays symbolic so the solve can override it;
   # other constants (`z <- 5; if (t > 1) z <- 2`) are substituted.
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities", par = FALSE)
   .model <- .rxLoadPrune(object, doConst = rxode2::rxModelVars(object)$params, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -2006,7 +2000,7 @@
     return(.hit)
   }
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
-  .ret <- list(model = .rxAdjointCompile(.ex$text), info = .ex)
+  .ret <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
@@ -2225,7 +2219,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
-    .hit <- list(model = .rxAdjointCompile(.ex$text), np = .ex$np)
+    .hit <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(

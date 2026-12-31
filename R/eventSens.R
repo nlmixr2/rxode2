@@ -1193,7 +1193,7 @@
     .calls <- unique(unlist(regmatches(.txt, gregexpr(paste0(.re, "(, *-?[0-9.]+)?\\)"), .txt, perl = TRUE))))
     .hist <<- unique(c(.hist, .calls))
     for (.c in .calls) {
-      sym <- symengine::subs(sym, .histCall(.c), symengine::Symbol(paste0("rx__hist", match(.c, .hist), "__")))
+      sym <- symengine::subs(sym, .histCall(.c), symengine::Symbol(paste0("rx__histCall", match(.c, .hist), "__")))
     }
     sym
   }
@@ -1218,7 +1218,7 @@
     }
   }
   for (.i in seq_along(.hist)) {
-    sym <- symengine::subs(sym, symengine::Symbol(paste0("rx__hist", .i, "__")), .histCall(.hist[.i]))
+    sym <- symengine::subs(sym, symengine::Symbol(paste0("rx__histCall", .i, "__")), .histCall(.hist[.i]))
   }
   sym
 }

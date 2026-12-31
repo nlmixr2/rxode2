@@ -4,6 +4,7 @@
 //! \file ode_rosenbrock.h
 
 #include "ode_linalg.h"
+#include "../sensBlock.h"
 
 namespace ode {
 
@@ -21,12 +22,16 @@ class OdeRosenbrock {
         ~OdeRosenbrock ();
         //!whether f depends on t (df/dt is evaluated only then)
         void set_nonautonomous (bool b) { nonAuto_ = b; }
+        //!solves a forward-sensitivity system block by block (NULL: dense)
+        void set_sens_block (rxSensBlk *blk) { rosBlk_ = blk; }
 
     protected:
         //!df/dt at the start of the step (zero for an autonomous system)
         double *dT_;
         //!whether f may depend on t; true unless the caller says otherwise
         bool nonAuto_;
+        //!forward-sensitivity system of the model, or NULL
+        rxSensBlk *rosBlk_ = NULL;
         //!parameter multipying Jacobian or single diagonal gamma
         double gam;
         //!permutation array for LU factorization
@@ -45,6 +50,8 @@ class OdeRosenbrock {
         \param[out] p permutation array for LU decomposition
         */
         void prep_jac (double **Jac, unsigned long n, double dt, int *p);
+        //!solves a stage with prep_jac()'s factorization
+        void solve_stage (double **LU, int *p, double *b, int n, double dt, double *out);
 
     private:
         //number of stages

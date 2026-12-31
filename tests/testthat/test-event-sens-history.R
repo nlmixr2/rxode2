@@ -51,15 +51,20 @@ rxTest({
       .f <- "d/dt(a) = 0\nf(a) = "
       expect_equal(.esCnDF(paste0(.c, .k, .f, .v[1], "+", .v[2])), 3)
       expect_equal(.esCnDF(paste0(.k, .c, .f, .v[1], "+", .v[2])), 3)
-      expect_error(.esCnDF(paste0(.c, .k, .q, .f, .v[1], "+", .v[2])), "cannot differentiate through")
+      # a reassigned variable has the derivative of the value it holds there
+      expect_equal(.esCnDF(paste0(.c, .k, .q, .f, .v[1], "+", .v[2])), 4)
       # the earlier values q1 and q2
-      expect_error(.esCnDF(paste0(.c, .k, .q, .f, "q1+q2")), "cannot differentiate through")
+      expect_equal(.esCnDF(paste0(.c, .k, .q, .f, "q1+q2")), 3)
       # the history of a variable that holds an earlier value
       expect_error(
         .esCnDF(paste0(.k, .q, "y = q2\nw3 = lag(y)\n", .f, "lag(y)")),
         "cannot differentiate through"
       )
     }
+  })
+
+  test_that("reassigned variables that lag() keeps: f() against differences", {
+    .esCnCheck("z = 3*k\nw = lag0(z)\nq = z\nz = 4*k*k\nd/dt(a) = 0\nf(a) = q+z", c(k = 2.1), "k")
   })
 
   test_that("definitions with dotted names and constant histories are followed", {
