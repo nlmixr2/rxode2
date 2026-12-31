@@ -937,19 +937,6 @@ static int linCmtMixedModel(void) {
   return 0;
 }
 
-// past the n-th top-level comma of the call whose arguments start at q; NULL
-// when the call closes first
-static const char *linCmtSkipArgs(const char *q, int n) {
-  int depth = 1, arg = 0;
-  while (*q && depth > 0 && arg < n) {
-    if (*q == '(') depth++;
-    if (*q == ')') depth--;
-    if (*q == ',' && depth == 1) arg++;
-    q++;
-  }
-  return arg < n ? NULL : q;
-}
-
 // whether the linCmtB( call at a has which1 = which2 = -1
 static int linCmtIsRowSolveB(const char *a) {
   const char *q = linCmtSkipArgs(a + 8, 6);
@@ -1793,13 +1780,13 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         case TLIN:
           // Same routing as TASSIGN -- a linCmt()-bearing assignment is still an
           // assignment -- except that linCmt() cannot be evaluated from the
-          // F/alag/rate/dur/past functions.  `tb.isMexp` is what lets a matExp()
+          // F/alag/rate/dur/past functions (cslDoseWeight(): a call that only hands
+          // over a derivative is).  `tb.isMexp` is what lets a matExp()
           // rate constant read a linCmt() concentration: without it the ME/IndF
           // functions skipped the line and used a stale _PL[] value
           // (rxode2#1215).
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
-              show_ode != ode_fbio && show_ode != ode_lag &&
-              show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
+              (!cslIsDose(show_ode) || cslDoseWeight(show_ode, i))) {
             if (!linCmtEmitLine(show_ode, i))
               sAppend(&sbOut,"  %s",
                       (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?

@@ -314,6 +314,11 @@
   which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()` compartment models.  With an rxode2lincmt that uses them,
   and `rxode2LinCmtDoseRec()` (nlmixr2/rxode2#2674), `linCmtB(which1 = -16)` is the sensitivity to each of these.
   Slot 156, `rxode2IndSolveNo()`, numbers a subject's solves, so nothing kept from one is read in the next.
+- `f()`, `alag()`, `rate()` and `dur()` of a `linCmt()` model also run the `linCmtB()` calls that hand rxode2lincmt the
+  derivatives of these parameters (`which1 = -37`, `which2 < 0`), so the derivatives have the covariates the parameter was
+  read with.  Slot 157, `rxode2LinCmtReread()`, tells where a running modeled infusion is read again, and
+  `rxode2LinCmtDoseRec()` gives the `f()` of an infusion as the solve read it, at its data record
+  (nlmixr2/rxode2lincmt#86).
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).

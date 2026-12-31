@@ -462,6 +462,35 @@ static inline int cslEmittedSpecial(int show_ode, int t) {
   return -1;
 }
 
+// past the n-th top-level comma of the call whose arguments start at q; NULL
+// when the call closes first
+static const char *linCmtSkipArgs(const char *q, int n) {
+  int depth = 1, arg = 0;
+  while (*q && depth > 0 && arg < n) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (*q == ',' && depth == 1) arg++;
+    q++;
+  }
+  return arg < n ? NULL : q;
+}
+
+// Does line i give rxode2lincmt the derivative of a dose parameter along a direction:
+// linCmtB() with which1 = -37 and which2 < 0?  It solves nothing.  f(), alag(), rate()
+// and dur() run it too, so that the derivative is of the covariates the parameter
+// itself is read with, which can be others on the row where the dose acts
+// (rxode2lincmt#86)
+static inline int cslDoseWeight(int show_ode, int i) {
+  if (show_ode != ode_fbio && show_ode != ode_lag && show_ode != ode_rate && show_ode != ode_dur) return 0;
+  const char *a = strstr(sbPmDt.line[i], "linCmtB(");
+  if (a == NULL || strstr(a + 8, "linCmtA(") != NULL || strstr(a + 8, "linCmtB(") != NULL) return 0;
+  const char *q = linCmtSkipArgs(a + 8, 6);
+  if (q == NULL) return 0;
+  char *e;
+  if (strtol(q, &e, 10) != -37 || *e != ',') return 0;
+  return strtol(e + 1, NULL, 10) < 0;
+}
+
 // Would codegen() emit line i into function show_ode?  Mirrors the switch in
 // codegen(); erring towards 1 only keeps more lines.
 static inline int cslEmitted(int show_ode, int i) {
@@ -472,7 +501,7 @@ static inline int cslEmitted(int show_ode, int i) {
   if (sp >= 0) return sp;
   int me = cslIsMe(show_ode);
   switch (t) {
-  case TLIN: return (tb.isMexp || !me) && !cslIsDose(show_ode);
+  case TLIN: return (tb.isMexp || !me) && (!cslIsDose(show_ode) || cslDoseWeight(show_ode, i));
   case TMTIME: return !me;
   case TASSIGN: return cslEmittedAssign(show_ode, i);
   case TINI: return cslEmittedIni(show_ode, i);
