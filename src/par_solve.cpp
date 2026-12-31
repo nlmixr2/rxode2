@@ -8797,16 +8797,17 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
 // breakpoint (a kink in the solution), restart there once.
 static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double tout, double tcrit, rx_solving_options_ind *ind,
-                              bool &jumped) {
+                              double hini, bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
   // Restarted at a covariate jump: the step lsoda picks from the tolerances is
   // too large there and the errors add up over many jumps.  It starts with a
   // small part of its last step instead: of the one before it was cut to end at
-  // the jump, as a step cut short says nothing about the error (0: lsoda picks)
-  ctx->opt->h0 = 0.0;
-  if (jumped && ctx->state == 1) {
-    const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
+  // the jump, as a step cut short says nothing about the error.  Any other start
+  // takes the requested hini (0: lsoda picks)
+  ctx->opt->h0 = hini;
+  const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
+  if (jumped && ctx->state == 1 && last > 0.0) {
     ctx->opt->h0 = copysign(min2(0.03 * last, 0.5 * fabs(tout - *t)), tout - *t);
   }
   if (ctx->state == 1) ctx->common->hfree = 0.0;
@@ -9350,7 +9351,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             lsStop.go(rx, ind, xp, ind->extraDoseNewXout, ind->extraDoseNewXout, &(ctx->state),
-                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, lsStop.jumped); });
+                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped); });
             copyLinCmt(neq, ind, op, yp);
             postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
             if (*rc < 0) localBadSolve = 1;
@@ -9377,7 +9378,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           const double _stop = lsStop.at(ind, i, xp, xout, &(ctx->state));
           lsStop.go(rx, ind, xp, xout, ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) : _stop,
                     &(ctx->state),
-                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, lsStop.jumped); });
+                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped); });
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;

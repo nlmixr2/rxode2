@@ -147,11 +147,14 @@ NumericVector rxMemoryComponents_(
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
   double b_ordId       = (double)nsub * nsim * sizeof(int);
-  /* where covariates change (rxCovSteps), per thread and as long as the subject's
-     records: has, rec, times, jumps, how; times also holds a donor's per
-     resampled covariate */
-  double b_covStop     = ncov == 0 ? 0.0 : (double)cores * maxAllTimes *
-    (sizeof(int) + 3.0 * sizeof(double) + sizeof(char) + (sample ? ncov * sizeof(double) : 0.0));
+  /* where covariates change (rxCovSteps), per thread: has and rec for each of the
+     subject's records; times, also with a donor's records per resampled
+     covariate; jumps and how, up to two per time (a change and the middle of the
+     ramp after it).  Those that grow by push_back() hold up to twice that */
+  double nCovTimes     = maxAllTimes * (sample ? 1.0 + ncov : 1.0);
+  double b_covStop     = ncov == 0 ? 0.0 : (double)cores *
+    (maxAllTimes * (2.0 * sizeof(int) + sizeof(double)) +
+     2.0 * nCovTimes * (3.0 * sizeof(double) + 2.0 * sizeof(char)));
   /* the per-thread pointer table and its length array are allocated alongside
      the per-thread infusion buffers themselves */
   double b_gInfRate    = (double)cores * (neq + extraCmt) * sizeof(double) +

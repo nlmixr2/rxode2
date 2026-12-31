@@ -102,13 +102,12 @@ rxTest({
   })
 
   test_that("a jump at every record does not add up the errors of the restarts", {
-    set.seed(5)
     n <- 1440
     d <- data.frame(
       time = (0:n) / 60,
       evid = c(1, rep(0, n)),
       amt = c(100, rep(0, n)),
-      WT = 70 + cumsum(rnorm(n + 1)) / 5
+      WT = 70 + cumsum(withr::with_seed(5, rnorm(n + 1))) / 5
     )
     m <- rxode2("d/dt(depot) = -1.2 * depot; d/dt(center) = 1.2 * depot - 2.7 * (WT / 70)^0.75 / 31 * center")
     one <- function(...) rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame", ...)
@@ -116,6 +115,18 @@ rxTest({
     s <- one()
     k <- ref$center > 1
     expect_lt(max(abs(s$center[k] / ref$center[k] - 1)), 5e-5)
+  })
+
+  test_that("liblsoda starts with the requested hini", {
+    m <- rxode2("d/dt(a) = -x * a; a(0) = 100")
+    for (x in list(1, c(1, 1, 2, 1))) {
+      d <- data.frame(time = c(0, 1, 2, 5), evid = 0, x = x)
+      one <- function(hini) {
+        rxSolve(m, NULL, d, method = "liblsoda", covsInterpolation = "locf", hini = hini, returnType = "data.frame")$a
+      }
+      expect_false(identical(one(1e-7), one(0)))
+      expect_equal(one(1e-7), one(0), tolerance = 1e-4)
+    }
   })
 
   test_that("only covariates the solve reads stop the solver", {
@@ -189,15 +200,17 @@ rxTest({
   })
 
   test_that("no observation is stepped over in 400 subjects with close observations", {
-    set.seed(3093)
-    d <- do.call(
-      rbind,
-      lapply(1:400, function(i) {
-        time <- c(0, cumsum(runif(100, 0.1, 0.3)))
-        rin <- numeric(101)
-        rin[sample(20:90, 1)] <- 200
-        data.frame(id = i, time = time, evid = 0, rin = rin)
-      })
+    d <- withr::with_seed(
+      3093,
+      do.call(
+        rbind,
+        lapply(1:400, function(i) {
+          time <- c(0, cumsum(runif(100, 0.1, 0.3)))
+          rin <- numeric(101)
+          rin[sample(20:90, 1)] <- 200
+          data.frame(id = i, time = time, evid = 0, rin = rin)
+        })
+      )
     )
     # exact: rin holds from its record to the next one (locf)
     exact <- unlist(lapply(unname(split(d, d$id)), function(s) {
