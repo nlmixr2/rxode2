@@ -1266,6 +1266,8 @@
   `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
   linear, spline or pchip covariate that changes there now stop with a message), and a `rate()`, `dur()` or `f()`
   reading `tlast0()` beside a modeled `alag()` carries the earlier doses' lag.
+  An adjoint method stops for an `f()` reading `tlast0()` / `tfirst0()` beside an estimated `alag()` (it
+  returned `NaN`).
 - Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,
   `tafd()`): the jump at the moved dose now reads them just after the dose (`tad() > 0` was taken as false
   there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;
