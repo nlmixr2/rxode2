@@ -1346,7 +1346,7 @@ struct rxDoseClockScope {
     }
     const rx_solving_options *o = ind->op != NULL ? ind->op : &op_global;
     int nc = o->neq + o->extraCmt;
-    was.assign(ind->tlastS, ind->tlastS + nc);
+    rxMemAssign(fixed, was, ind->tlastS, ind->tlastS + nc);
     was.insert(was.end(), ind->tfirstS, ind->tfirstS + nc);
     rxDoseClockSide(ind, nc, t + ind->curShift);
   }
@@ -6381,7 +6381,10 @@ static inline int _esLagCovDt(int id, int neq, double *y0, double ta, double tb,
                               const double *fb, double *dDdt, rx_solving_options_ind *ind) {
   const int ns = _rxEsNState;
   const double h = 1e-7 * std::max(1.0, fabs(ta));
-  std::vector<double> ja(ns, 0.0), jb(ns, 0.0), fh(neq, 0.0);
+  std::vector<double> ja, jb, fh;
+  rxMemAssign(fixed, ja, ns, 0.0);
+  rxMemAssign(fixed, jb, ns, 0.0);
+  rxMemAssign(fixed, fh, neq, 0.0);
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (!_esJv(id, ta, y0, ns, neq, fa, ja.data(), NULL, ind) ||
       !_esJv(id, tb, y0, ns, neq, fa, jb.data(), NULL, ind)) {
@@ -6484,7 +6487,10 @@ static inline int _esLagCovSloped(int id, int neq, const double *yp, double xout
     getWh(getEvid(ind, ind->idose[j]), &wh, &cmt, &wh100, &whI, &wh0);
     if (wh0 > EVID0_REGULAR && getAllTimes(ind, ind->idose[j]) == at) return 0;
   }
-  std::vector<double> y(yp, yp + neq), f0(neq, 0.0), f1(neq, 0.0);
+  std::vector<double> y, f0, f1;
+  rxMemAssign(fixed, y, yp, yp + neq);
+  rxMemAssign(fixed, f0, neq, 0.0);
+  rxMemAssign(fixed, f1, neq, 0.0);
   for (int k = 0; k < _rxEsNState; k++) y[k] += 1.0;
   int nj[2]; nj[0] = neq; nj[1] = id;
   const double step = 1e-7 * std::max(1.0, fabs(xout));
@@ -6537,7 +6543,7 @@ static inline int _esLagCovDue(int evid, int neq, double *yp, double xout, int i
   s->cmt = _esLagCovCmt(evid, neq, ind);
   if (s->cmt < 0) return 0;
   const int ns = _rxEsNState, np = _rxEsNParam, np2 = d2LagEs != NULL ? _rxEsNParam2 : 0;
-  s->L1.assign((size_t)ns * np, 0.0);
+  rxMemAssign(fixed, s->L1, (size_t)ns * np, 0.0);
   rxEsLag(dLagEs, id, xout, yp, s->L1.data());
   const double *l1 = s->L1.data() + (size_t)s->cmt * np;
   if (std::all_of(l1, l1 + np, [](double v) { return v == 0.0; })) return 0;
@@ -6546,10 +6552,10 @@ static inline int _esLagCovDue(int evid, int neq, double *yp, double xout, int i
     return 0;
   }
   if (np2 <= 0 || _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 1;
-  s->L2.assign((size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, s->L2, (size_t)ns * np * np2, 0.0);
   rxEsLag(d2LagEs, id, xout, yp, s->L2.data());
   if (dLagQEs != NULL) {
-    s->LQ.assign((size_t)ns * np2, 0.0);
+    rxMemAssign(fixed, s->LQ, (size_t)ns * np2, 0.0);
     rxEsLag(dLagQEs, id, xout, yp, s->LQ.data());
   }
   s->G = _esRhsQ(id, xout, yp, ns, np2);
