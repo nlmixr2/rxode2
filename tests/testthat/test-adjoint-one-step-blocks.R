@@ -120,6 +120,12 @@ test_that("one-step adjoint: companion-only text, small blocks", {
     # states only where the text gives it the blocks, so its steps differ: compared where neither solve has an error left
     .same <- if (.m == "dop853s") lapply(c(TRUE, FALSE), function(b) .run(.m, b, 1e-12)) else list(.s, .d)
     expect_lt(.rel(.same[[1]]$r$grad[[1]][[1]], .same[[2]]$r$grad[[1]][[1]]), 1e-10, label = paste(.m, "vs dense text"))
+    if (.m == "dop853s") {
+      for (.k in 1:2) {
+        # (the reference is solved at 1e-13)
+        expect_lt(.rel(.same[[.k]]$r$grad[[1]][[1]], .ref), 1e-10, label = paste(.m, "vs forward at 1e-12", .k))
+      }
+    }
     # and the forward sensitivities
     expect_lt(.rel(.s$r$grad[[1]][[1]], .ref), 1e-5, label = paste(.m, "vs forward"))
     # threads: identical

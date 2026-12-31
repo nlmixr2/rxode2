@@ -19,7 +19,7 @@ for (.q in .prunedCase) {
     )
     if (.q$nonlinear) {
       # (dJ/dy and dJ/dtheta of a Rosenbrock step)
-      .x$center <- sub("exp(tcl+etacl)*center", "exp(tcl+etacl)*center/(1 + 0.05*center)", .x$center, fixed = TRUE)
+      .x$center <- sub("exp(tcl+etacl)*center", "0.02*exp(tcl+etacl)*center*center", .x$center, fixed = TRUE)
     }
     .et <- c("etaka", "etacl", "etaq")
     # the depot reads no eta but etaka: its other tangents are left out
