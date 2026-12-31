@@ -1888,11 +1888,14 @@ static double rxCovInside(double t, int k, rx_solve *rx, rx_solving_options_ind 
 // Whether covariate k changes course at times[j]: 2 when a step covariate has
 // another value after it, 1 when a linear or spline one is not one constant on
 // both sides
+// last: the interval j - 1's right-hand value (its index, value): the same
+// middle as this left-hand one, so it is not read again
 static int rxCovTurns(const std::vector<double> &times, size_t j, int k, rx_solve *rx,
-                       rx_solving_options_ind *ind) {
+                       rx_solving_options_ind *ind, std::pair<size_t, double> &last) {
   double dl = times[j] - times[j - 1], dr = times[j + 1] - times[j];
-  double left = rxCovInside(times[j] - 0.5 * dl, k, rx, ind);
-  double right = rxCovInside(times[j] + 0.5 * dr, k, rx, ind);
+  const double left = j > 1 && last.first == j - 1 ? last.second : rxCovInside(times[j] - 0.5 * dl, k, rx, ind);
+  const double right = rxCovInside(times[j] + 0.5 * dr, k, rx, ind);
+  last = std::make_pair(j, right);
   int is_locf = rxCovInterp(rx->op, k);
   const bool step = is_locf != 0 && !rxIsSplineInterp(is_locf);
   if (left != right && !(ISNAN(left) && ISNAN(right))) return step ? 2 : 1;
@@ -1976,10 +1979,11 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> 
   how.clear();
   const int flag = ind->_rxFlag;
   ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
+  std::vector<std::pair<size_t, double> > last(vary.size());
   for (size_t j = 1; j + 1 < times.size(); ++j) {
     int turn = 0;
     for (size_t v = 0; v < vary.size() && turn < 2; ++v) {
-      turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind));
+      turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind, last[v]));
     }
     if (turn) {
       jumps.push_back(times[j]);
