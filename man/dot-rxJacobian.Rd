@@ -4,12 +4,17 @@
 \alias{.rxJacobian}
 \title{Internal function for calculating the Jacobian}
 \usage{
-.rxJacobian(model, vars = TRUE)
+.rxJacobian(model, vars = TRUE, by = NULL, sens = NULL)
 }
 \arguments{
 \item{model}{symengine environment}
 
 \item{vars}{Variables}
+
+\item{by}{for \code{vars = FALSE}: the states to differentiate by (all by default)}
+
+\item{sens}{names of the sensitivity states whose couplings keep a term with
+a zero sensitivity at 0}
 }
 \value{
 Jacobian information
