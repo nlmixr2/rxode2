@@ -499,7 +499,9 @@ rxode2 <- # nolint
       is.null(calcSens3) &&
       is.null(calcJac) &&
       identical(indLin, FALSE)
+    .mvBase <- NULL
     if (!.plainParse) {
+      .mvBase <- if (.isLinCmt) rxModelVars(.modelBase) else .env$.mv
       .env$.mv <- rxGetModel(.modelBase, calcSens = calcSens, calcJac = calcJac,
                              collapseModel = collapseModel, indLin = indLin,
                              calcSens2 = calcSens2, calcSens3 = calcSens3)
@@ -537,7 +539,8 @@ rxode2 <- # nolint
     if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
       .rxSensEventFpCheck(.env$.mv)
     }
-    .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
+    .eventSensDefault <- missing(eventSens) &&
+      (length(.env$.mv$sens) > 0L || any(startsWith(.env$.mv$state, "rx_as_")))
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
     }
@@ -566,6 +569,10 @@ rxode2 <- # nolint
                              calcSens2 = calcSens2, calcSens3 = calcSens3)
     }
     .env$eventSens <- .eventSensEffectiveMode
+    .env$.readFirst <- NULL
+    if (!is.null(.mvBase) && !identical(rxNorm(.mvBase), rxNorm(.env$.mv))) {
+      .env$.readFirst <- .rxReadFirstGenerated(.mvBase, .env$.mv)
+    }
     model <- rxNorm(.env$.mv)
     class(model) <- "rxModelText"
     .env$.model <- model
@@ -596,6 +603,8 @@ rxode2 <- # nolint
     ## Phase-A event-sensitivity metadata (index map + dosing-parameter total
     ## derivatives); NULL for mode "fd" or models without sensitivities.
     .env$eventSensInfo <- if (.eventSensActive) .rxEventSensInfo(.env$.mv, .eventSensEffectiveMode) else NULL
+    ## "fd" still resets the sensitivities at replace / multiply / turn-off records
+    .env$eventSensReset <- if (identical(.eventSensEffectiveMode, "fd")) .rxEventSensReset(.env$.mv) else NULL
     .env$collapseModel <- collapseModel
 
     .env$wd <- wd
@@ -630,6 +639,9 @@ rxode2 <- # nolint
             )
           }
           .rxDll$linCmtM <- .(ifelse(exists(".linCmtM", .env), get(".linCmtM", .env), NA))
+          if (!is.null(.readFirst)) {
+            .rxDll$modVars$readFirst <- .readFirst
+          }
           assign("rxDll", .rxDll, envir = .(.env))
           assign(".mv", .rxDll$modVars, envir = .(.env))
         })
