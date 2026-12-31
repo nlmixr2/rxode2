@@ -16,7 +16,7 @@
   stop where a covariate changes course, and restart after a jump, as at a dose.
   Solutions of models with such covariates change within the tolerances or, where
   a change was missed, by the size of that error. With a `"linear"` covariate
-  that changes at every record `liblsoda` takes about 20% more steps.
+  that changes at every record a `liblsoda` solve takes about 35% more instructions.
   Only covariates that `d/dt()`, `rate()`, `dur()`, `f()` or `past()` read,
   directly or through other variables and `if` blocks, stop the solver; one used
   only in the output does not.  A covariate resampled from another subject also
