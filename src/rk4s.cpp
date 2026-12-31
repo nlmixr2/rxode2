@@ -10445,6 +10445,9 @@ struct rk4sSsIc {
   // one recorded period with everything its transpose needs
   struct Period {
     rk4s_ss1Ev *E = NULL; size_t N = 0; rxAdjTape FXs, FPs; StiffPeriod sp;
+    // the period reversed from the unit costate of state k (periodRow(); have[k]: done): row k of M and of its
+    // parameter sums
+    std::vector<double> M, B; std::vector<char> have;
     rk4sTanEng &te() const { return *E->te; }
     rxAdjRecList &jl() const { return E->te->jl; }
     // the n infusions that run in a step (stage costate kb)
@@ -10609,17 +10612,46 @@ struct rk4sSsIc {
     E.te->jl.perClose(E.pr.per, 0, mu);
     if (E.te->pairs != NULL && E.te->jl.perLive(E.pr.per)) E.te->pairs->close(E.pr.per.win, 0, mu + np);
   }
-  // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc. false: a costate stays
-  // (I - M is singular) or decays too slowly, exactS() has the answer
-  bool series(const Period &P, std::vector<double> &nu, std::vector<double> &muAcc) {
+  // the period transposed on the unit costate of state k, once: rows k of P.M and P.B
+  void periodRow(Period &P, int k) {
+    if (P.have.empty()) {
+      rxMemAssign(adjointSweep, P.have, (size_t)nBase, 0);
+      rxMemAssign(adjointSweep, P.M, (size_t)nfx, 0.0); rxMemAssign(adjointSweep, P.B, (size_t)nBase*nMu, 0.0);
+    }
+    if (P.have[k]) return;
+    std::vector<double> nu(nBase, 0.0), mu(nMu, 0.0);
+    nu[k] = 1.0;
+    perClear(*P.E);
+    backPeriod(P, nu, mu); perClose(*P.E, mu.data());
+    std::copy(nu.begin(), nu.end(), P.M.begin() + (size_t)k*nBase);
+    std::copy(mu.begin(), mu.end(), P.B.begin() + (size_t)k*nMu);
+    P.have[k] = 1;
+  }
+  // nu := M^T nu, to += nu
+  void periodStep(Period &P, std::vector<double> &nu, std::vector<double> &to) {
+    std::vector<double> next(nBase, 0.0);
+    for (int k = 0; k < nBase; ++k) {
+      if (nu[k] == 0.0) continue;
+      periodRow(P, k);
+      to[k] += nu[k];
+      ros_axpy(next.data(), nu[k], &P.M[(size_t)k*nBase], nBase);
+    }
+    nu.swap(next);
+  }
+  // the geometric series w = sum_j (M^T)^j nu over the period, its parameter sums w B into muAcc.  A period is
+  // reversed once for each state (its transpose is linear in the costate), whatever the number of periods and of
+  // costates.  false: a costate stays (I - M is singular) or decays too slowly, exactS() has the answer
+  bool series(Period &P, std::vector<double> &nu, std::vector<double> &muAcc) {
     rk4sSsSettle settle;
     int st = 0;
     perOpen(*P.E, nu, muAcc);
+    perClose(*P.E, muAcc.data());
+    std::vector<double> w(nBase, 0.0);
     for (int git = 0; git < maxGeo && st == 0; ++git) {
-      backPeriod(P, nu, muAcc);
+      periodStep(P, nu, w);
       st = settle.next(nu.data(), nBase);
     }
-    perClose(*P.E, muAcc.data());
+    for (int k = 0; k < nBase; ++k) if (w[k] != 0.0) ros_axpy(muAcc.data(), w[k], &P.B[(size_t)k*nMu], nMu);
     return st > 0;
   }
   // the costate nu at the state the search started from: the model's initial conditions
@@ -10821,13 +10853,10 @@ struct rk4sSsIc {
     Period P;
     loadPeriod(E, P, Ascratch);
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> nu(nBase, 0.0), mu(nMu, 0.0);
-      nu[k] = 1.0;
-      perClear(E);
-      backPeriod(P, nu, mu); perClose(E, mu.data());
-      for (int j = 0; j < nBase; ++j) A[k*nBase+j] = (j == k ? 1.0 : 0.0) - nu[j];
-      std::copy(mu.begin(), mu.end(), b.begin() + (size_t)k*nMu);
+      periodRow(P, k);
+      for (int j = 0; j < nBase; ++j) A[k*nBase+j] = (j == k ? 1.0 : 0.0) - P.M[(size_t)k*nBase+j];
     }
+    b.swap(P.B);
   }
   // S += A^-1 b, A factored (the rows of the rest states come from the search's periods)
   void solveRows(const std::vector<double> &A, const std::vector<int> &piv, const std::vector<double> &b,
@@ -10963,8 +10992,8 @@ struct rk4sSsIc {
     loadPeriod(E, P, Ascratch);
     for (int k = 0; k < nBase; ++k) { perClear(E); backPeriod(P, nu[k], mu[k]); perClose(E, mu[k].data()); }
   }
-  // S = (I-M)^{-1}B row by row (geometric series)
-  template <class V> bool fillFixedPoint(const Period &P, V &S) {
+  // S = (I-M)^{-1}B row by row (the series)
+  template <class V> bool fillFixedPoint(Period &P, V &S) {
     rxMemAssign(adjointSweep, S, rowsSize(false), 0.0);
     for (int k = 0; k < nBase; ++k) {
       std::vector<double> nu(nBase, 0.0), muAdd(nMu, 0.0); nu[k] = 1.0;
