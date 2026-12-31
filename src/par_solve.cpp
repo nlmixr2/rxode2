@@ -4565,12 +4565,12 @@ static inline void solveSSCycle(int *neq,
   ind->tlast = ind->curShift;
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
   // a switch at a fixed time after the dose (tad() > 1) that moves with a
-  // parameter: the cycle stops there for its jump.  The cycle's dose does not
-  // move, so its dose-time slots are 0.
+  // parameter: the cycle stops there for its jump.
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  double *esTlS = ind->esTlS, done = R_NegInf;
-  ind->esTlS = NULL;
-  for (;;) {
+  double done = R_NegInf;
+  const bool clock = _esMtN(ind, neq[0], xp, yp) > rx->nMtime;
+  _esTlCycle slots(ind, cmt, neq[0], clock);
+  while (clock) {
     double tau = _esClockNext(rx, ind, neq[0], xp, xout, done, yp);
     if (!(tau < xout)) break;
     if (tau > xp && !isSameTime(tau, xp)) {
@@ -4578,11 +4578,10 @@ static inline void solveSSCycle(int *neq,
                    tau, xp, id, i, nx, istate, op, ind, u_inis, ctx);
       xp = tau;
     }
-    _esClockJump(rx, ind, id, neq[0], yp, tau, -1);
+    _esClockJump(rx, ind, id, neq[0], yp, tau);
     *istate = 1;
     done = tau;
   }
-  ind->esTlS = esTlS;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
   _rxEsSSClock = xout;

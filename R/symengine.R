@@ -1960,21 +1960,31 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       break
     }
   }
-  if (is.null(.nm)) {
-    .w <- which(vapply(envir$..tswVal, as.character, character(1)) == .key)
-    if (length(.w) > 0L) {
-      .nm <- envir$..tswOrd[.w[1L]]
-    } else {
-      .nm <- paste0("rx_tsw_", length(envir$..tswOrd) + 1L, "_")
-      envir$..tswOrd <- c(envir$..tswOrd, .nm)
-      envir$..tswVal <- c(envir$..tswVal, list(.val))
-    }
-  }
-  .f <- paste0("rx__mtimeFrz_", .nm, "__")
-  if (!exists(.f, envir = envir, inherits = FALSE)) {
-    assign(.f, symengine::Symbol(.nm), envir = envir)
-  }
+  .f <- .rxToSEFrozen(if (is.null(.nm)) .rxToSEThreshold(.val, "rx_tsw_", envir) else .nm, envir)
   if (.side == 3L) list(.ta, .f) else list(.f, .tb)
+}
+
+## The internal variable <pre><k>_ that holds the threshold g, one for each value and kind: `t > p` ("rx_tsw_", an
+## mtime()) and `tad() > p` ("rx_tswc_", an event after each dose) switch at different times
+.rxToSEThreshold <- function(g, pre, envir) {
+  .is <- startsWith(envir$..tswOrd, pre)
+  .w <- which(.is & vapply(envir$..tswVal, as.character, character(1)) == as.character(g))
+  if (length(.w) > 0L) {
+    return(envir$..tswOrd[.w[1L]])
+  }
+  .nm <- paste0(pre, sum(.is) + 1L, "_")
+  envir$..tswOrd <- c(envir$..tswOrd, .nm)
+  envir$..tswVal <- c(envir$..tswVal, list(g))
+  .nm
+}
+
+## The name a comparison reads the time variable `nm` by: a symbol of its own, without a derivative
+.rxToSEFrozen <- function(nm, envir) {
+  .f <- paste0("rx__mtimeFrz_", nm, "__")
+  if (!exists(.f, envir = envir, inherits = FALSE)) {
+    assign(.f, symengine::Symbol(nm), envir = envir)
+  }
+  .f
 }
 
 ## A comparison of the dose clock with an expression g of the parameters
@@ -1999,20 +2009,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (length(.rxEventSensFreeSyms(.r$g)) == 0L) {
     return(list(ta, tb))
   }
-  .key <- as.character(.r$g)
-  .is <- grepl("^rx_tswc_", envir$..tswOrd)
-  .w <- which(.is & vapply(envir$..tswVal, as.character, character(1)) == .key)
-  if (length(.w) > 0L) {
-    .nm <- envir$..tswOrd[.w[1L]]
-  } else {
-    .nm <- paste0("rx_tswc_", sum(.is) + 1L, "_")
-    envir$..tswOrd <- c(envir$..tswOrd, .nm)
-    envir$..tswVal <- c(envir$..tswVal, list(.r$g))
-  }
-  .f <- paste0("rx__mtimeFrz_", .nm, "__")
-  if (!exists(.f, envir = envir, inherits = FALSE)) {
-    assign(.f, symengine::Symbol(.nm), envir = envir)
-  }
+  .f <- .rxToSEFrozen(.rxToSEThreshold(.r$g, "rx_tswc_", envir), envir)
   if (.r$sign > 0) list(.r$clock, .f) else list(.f, .r$clock)
 }
 

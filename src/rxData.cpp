@@ -2577,6 +2577,9 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->esTlSCap = 0;
   free(ind->lagY);
   ind->lagY = NULL;
+  free(ind->lagYRaw);
+  ind->lagYRaw = NULL;
+  ind->lagYN = 0;
   ind->lagYCap = 0;
   // linCmtB()'s rate / per-origin histories (kept after the solve like
   // delayHist above) and its per-individual carried state are allocated in

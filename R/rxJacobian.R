@@ -879,7 +879,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .clock <- if (.tad) .z else symengine::S(.t) - .z
   .g <- symengine::expand(.clock - .d / .f)
-  .last <- symengine::Function(if (.fn %in% c("tad0", "tlast", "tlast0")) "tlast" else "tfirst")
+  ## tlast0()/tfirst0() are 0 before the first dose, where `t > tlast0() + g` switches at g; tad0() is 0 until then
+  .last <- symengine::Function(
+    if (!.tad) .fn else if (.fn == "tad0") "tlast" else "tfirst"
+  )
   list(
     root = .last(symengine::get_args(.c)[[1L]]) + .g,
     g = .g,
@@ -905,6 +908,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
         return(FALSE)
       }
       .hold <- .rxEventSensDelayHold(.l)
+      ## a state it reads moves with the parameters (its slot is 0 where it does not)
+      if (.rxEventSensReads(.hold$sym, state)) {
+        return(TRUE)
+      }
       any(vapply(
         params,
         function(.p) {

@@ -3842,13 +3842,21 @@ static inline int _esTlSize(int ns, int np, int np2) {
   return 2 * (ns + 1) * (np * (1 + np2) + _esTlN3());
 }
 
+// Zero the slots k0, .., k1 - 1
+static inline void _esTlZero(rx_solving_options_ind *ind, int k0, int k1, int ns, int np, int np2) {
+  if (ind->esTlS == NULL || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
+  const size_t n[3] = {(size_t)np, (size_t)np * np2, (size_t)_esTlN3()};
+  double *b = ind->esTlS;
+  for (int o = 0; o < 3; o++) {
+    memset(b + k0 * n[o], 0, (k1 - k0) * n[o] * sizeof(double));
+    b += 2 * (ns + 1) * n[o];
+  }
+}
+
 // EVID 3 clears tlast (not tfirst): zero its slots.
 static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
-  int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
-  memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
-  memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
-  memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2), 0, (size_t)(ns + 1) * _esTlN3() * sizeof(double));
+  int ns = _rxEsNState, np = _rxEsNParam;
+  _esTlZero(ind, 0, ns + 1, ns, np, _esTlNp2(ns, np, neq));
 }
 
 // The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
@@ -3874,15 +3882,28 @@ static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
 static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
   int ns = _rxEsNState, np = _rxEsNParam;
   int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
-  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < _esTlSize(ns, np, np2)) return;
-  int n3 = _esTlN3();
-  for (int j = 0; j < 1 + firstAny; j++) {
-    int k = j == 0 ? ns : 2 * ns + 1;
-    memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
-    memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
-    memset(ind->esTlS + 2 * (ns + 1) * np * (1 + np2) + k * n3, 0, (size_t)n3 * sizeof(double));
-  }
+  if (np <= 0) return;
+  _esTlZero(ind, ns, ns + 1, ns, np, np2);
+  if (firstAny) _esTlZero(ind, 2 * ns + 1, 2 * ns + 2, ns, np, np2);
 }
+
+// A steady-state cycle runs on the clock of its own dose, which does not move: while this lives, the slots of the
+// last dose into compartment c and into any compartment are 0.  The other doses keep theirs.
+struct _esTlCycle {
+  rx_solving_options_ind *ind;
+  std::vector<double> was;
+  _esTlCycle(rx_solving_options_ind *i, int c, int neq, bool on) : ind(i) {
+    int ns = _rxEsNState, np = _rxEsNParam;
+    if (!on || ind->esTlS == NULL) return;
+    int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+    rxMemAssign(fixed, was, ind->esTlS, ind->esTlS + ind->esTlSCap);
+    if (c >= 0 && c < ns) _esTlZero(ind, c, c + 1, ns, np, np2);
+    _esTlZero(ind, ns, ns + 1, ns, np, np2);
+  }
+  ~_esTlCycle() {
+    std::copy(was.begin(), was.end(), ind->esTlS);
+  }
+};
 
 // One dose's dose-time sensitivity work: dims, the alag() derivatives of
 // the event (tau_p = L, tau_q = LQ, tau_pq = L2), the full right-hand side
@@ -6103,6 +6124,24 @@ static inline double *_esRereadY(rx_solving_options_ind *ind, const esRereadT &r
   return y;
 }
 
+// While this lives, yp is the true state: the sensitivity jumps still deferred are in it, and none are pending
+struct _esWithPending {
+  rx_solving_options_ind *ind;
+  double *yp;
+  std::vector<double> p0;
+  _esWithPending(rx_solving_options_ind *i, double *y, int neq) : ind(i), yp(y) {
+    if (!ind->esHasPending || ind->esPendingJump == NULL) return;
+    rxMemAssign(fixed, p0, ind->esPendingJump, ind->esPendingJump + neq);
+    for (size_t k = _rxEsNState; k < p0.size(); k++) yp[k] += p0[k];
+    ind->esHasPending = 0;
+  }
+  ~_esWithPending() {
+    if (p0.empty()) return;
+    for (size_t k = _rxEsNState; k < p0.size(); k++) yp[k] -= p0[k];
+    ind->esHasPending = 1;
+  }
+};
+
 // read the record at r.j and, when it changes the infusion, apply it
 static inline int _esRereadFollow(rx_solve *rx, rx_solving_options_ind *ind, const esRereadT &r,
                                   int moved, double *yp, double *InfusionRate) {
@@ -6123,15 +6162,10 @@ static inline int _esRereadFollow(rx_solve *rx, rx_solving_options_ind *ind, con
   }
   std::vector<double> now((size_t)8 * t.nslot, 0.0);
   for (int s = 0; s < t.nslot; s++) _esRrSlot(r, t, 2, s, r.cmt, &now[(size_t)8 * s]);
-  // apply to the true state: yp holds the deferred jumps, none are pending
-  int pend = ind->esHasPending && ind->esPendingJump != NULL;
-  std::vector<double> p0;
-  if (pend) rxMemAssign(fixed, p0, ind->esPendingJump, ind->esPendingJump + r.neq);
-  for (size_t i = _rxEsNState; i < p0.size(); i++) yp[i] += p0[i];
-  if (pend) ind->esHasPending = 0;
-  _esRereadApply(ind, r, t, e.data(), now, yp, InfusionRate);
-  for (size_t i = _rxEsNState; i < p0.size(); i++) yp[i] -= p0[i];
-  if (pend) ind->esHasPending = 1;
+  {
+    _esWithPending due(ind, yp, r.neq);
+    _esRereadApply(ind, r, t, e.data(), now, yp, InfusionRate);
+  }
   _esRereadKeep(e, k);
   return 1;
 }
@@ -6171,7 +6205,10 @@ static inline int _esMtSameD(double a, double b) {
 }
 
 // Switches k >= rx->nMtime are thresholds on the dose clock (`tad() > 1`,
-// tau_k = tlast() + g): _esClockArm() pushes their event after each dose.
+// tau_k = tlast() + g): _esClockArm() pushes one event for each of their times.
+// They all have the EVID below: which of them switch is read from the table when it
+// arrives, so their number is not limited (a record's EVID 10 + k is, to 90 mtime()).
+#define RX_ES_CLOCK_EVID 99
 
 // Number of switches in the dMt table, 0 when this solve has none to jump at
 static inline int _esMtN(rx_solving_options_ind *ind, int neq, double t, double *yp) {
@@ -6238,24 +6275,30 @@ static inline double _esClockNext(rx_solve *rx, rx_solving_options_ind *ind, int
 
 extern "C" void updateExtraDoseGlobals(rx_solving_options_ind* ind); // rxData.cpp: the pool may have moved
 
-// Whether the event (evid at t) is pending; a steady-state dose cancels the pushed ones
-static inline int _esClockPushed(rx_solving_options_ind *ind, double t, int evid) {
+// Two times that are one switch time (computed in different ways, or before and after it moved with a dose)
+static inline int _esClockSame(double a, double b) {
+  return fabs(a - b) <= 1e-10 * std::max(1.0, fabs(b));
+}
+
+// Whether an event for a switch at t is pending; a steady-state dose or a reset cancels the pushed ones
+static inline int _esClockPushed(rx_solving_options_ind *ind, double t) {
   for (int j = 0; j < ind->extraDoseN[0]; j++) {
-    if (ind->extraDoseEvid[j] == evid && ind->extraDoseTime[j] == t && !isIgnoredExtraDose(ind, j)) return 1;
+    if (ind->extraDoseEvid[j] == RX_ES_CLOCK_EVID && _esClockSame(ind->extraDoseTime[j], t) &&
+        !isIgnoredExtraDose(ind, j)) return 1;
   }
   return 0;
 }
 
-// After a dose at t: pushes the event (EVID 10 + k) of every dose-clock switch still to come
+// At t, after what sets the dose clock or cancels the pushed events (the first record, a dose, a reset): pushes the
+// event of every dose-clock switch still to come
 static inline void _esClockArm(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t, double *yp) {
   std::vector<double> b;
   int nMt;
   if (ind->doSS || !_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
   const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
   for (int k = rx->nMtime; k < nMt; k++) {
-    if (tau[k] > t && !isSameTime(tau[k], t) && _esMtMoves(tab, k, nMt) &&
-        !_esClockPushed(ind, tau[k], 10 + k)) {
-      pushDosingEvent(tau[k], 0.0, 10 + k, ind);
+    if (tau[k] > t && !isSameTime(tau[k], t) && _esMtMoves(tab, k, nMt) && !_esClockPushed(ind, tau[k])) {
+      pushDosingEvent(tau[k], 0.0, RX_ES_CLOCK_EVID, ind);
       updateExtraDoseGlobals(ind);
     }
   }
@@ -6279,6 +6322,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
                              int neq, double *yp, double xout, int k) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = _esMtN(ind, neq, xout, yp);
   if (k < 0 || k >= nMt) return;
+  _esWithPending due(ind, yp, neq);
   int npar = rx->npars;
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
@@ -6460,18 +6504,14 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   free(b0);
 }
 
-// The jumps of the dose-clock switches at t (of switch `only`, or all: -1).  One that a later dose overtook has
-// another time by now.
+// The jumps of the dose-clock switches at t.  One that a later dose overtook has another time by now.
 static inline void _esClockJump(rx_solve *rx, rx_solving_options_ind *ind, int id, int neq,
-                                double *yp, double t, int only) {
+                                double *yp, double t) {
   std::vector<double> b;
   int nMt;
   if (!_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
-  double tol = 1e-10 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
   for (int k = rx->nMtime; k < nMt; k++) {
-    if ((only < 0 || k == only) && fabs(b[1 + _esMtTimeOff(nMt) + k] - t) <= tol) {
-      _esMtJump(rx, ind, id, neq, yp, t, k);
-    }
+    if (_esClockSame(b[1 + _esMtTimeOff(nMt) + k], t)) _esMtJump(rx, ind, id, neq, yp, t, k);
   }
 }
 
@@ -6589,30 +6629,69 @@ static inline int _esLagCovVaries(rx_solving_options *op, rx_solving_options_ind
   return 0;
 }
 
-// Whether the right-hand side reads such a covariate before the arrival: a
-// moving record then changes its path, not only the time of a step.  Probed
-// with every physical state moved off 0.  A record of a steady-state dose's
-// own time is left alone.
-static inline int _esLagCovSloped(int id, int neq, const double *yp, double xout,
-                                  rx_solving_options_ind *ind) {
-  rx_solving_options *op = ind->op ? ind->op : &op_global;
-  if (!_esLagCovVaries(op, ind)) return 0;
+// The time of the next record that is not at xout, after (dir = 1) or before it (-1); NA when there is none
+static inline double _esLagCovKnot(rx_solving_options_ind *ind, double xout, int dir) {
+  for (int j = ind->idx + dir; j >= 0 && j < ind->n_all_times; j += dir) {
+    const double t = ind->timeThread[ind->ix[j]];
+    if (!isSameTime(t, xout)) return dir * (t - xout) > 0 ? t : NA_REAL;
+  }
+  return NA_REAL;
+}
+
+// Is the record being handled at a steady-state dose's own time?
+static inline int _esLagCovAtSS(rx_solving_options_ind *ind) {
   const double at = getAllTimes(ind, ind->ix[ind->idx]);
   for (int j = 0; j < ind->ndoses; j++) {
     int wh, cmt, wh100, whI, wh0;
     getWh(getEvid(ind, ind->idose[j]), &wh, &cmt, &wh100, &whI, &wh0);
-    if (wh0 > EVID0_REGULAR && getAllTimes(ind, ind->idose[j]) == at) return 0;
+    if (wh0 > EVID0_REGULAR && getAllTimes(ind, ind->idose[j]) == at) return 1;
   }
-  std::vector<double> y, f0, f1;
+  return 0;
+}
+
+// The right-hand side f(t; the covariates `par` of the subject's parameters), held there
+static inline void _esLagCovRhs(int id, int neq, double t, double *y, const std::vector<double> &par,
+                                double *f, rx_solving_options_ind *ind) {
+  int nj[2] = {neq, id}, in = ind->_update_par_ptr_in;
+  std::copy(par.begin(), par.end(), ind->par_ptr);
+  ind->_update_par_ptr_in = 1;
+  _esDydt(nj, t, y, f);
+  ind->_update_par_ptr_in = in;
+}
+
+// Whether the right-hand side reads an interpolated covariate that is not constant between the arrival and the
+// next record before it (after = 0) or after it: a moving record then changes the covariate's path there, not only
+// the time of a step.  The right-hand side is compared at one time with the covariates next to the arrival and with
+// those halfway, so its own reads of t are not taken for a covariate's; at several times, for a read that is
+// switched on later; and with every physical state moved off 0.  A record of a steady-state dose's own time is
+// left alone.
+static inline int _esLagCovSloped(int id, int neq, const double *yp, double xout, int after,
+                                  rx_solving_options_ind *ind) {
+  rx_solving_options *op = ind->op ? ind->op : &op_global;
+  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  if (!_esLagCovVaries(op, ind) || _esLagCovAtSS(ind)) return 0;
+  const double knot = _esLagCovKnot(ind, xout, after ? 1 : -1);
+  if (ISNA(knot)) return 0;
+  std::vector<double> y, f0, f1, par, near, half;
   rxMemAssign(fixed, y, yp, yp + neq);
   rxMemAssign(fixed, f0, neq, 0.0);
   rxMemAssign(fixed, f1, neq, 0.0);
   for (int k = 0; k < _rxEsNState; k++) y[k] += 1.0;
-  int nj[2]; nj[0] = neq; nj[1] = id;
-  const double step = 1e-7 * std::max(1.0, fabs(xout));
-  _esDydt(nj, xout - step, y.data(), f0.data());
-  _esDydt(nj, xout - 2.0 * step, y.data(), f1.data());
-  return !std::equal(f0.begin(), f0.begin() + _rxEsNState, f1.begin());
+  int nj[2] = {neq, id};
+  rxMemAssign(fixed, par, ind->par_ptr, ind->par_ptr + rx->npars);
+  _esDydt(nj, xout + 1e-7 * (knot - xout), y.data(), f0.data());   // (it reads its covariates into par_ptr)
+  rxMemAssign(fixed, near, ind->par_ptr, ind->par_ptr + rx->npars);
+  _esDydt(nj, xout + 0.5 * (knot - xout), y.data(), f0.data());
+  rxMemAssign(fixed, half, ind->par_ptr, ind->par_ptr + rx->npars);
+  int sloped = 0;
+  for (int k = 0; !sloped && near != half && k < 16; k++) {
+    const double t = xout + (k + 0.5) / 16.0 * (knot - xout);
+    _esLagCovRhs(id, neq, t, y.data(), near, f0.data(), ind);
+    _esLagCovRhs(id, neq, t, y.data(), half, f1.data(), ind);
+    sloped = !std::equal(f0.begin(), f0.begin() + _rxEsNState, f1.begin());
+  }
+  std::copy(par.begin(), par.end(), ind->par_ptr);
+  return sloped;
 }
 
 // The derivatives of the lag of the dose being handled, when the switch of its
@@ -6658,39 +6737,38 @@ static inline int _esLagCovDue(int evid, int neq, double *yp, double xout, int i
   s->G = NULL;
   s->cmt = _esLagCovCmt(evid, neq, ind);
   if (s->cmt < 0) return 0;
-  const int ns = _rxEsNState, np = _rxEsNParam, np2 = d2LagEs != NULL ? _rxEsNParam2 : 0;
+  const int ns = _rxEsNState, np = _rxEsNParam;
+  int np2 = d2LagEs != NULL && dLagJacEs != NULL ? _rxEsNParam2 : 0;
+  if (np2 > 0 && _esNeed2(ns, np, np2) > neq) np2 = 0;
   rxMemAssign(fixed, s->L1, (size_t)ns * np, 0.0);
   rxEsLag(dLagEs, id, xout, yp, s->L1.data());
-  const double *l1 = s->L1.data() + (size_t)s->cmt * np;
-  if (std::all_of(l1, l1 + np, [](double v) { return v == 0.0; })) return 0;
-  if (_esLagCovSloped(id, neq, yp, xout, ind)) {
-    _esMtRefuseBit(ind, ind->op ? ind->op : &op_global, rxExtErrEsLagCov);
-    return 0;
+  if (np2 > 0) {
+    rxMemAssign(fixed, s->L2, (size_t)ns * np * np2, 0.0);
+    rxEsLag(d2LagEs, id, xout, yp, s->L2.data());
   }
-  if (np2 <= 0 || _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 1;
-  rxMemAssign(fixed, s->L2, (size_t)ns * np * np2, 0.0);
-  rxEsLag(d2LagEs, id, xout, yp, s->L2.data());
-  if (dLagQEs != NULL) {
+  if (np2 > 0 && dLagQEs != NULL) {
     rxMemAssign(fixed, s->LQ, (size_t)ns * np2, 0.0);
     rxEsLag(dLagQEs, id, xout, yp, s->LQ.data());
   }
-  s->G = _esRhsQ(id, xout, yp, ns, np2);
+  // (a lag that is stationary in p still moves the step at second order)
+  if (!_esLagMoves(s->L1.data(), s->L2.data(), s->cmt, np, np2, np2 > 0) &&
+      std::all_of(s->LQ.begin() + (s->LQ.empty() ? 0 : s->cmt * np2),
+                  s->LQ.begin() + (s->LQ.empty() ? 0 : (s->cmt + 1) * np2), [](double v) { return v == 0.0; })) return 0;
+  if (np2 > 0) s->G = _esRhsQ(id, xout, yp, ns, np2);
   return 1;
 }
 
 // One side of the arrival; the sensitivities still deferred are part of the state
 static inline void _esLagCovSide(const _esLagCovT *s, int after, int id, int neq, double *yp,
                                  double xout, rx_solving_options_ind *ind) {
+  if (_esLagCovSloped(id, neq, yp, xout, after, ind)) {
+    _esMtRefuseBit(ind, ind->op ? ind->op : &op_global, rxExtErrEsLagCov);
+    return;
+  }
   const double d = 64.0 * DBL_EPSILON * std::max(1.0, fabs(xout));
-  const int pend = ind->esHasPending && ind->esPendingJump != NULL;
-  std::vector<double> p0;
-  if (pend) rxMemAssign(fixed, p0, ind->esPendingJump, ind->esPendingJump + neq);
-  for (size_t i = _rxEsNState; i < p0.size(); i++) yp[i] += p0[i];
-  if (pend) ind->esHasPending = 0;
+  _esWithPending due(ind, yp, neq);
   _esLagCovSwitch(id, neq, yp, after ? xout : xout - d, after ? xout + d : xout, s->cmt, s->L1.data(),
                   s->G == NULL ? NULL : s->L2.data(), s->LQ.empty() ? NULL : s->LQ.data(), s->G, ind);
-  for (size_t i = _rxEsNState; i < p0.size(); i++) yp[i] -= p0[i];
-  if (pend) ind->esHasPending = 1;
 }
 
 // handle_evid() of a dose with its dose-time sensitivities, for the records and
@@ -6700,9 +6778,9 @@ static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, doub
   // a pushed dose arrives at its own time, not at the next record's (as handle_evid())
   if (ind->idx < 0) xout = getAllTimes(ind, ind->idx);
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  if (ind->idx < 0 && evid >= 10 && evid <= 99) {
+  if (ind->idx < 0 && evid == RX_ES_CLOCK_EVID) {
     // a switch on the dose clock (_esClockArm())
-    if (!_esClockWaits(ind, xout)) _esClockJump(rx, ind, id, neqTl, yp, xout, evid - 10);
+    if (!_esClockWaits(ind, xout)) _esClockJump(rx, ind, id, neqTl, yp, xout);
     return 0;
   }
   double *defer = _esTlPre(evid, neqTl, yp, xout, id, ind);
@@ -6718,8 +6796,8 @@ static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, doub
     _esMoveDeferredToPending(ind, yp, defer, _rxEsNState, _rxEsNParam, xout);
     free(defer);
   }
-  if (isDose(evid) && _esMtN(ind, neqTl, xout, yp) > rx->nMtime) {
-    if (!ind->doSS && !_esClockWaits(ind, xout)) _esClockJump(rx, ind, id, neqTl, yp, xout, -1);
+  if ((isDose(evid) || ind->idx == 0) && _esMtN(ind, neqTl, xout, yp) > rx->nMtime) {
+    if (!ind->doSS && !_esClockWaits(ind, xout)) _esClockJump(rx, ind, id, neqTl, yp, xout);
     _esClockArm(rx, ind, neqTl, xout, yp);
   }
   return he;
