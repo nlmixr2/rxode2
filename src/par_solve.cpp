@@ -5837,7 +5837,9 @@ extern "C" void handleSSinf8(int *neq,
       } else {
         // Assumes that this is at least one half life.
         double a2 = yp[ind->cmt];
-        infStep = max2(infStep,M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1))));
+        double step = M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1)));
+        // with a rate of 0 (f() = 0) the level may say nothing: 0/0 or 1/0
+        if (R_FINITE(step)) infStep = max2(infStep, step);
       }
     }
     *xp2=*xout;
@@ -6591,9 +6593,10 @@ struct ssMovingInf {
 };
 
 // whether the dose of raw record rec is a modeled dur() of 0, whose stop is dose
-// offIxds: handle_evid() gave it as a bolus
+// offIxds: handle_evid() gave it as a bolus (not one with f() = 0)
 static inline bool ssZeroDur(rx_solving_options_ind *ind, int rec, int offIxds) {
-  if (offIxds < 1 || offIxds >= ind->ndoses || getDose(ind, ind->idose[offIxds]) != 0.0) return false;
+  if (offIxds < 1 || offIxds >= ind->ndoses || getDose(ind, ind->idose[offIxds]) != 0.0 ||
+      _esZeroWin(getDose(ind, ind->idose[offIxds]))) return false;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, rec), &wh, &cmt, &wh100, &whI, &wh0);
   return whI == EVIDF_MODEL_DUR_ON && isEvidModeledDurationStop(getEvid(ind, ind->idose[offIxds]));
@@ -6639,9 +6642,9 @@ void handleSS(int *neq,
   if (isModeled &&
       ind->whI == EVIDF_MODEL_DUR_ON &&
       offIxds < ind->ndoses &&
-      getDoseNumber(ind, offIxds) == 0.0
+      getDoseNumber(ind, offIxds) == 0.0 && !_esZeroWin(getDoseNumber(ind, offIxds))
       ) {
-    // This is a modeled duration dose with duration = 0.
+    // This is a modeled duration dose with duration = 0 (not one with f() = 0).
     // Handle like a bolus dose.
     isModeled = false;
     ind->whI = EVIDF_NORMAL;
@@ -6833,7 +6836,7 @@ void handleSS(int *neq,
           int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
           if (e >= 0 && e < ind->ndoses &&
               getEvid(ind, ind->idose[e]) == evidOff &&
-              getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
+              copysign(1.0, getDoseNumber(ind, e)) < 0.0 && getIiNumber(ind, e) == 0.0) {
             infEixds = e;
             ignoreDoses[nIgnoredDoses++] = infEixds;
           }
@@ -6968,8 +6971,10 @@ void handleSS(int *neq,
     esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
-      // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
-      double evRate = (rateOn == 0.0 && ind->whI == EVIDF_INF_DUR) ? 1.0 : rateOn;
+      // a fixed or modeled duration with f() = 0 still pushes infusion windows (rxode2#2355)
+      bool zeroWin = rateOn == 0.0 &&
+        (ind->whI == EVIDF_INF_DUR || (ind->whI == EVIDF_MODEL_DUR_ON && dur > 0.0));
+      double evRate = zeroWin ? 1.0 : rateOn;
       regEvid = getEvidClassic(ind->cmt+1, evRate, evRate, 0.0, 0.0, 1, 0);
       extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
     } else {
