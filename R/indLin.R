@@ -501,6 +501,7 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
     .env <- env
   }
   .rxTimeSwitchCheck(.env, unique(c(calcSens, calcSens2, calcSens3)), "matExp sensitivities")
+  .rxHistRefuse(.mv, unique(c(calcSens, calcSens2, calcSens3)), "with matrix-exponential sensitivities")
   # Materialize d/dt(<state>) from matExp k_from_to constants (and any indLin()
   # forcing); a no-op for d/dt() input, which already carries rx__d_dt_<state>__.
   .rxInjectMatExpOdes(.env)

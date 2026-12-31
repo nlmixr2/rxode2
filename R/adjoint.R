@@ -53,10 +53,15 @@ rxSolveAdjoint <- function(
   ...
 ) {
   object <- .rxAdjointObject(object)
+  .rxState$readFirstGiven <- FALSE
   .primal <- as.data.frame(rxode2::rxSolve(object, params = params, events, returnType = "data.frame", ...))
+  .given <- isTRUE(.rxState$readFirstGiven)
   .obsTimes <- sort(unique(.primal$time))
   .build <- .rxAdjointSolveBuild(object, calcSens, events, adjStates = adjStates)
-  .sens <- .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol)
+  .sens <- .rxReadFirstQuiet(
+    .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol),
+    .given # the solve above gave the warning
+  )
   .sensCols <- setdiff(names(.sens), "time")
   .idx <- match(.primal$time, .sens$time)
   for (.cn in .sensCols) {
@@ -135,6 +140,7 @@ rxSolveAdjoint <- function(
   object <- .rxAdjointObject(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -231,6 +237,7 @@ rxSolveAdjoint <- function(
   object <- .rxAdjointObject(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -363,7 +370,8 @@ rxSolveAdjoint <- function(
       paste0("rx__df_", j, "_dy_", x, "__=", rxode2::rxFromSE(.d))
     })
   }))
-  .cfmod <- rxode2::rxode2(paste(c(.mText, .jacLines, .fLhs, .fRHSlhs), collapse = "\n"))
+  .lines <- c(.jacLines, .fLhs, .fRHSlhs)
+  .cfmod <- .rxReadFirstSet(rxode2::rxode2(paste(c(.mText, .lines), collapse = "\n")), object, .lines)
 
   list(
     st = .st,
@@ -676,6 +684,7 @@ rxSolveAdjoint <- function(
   .errPars <- setdiff(.errPars, c(.mv$state, .mv$lhs, .mv$slhs))
   calcSens <- .rxSensVarNames(calcSens, c(.rxParams(object, TRUE), .errPars))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -872,20 +881,22 @@ rxSolveAdjoint <- function(
   }
 
   ## forward checkpoint model (predictions, dh/dy, dh/dtheta, dF/dtheta, RHS f_i)
-  .fmod <- rxode2::rxode2(paste(c(.mText,
+  .fwdLines <- c(
     paste0("rx__pred__=", .predC),
     vapply(.st, function(i) paste0("rx__dhdy_", i, "__=", .dhdy[[i]]), character(1)),
     vapply(calcSens, function(p) paste0("rx__dhdp_", p, "__=", .dhdp[[p]]), character(1)),
-    .fLhs, .fRHSlhs), collapse = "\n"))
+    .fLhs,
+    .fRHSlhs
+  )
+  .fwdModel <- function(lines) {
+    .rxReadFirstSet(rxode2::rxode2(paste(c(.mText, lines), collapse = "\n")), object, lines)
+  }
+  .fmod <- .fwdModel(.fwdLines)
 
   ## forward model that ALSO emits the Jacobian J (df_i/dy_j), forcing
   ## (df_i/dtheta_p), the dF/dtheta entries and the RHS f_i as outputs, so a
   ## single solve feeds the C++ sweep (incl. the dose-dual terms).
-  .cfmod <- rxode2::rxode2(paste(c(.mText, .jacLines,
-    paste0("rx__pred__=", .predC),
-    vapply(.st, function(i) paste0("rx__dhdy_", i, "__=", .dhdy[[i]]), character(1)),
-    vapply(calcSens, function(p) paste0("rx__dhdp_", p, "__=", .dhdp[[p]]), character(1)),
-    .fLhs, .fRHSlhs), collapse = "\n"))
+  .cfmod <- .fwdModel(c(.jacLines, .fwdLines))
 
   list(
     st = .st,

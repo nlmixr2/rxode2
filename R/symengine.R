@@ -1388,7 +1388,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         return(.snap)
       }
     }
-    if (!.rxSEstate$isLhs && .ret %in% .rxToSEDualVarFunction) {
+    if (!.rxSEstate$isLhs && .ret %in% .rxToSEDualVarFunction && !.rxSEisModelVar(envir, .ret, isEnv)) {
       ## A bare dose-history name (tad, dosenum, tlast, ...) used as a *value*
       ## expands to its functional form (e.g. tad -> (t-tlast())).  When the same
       ## name is an assignment *target* (e.g. `tad = tad()`, which FOCEi's FD model
@@ -2003,7 +2003,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     # must be emitted as an lhs and bound as a bare symbol, so downstream uses
     # (including the history reference) stay symbolic and the defining line is not
     # inlined or dead-code eliminated.
-    if (!is.null(envir$..laggedVars) && any(.var == envir$..laggedVars) && !identical(x[[1]], quote(`~`))) {
+    # .var is the symengine name (rx_SymPy_Res_E for E): compare in that form
+    if (!is.null(envir$..laggedVars) && any(.var == .rxSEres(envir$..laggedVars)) && !identical(x[[1]], quote(`~`))) {
       .val <- try(eval(parse(text = .expr)), silent = TRUE)
       if (!inherits(.val, "try-error")) {
         # A lagged variable assigned more than once is read through a snapshot
@@ -2013,6 +2014,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", rxFromSE(.val))
         .sym <- symengine::S(.var)
+        .snap <- NULL
         .n <- envir$..laggedAssignN[.name]
         if (length(.n) == 1L && !is.na(.n)) {
           .seen <- envir$..laggedAssignSeen
@@ -2026,6 +2028,23 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
+        # The current-time value of a lagged variable that is an ordinary
+        # expression (snapshotted or final) carries its derivative chain
+        # (bio <- exp(tf) must give d bio/d tf); a history read lag(bio) is a
+        # separate value with its own derivative (R/lagSens.R).  A variable defined as a history call stays a
+        # bare symbol.  Only the loads that differentiate the model do this
+        # (rxS(bindLagged = TRUE), set by .rxLoadPrune() and pkTime): a plain
+        # rxS() keeps d/dt() reading the variable by name (#1445).
+        if (isTRUE(envir$..bindLagged)) {
+          if (!.rxIsHistCall(x[[3]])) {
+            if (!is.null(.snap)) {
+              assign(.snap, .val, envir = envir)
+            }
+            .sym <- .val
+          }
+          # the value lag() reads: the last assignment
+          assign(paste0("..lagVal_", .name), .sym, envir = envir)
+        }
         .rxSEassign(.var, .sym, envir)
         return(invisible(NULL))
       }
@@ -5474,6 +5493,21 @@ local({
 #' @noRd
 .rxSEnoUnshadow <- "E"
 
+#' Has the model defined a variable of this name (by now)?
+#'
+#' A model may call a variable `tad`, `dosenum`, ...; after its assignment the
+#' bare name reads that variable, not the dose-history function.
+#'
+#' @param envir symengine environment
+#' @param name model variable name
+#' @param isEnv is `envir` the model's symengine environment
+#' @return `TRUE` or `FALSE`
+#' @author Matthew Fidler
+#' @noRd
+.rxSEisModelVar <- function(envir, name, isEnv) {
+  isEnv && is.environment(envir) && exists(name, envir = envir, inherits = FALSE) && !is.function(envir[[name]])
+}
+
 #' Assign a symengine variable, unshadowing a constant of the same name
 #'
 #' [rxS()] binds symengine's constants (`e`, `E`, `I`, `Catalan`,
@@ -5542,6 +5576,10 @@ local({
 #'   model can declare it `mtime()` and add the exact jump at the switch (see
 #'   `.rxTimeSwitchLines()`).  `"check"` only records such comparisons.  Only
 #'   for callers that write those declarations into the model they build.
+#' @param bindLagged When `TRUE`, a variable read by `lag()`, `lead()` or
+#'   `diff()` is bound to its defining expression (so a derivative through it
+#'   is not lost) instead of a bare symbol.  For loads that differentiate the
+#'   model; defaults to `pkTime`, which those loads set.
 #' @inheritParams rxToSE
 #' @return rxode2/symengine environment
 #' @author Matthew Fidler
@@ -5561,7 +5599,15 @@ local({
 #' # each derivative is a symengine expression; differentiate it in the env
 #' with(s, D(rx__d_dt_central__, ka))
 #' }
-rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(), pkTime = FALSE, timeSwitch = FALSE) {
+rxS <- function(
+  x,
+  doConst = TRUE,
+  promoteLinSens = FALSE,
+  envir = parent.frame(),
+  pkTime = FALSE,
+  timeSwitch = FALSE,
+  bindLagged = isTRUE(pkTime)
+) {
   ## a new model, a new translation session (see rxSymEngineCacheReset())
   rxSymEngineCacheReset()
   .udfEnvLocal(envir)
@@ -5692,6 +5738,7 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
+  .env$..bindLagged <- isTRUE(bindLagged)
   .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
   .env$..reassignSeen <- integer(0)
   .env$..inDdtRhs <- FALSE
@@ -5866,6 +5913,17 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   }
   .walk(expr)
   unique(.acc)
+}
+
+#' Is an expression a call to a history function (lag, lead, diff, ...)?
+#'
+#' @param e expression
+#' @return logical
+#' @noRd
+.rxIsHistCall <- function(e) {
+  is.call(e) &&
+    is.name(e[[1]]) &&
+    as.character(e[[1]]) %in% c("lag", "lead", "diff", "first", "last", "lag0", "lead0", "diff0")
 }
 
 #' Count the assignments (`<-`, `=` and `~`) of each lagged variable assigned
