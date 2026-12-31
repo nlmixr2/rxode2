@@ -958,6 +958,8 @@
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
   moving into other compartments, which made the solution wrong.
 
+- Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
+- A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
   silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a
