@@ -420,4 +420,74 @@ rxTest({
     expect_equal(.ef$rx_arPhi_ef, c(0, 0.3^2))
     expect_equal(.ef$rx_arEp_ef[-1], head(.resEf, -1))
   })
+
+  .arTwo <- function() {
+    ini({tcl <- log(1); tv <- log(10); add.sd <- 0.5; rho <- 0.8; eff.sd <- 0.7; rho2 <- 0.3})
+    model({
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+      eff <- 2 * cp
+      cp ~ add(add.sd) + ar(rho)
+      eff ~ add(eff.sd) + ar(rho2)
+    })
+  }
+  .arTwoPar <- c(tcl = 0, tv = log(10), add.sd = 0.5, rho = 0.8, eff.sd = 0.7, rho2 = 0.3)
+  # doses, evid = 2 records and the other endpoint between observations
+  .arTwoData <- function() {
+    .d <- rbind(
+      data.frame(time = c(0, 4.2), evid = 1, amt = 100, cmt = "central"),
+      data.frame(time = 6.3, evid = 2, amt = 0, cmt = "central"),
+      data.frame(time = c(1, 2, 3.5, 5, 8, 12), evid = 0, amt = 0, cmt = "cp"),
+      data.frame(time = c(1, 2.5, 4, 5.5, 8.5, 12.5), evid = 0, amt = 0, cmt = "eff")
+    )
+    .d <- .d[order(.d$time), ]
+    .d$dv <- ifelse(.d$evid == 0, 5 + sin(seq_len(nrow(.d))), 0)
+    .d
+  }
+
+  test_that("ar(): the estimation lines of each endpoint keep its previous observation", {
+    .ui <- rxode2(.arTwo)
+    .lines <- lapply(seq_along(.ui$predDf$cond), function(.i) {
+      lapply(.handleSingleErrTypeNormOrTFoceiBase(.ui, .ui$predDf[.i, ], .i), function(.l) {
+        # keep the per-record log-likelihood in the output
+        if (identical(.l[[2]], quote(rx_pred_))) {
+          .l[[1]] <- quote(`<-`)
+        }
+        .l
+      })
+    })
+    .m <- eval(rxCombineErrorLines(.ui, errLines = .lines))
+    .d <- .arTwoData()
+    .s <- rxSolve(.m, .arTwoPar, .d, returnType = "data.frame", addDosing = TRUE, atol = 1e-12, rtol = 1e-12)
+    for (.e in list(list("cp", "add.sd", "rho", 1), list("eff", "eff.sd", "rho2", 2))) {
+      .w <- which(.d$evid == 0 & .d$cmt == .e[[1]])
+      .o <- .s[.s$evid == 0 & .s$time %in% .d$time[.w] & .s$CMT == .ui$predDf$cmt[.e[[4]]], ]
+      .r <- .d$dv[.w] - .e[[4]] * .o$cp
+      .phi <- c(0, .arTwoPar[[.e[[3]]]]^diff(.d$time[.w]))
+      .ll <- dnorm(.r, .phi * c(0, head(.r, -1)), .arTwoPar[[.e[[2]]]] * sqrt(1 - .phi^2), log = TRUE)
+      expect_equal(.o$rx_pred_, .ll, tolerance = 1e-8, info = .e[[1]])
+    }
+  })
+
+  test_that("ar(): the simulated residual of each endpoint keeps its correlation", {
+    .d <- .arTwoData()
+    .d$dv <- NULL
+    .d <- do.call(rbind, lapply(1:3000, function(.i) cbind(id = .i, .d)))
+    rxWithSeed(42, {
+      .s <- suppressWarnings(rxSolve(rxode2(.arTwo), .d, returnType = "data.frame", addDosing = TRUE))
+    })
+    for (.e in list(list(1, "add.sd", "rho"), list(2, "eff.sd", "rho2"))) {
+      .o <- .s[.s$evid == 0 & .s$CMT == rxode2(.arTwo)$predDf$cmt[.e[[1]]], ]
+      .res <- .o$sim - .o$ipredSim
+      expect_equal(sd(.res), .arTwoPar[[.e[[2]]]], tolerance = 0.03)
+      # residuals standardized over the gap: the correlation is rho^dt
+      .prev <- ave(.res, .o$id, FUN = function(.x) c(NA, head(.x, -1)))
+      .phi <- .arTwoPar[[.e[[3]]]]^(.o$time - ave(.o$time, .o$id, FUN = function(.x) c(NA, head(.x, -1))))
+      .ok <- !is.na(.prev)
+      .z <- (.res - .phi * .prev)[.ok] / sqrt(1 - .phi[.ok]^2)
+      expect_equal(sd(.z), .arTwoPar[[.e[[2]]]], tolerance = 0.03)
+      expect_lt(abs(cor(.z, .prev[.ok])), 0.03)
+    }
+  })
 })
