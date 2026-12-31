@@ -67,8 +67,6 @@ rxTest({
 
   test_that("a constant Jacobian runs the stiff sparse sweep", {
     skip_on_cran()
-    .ctl0 <- .rxOneStepCtl(TRUE)
-    withr::defer(.rxOneStepCtl(.ctl0))
     .g <- .oseed(
       "d/dt(x) = eta - x\nd/dt(y) = -y",
       c(eta = 0.3),
