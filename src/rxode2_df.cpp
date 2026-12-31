@@ -139,29 +139,11 @@ static SEXP rxRepFromFirstSim(SEXP col, int rowsPerSim, int nsim) {
   return R_NilValue;
 }
 
-// Record that stops the fixed rate/duration infusion the output row `i` starts,
-// or -1 when none is found.  In order of preference: the pairing etTrans()
-// recorded (nlmixr2/rxode2#1348); the INFRM record, which is the stop of a
-// steady-state dose into a compartment with a modeled alag() (see
-// _rxTranslateSsLagDoseInto(), the one start whose stop carries a different
-// evid); the first stop carrying the same evid, which is what the translator
-// emits for every other start; and last the historical scan, which matches the
-// rate type and compartment alone and so took the stop of a differently
-// flagged infusion at the same rate into the same compartment.
-static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
-                                   double curAmt, int *dullRate) {
-  int cur = ind->ix[i];
-  if (isInfusionUnpaired(ind, cur)) return -1;
-  int mate = getInfusionMateRecord(ind, cur);
-  if (mate != -1) {
-#pragma omp atomic write
-    *dullRate = 0;
-    return mate;
-  }
-  int curEvid = getEvid(ind, cur);
-  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
-  getWh(curEvid, &wh, &cmt, &wh100, &whI, &wh0);
-  int ssLagged = (wh0 == EVID0_SS0 || wh0 == EVID0_SS20);
+// The historical candidate scan of rxDfInfusionStop(): the stop of the same rate
+// and compartment, preferring the evid (or INFRM for a lagged ss start).
+static inline int rxDfInfusionStopScan(rx_solving_options_ind *ind, int di_p,
+                                       double curAmt, int curEvid, int ssLagged,
+                                       int *dullRate) {
   int sameEvid = -1, loose = -1;
   for (int jjj = di_p; jjj < ind->ndoses; jjj++) {
     if (getDoseNumber(ind, jjj) != -curAmt) continue;
@@ -180,6 +162,37 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
     if (loose == -1) loose = recJ;
   }
   return sameEvid != -1 ? sameEvid : loose;
+}
+
+// Record that stops the fixed rate/duration infusion the output row `i` starts,
+// or -1 when none is found.  In order of preference: the pairing etTrans()
+// recorded (nlmixr2/rxode2#1348); the INFRM record, which is the stop of a
+// steady-state dose into a compartment with a modeled alag() (see
+// _rxTranslateSsLagDoseInto(), the one start whose stop carries a different
+// evid); the first stop carrying the same evid, which is what the translator
+// emits for every other start; and last the historical scan, which matches the
+// rate type and compartment alone and so took the stop of a differently
+// flagged infusion at the same rate into the same compartment.
+static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
+                                   double curAmt, int *dullRate) {
+  int cur = ind->ix[i];
+  if (isInfusionUnpaired(ind, cur)) return -1;
+  int mate = getInfusionMateRecord(ind, cur);
+  // only a record AFTER this one can stop the infusion it starts, the same
+  // guard the other readers of the pairing apply.  The walk reaches this with
+  // a stop record of its own when a modeled alag() moves a later dose past it,
+  // and the pairing then answers with that stop's start, which is earlier.
+  if (mate != -1 && mate <= cur) mate = -1;
+  if (mate != -1) {
+#pragma omp atomic write
+    *dullRate = 0;
+    return mate;
+  }
+  int curEvid = getEvid(ind, cur);
+  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+  getWh(curEvid, &wh, &cmt, &wh100, &whI, &wh0);
+  int ssLagged = (wh0 == EVID0_SS0 || wh0 == EVID0_SS20);
+  return rxDfInfusionStopScan(ind, di_p, curAmt, curEvid, ssLagged, dullRate);
 }
 
 // The output-record walk: what rxode2_df() does at each record of a subject
@@ -438,6 +451,29 @@ static inline int rxDfWalkOutRow(rxDfWalkState *w, int evid) {
   return w->evid0 == 1 && evid == 0;
 }
 
+// The row of simulated residuals after this record's
+static inline int rxDfNextErr(bool updateErr, const double *out, int kk, int errNrow) {
+  return (updateErr && out[RXDF_OUT_SIMERR] == 1.0) ? min2(kk + 1, errNrow - 1) : kk;
+}
+
+// Whether record position i only turns a compartment on for an evid 2 record of
+// its row (rxOneRowAsPrev()), at which the outputs are evaluated
+static inline bool rxDfWalkTurnOnOnly(rx_solving_options_ind *ind, int i) {
+  if (rxOneRowKind(getEvid(ind, ind->ix[i])) != 1) return false;
+  for (int j = i; rxOneRowAsPrev(ind, j); --j) {
+    if (getEvid(ind, ind->ix[j - 1]) == 2) return true;
+  }
+  for (int j = i + 1; rxOneRowAsPrev(ind, j); ++j) {
+    if (getEvid(ind, ind->ix[j]) == 2) return true;
+  }
+  return false;
+}
+
+// What the caller does with a record that is not an output row
+static inline int rxDfWalkHidden(rx_solving_options_ind *ind, int i) {
+  return rxDfWalkTurnOnOnly(ind, i) ? RXDF_SKIP : RXDF_LHS;
+}
+
 // Walk record position i (time order) of the subject; positions must be
 // walked in order from 0.  Returns RXDF_SKIP, RXDF_LHS, RXDF_ROW or RXDF_KNOT
 // (or RXDF_BAD) and fills out[0..RXDF_OUT_N-1].  The caller calls calc_lhs()
@@ -462,8 +498,8 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   out[RXDF_OUT_SIMERR] = outRow;
   // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, i, evid)) return RXDF_LHS;
-  if (!outRow) return RXDF_LHS;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, i, evid)) return rxDfWalkHidden(ind, i);
+  if (!outRow) return rxDfWalkHidden(ind, i);
   if (w->countOnly) return RXDF_ROW;
   rxDfWalkRowCols(w, i, evid, out);
   return RXDF_ROW;
@@ -599,7 +635,7 @@ static inline int rxDfKeepStrIdx(double fv, int nLev) {
   return idx;
 }
 
-// The keep values of record position i of a subject whose records start at
+// The keep values of record position i of a subject whose data records start at
 // internal row `fid`
 static inline double rxDfKeepValue(int j, rx_solving_options_ind *ind, int fid, int i) {
   return get_fkeepRec(j, ind, fid, i);
@@ -616,7 +652,7 @@ extern "C" int rxDfKeepFirst(rx_solve *rx, int solveid) {
   int nsub = (int)rx->nsub;
   int first = (solveid / nsub) * nsub;
   int curi = 0;
-  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times;
+  for (int s = first; s < solveid; ++s) curi += rx->subjects[s].n_all_times_orig;
   return curi;
 }
 
@@ -891,7 +927,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     for (int _csub = 0; _csub < nsub; _csub++) {
       int _sid = _csim * nsub + _csub;
       subCuriStart[_sid] = _curi;
-      _curi += rx->subjects[_sid].n_all_times;
+      _curi += rx->subjects[_sid].n_all_times_orig;
     }
   }
   // A countOnly walk writes only its own state and out buffer, so subjects are
@@ -907,8 +943,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     double _wo[RXDF_OUT_N];
     for (int _ti = 0; _ti < _sind->n_all_times; _ti++) {
       int _wr = rxDfWalkStep(&_w, _ti, _wo, RXDF_OUT_N);
-      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (updateErr && _wo[RXDF_OUT_SIMERR] == 1.0) _subKk++;
+      if (_wr == RXDF_SKIP || _wr == RXDF_KNOT) continue;
       if (_wr == RXDF_ROW) _subRows++;
     }
     subRowStart[_sid + 1] = _subRows;
@@ -1209,7 +1245,11 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
 
       for (int i = 0; i < ntimes_p; i++) {
         int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
-        if (wr_p == RXDF_SKIP) continue;
+        if (wr_p == RXDF_SKIP) {
+          // a skipped output record still uses its simulated residuals
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
+          continue;
+        }
         double curT = o_p[RXDF_OUT_LHS_TIME];
         if (wr_p == RXDF_KNOT) {
           // a lagged dose's knot is not output, but lag() of an lhs reads it
@@ -1226,9 +1266,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
           for (j = 0; j < errNcol; j++) {
             par_ptr_p[svar[j]] = errs[errNrow*j + kk];
           }
-          if (o_p[RXDF_OUT_SIMERR] == 1.0) {
-            kk = min2(kk + 1, errNrow - 1);
-          }
+          kk = rxDfNextErr(updateErr, o_p, kk, errNrow);
         }
         if (nlhs) {
           // replays the draws the solve made for this record (rxode2#1812)

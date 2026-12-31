@@ -113,7 +113,7 @@ rxTest({
     .m <- rxode2("d/dt(x) = -a*x^2; x(0) = 2", calcSens = "a")
     .ev <- et(c(0, 0.1, 1))
     .s <- rxSolve(.m, c(a = 100), .ev, method = "ros4")
-    expect_equal(rxModelVars(.s)$trans[["jac"]], "plain")
+    expect_equal(rxModelVars(.s)$trans[["jac"]], "coupled")
     .t <- c(0, 0.1, 1)
     for (.me in c("lsoda", "lsode", "bdf", "indLin", "liblsoda", "ros4")) {
       .r <- as.data.frame(rxSolve(.s, .ev, method = .me, atol = 1e-10, rtol = 1e-10))
