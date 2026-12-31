@@ -10709,7 +10709,7 @@ struct rk4sSsIc {
   }
   void loadPeriod(rk4s_ss1Ev &E, Period &P, std::vector<double> &Ascratch) {
     rk4sNewindScope _ni(cxInd, E.rec);
-    P.E = &E; P.N = E.rec.nStep();
+    P.E = &E; P.N = E.rec.nStep(); P.have.clear();
     E.te->Hr = NULL;   // (another record than the one whose second derivatives are kept)
     if (stiff()) { precomputeStiff(cxSub, cxInd, cxOp, &E.rec, P.sp, Ascratch); return; }
     P.FXs = rxAdjTape(sN); P.FPs = rxAdjTape(sN);    // sized by the period's steps: heap
@@ -11229,7 +11229,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
   rxAdjVec lagDfV = rk4sLagDf(ind, rec, cSub, eff, nBase, np, doses, db);
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
-  const rk4sBlkLay blk = rk4sBlkDetect(nBase, spH != NULL);
+  const rk4sBlkLay blk = rk4sBlkLayOf(nBase, spH);
   // (a compartment switched off in the record, or delay() terms: the dense path)
   bool useBlk = !rec.J.empty() && rk4sBlkOk(blk, db, rec.cxOff, op);
   const int bn = blk.n, nfc = nBase * bn;
@@ -11237,17 +11237,23 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   rk4sBlkPat bpat;
   // companion-only text: the stage Jacobians and the second-derivative values are read from the companion's value
   // vectors through the sparse pattern (no dense fill, no per-stage block check, no dense dJ/dtheta, dJ/dy)
-  rk4sSpPat spP; rk4sSpTen spT;
+  rk4sSpPat spP; rk4sSpTen spT; rk4sRosTen spH2;
   bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk, np, spP);
-  if (!useSp && blk.n < 3) useBlk = false;
-  if (useSp) rk4sSpTenGet(spH, spT);
+  if (useSp) { rk4sSpTenGet(spH, spT); useSp = rk4sRosTenLay(spP, spT, nBase, spH2); }
+  const bool blkDense = blk.n >= 3 && blk.at.empty();   // (as in rk4s_backward_fill())
+  if (!useSp && !blkDense) useBlk = false;
   const int nJ = useSp ? spP.nJ : 0, nH = useSp ? spT.nH : 0;
   // M = I/(h gamma) - J[0:m, 0:m] of every step, factored; false when one is singular
   auto factor = [&](int m) {
     rxMemResize(adjointSweep, Wf, nStep*m*m); rxMemResize(adjointSweep, pivf, nStep*m);
     bool ok = true;
-    for (size_t n = 0; n < nStep; ++n)
-      ok &= rosFactor(&rec.J[n*nfx], nBase, m, 1.0/(rec.h[n]*T.gamma), &Wf[n*m*m], &pivf[n*m]);
+    std::vector<double> J0(useSp && !spP.ordered ? (size_t)m*m : 0);   // (the plain states' own rows and columns)
+    for (size_t n = 0; n < nStep; ++n) {
+      const double *Jn = &rec.J[n*nfx];
+      for (size_t q = 0; q < J0.size(); ++q) J0[q] = Jn[(size_t)spP.at[q / m]*nBase + spP.at[q % m]];
+      ok &= rosFactor(J0.empty() ? Jn : J0.data(), J0.empty() ? nBase : m, m, 1.0/(rec.h[n]*T.gamma), &Wf[n*m*m],
+                      &pivf[n*m]);
+    }
     return ok;
   };
   if (!useSp) for (size_t n = 0; n < nStep && useBlk; ++n) useBlk = rk4sBlkCheck(blk, nBase, &rec.J[n*nfx]);
@@ -11257,6 +11263,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     useSp = useBlk = rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [&](size_t n, int i) {
       if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
     });
+    for (size_t n = 0; n < nStep && useSp && nH > 0; ++n) useSp = useBlk = rk4sRosTenEq(spH2, &Hs[n*nH]);
+    if (!useSp && blkDense) useBlk = true;
   }
   if (!useSp) rxMemResize(adjointSweep, FP, nStep*s*nfp);
   if (!useSp) { if (jpOff >= 0) rxMemResize(adjointSweep, Jp, nStep*njp);
@@ -11316,13 +11324,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   // dJ/dtheta and dJ/dy are mostly literal zeros in the generated model (all of dJ/dy for a model linear in
   // its states): keep the entries that are nonzero at some step (zero at every step contributes exactly 0)
   std::vector<int> jpA, jpB, jpP, jpI, jyA, jyB, jyC, jyI;
-  if (useSp) {   // the companion's entries (a superset of the nonzero ones), slots into its H values
-    for (int q : spT.jpQ) { int p = q % np, ab = q / np; jpA.push_back(ab / nBase); jpB.push_back(ab % nBase);
-      jpP.push_back(p); }
-    for (int q : spT.jyQ) { int c = q % nBase, ab = q / nBase; jyA.push_back(ab / nBase); jyB.push_back(ab % nBase);
-      jyC.push_back(c); }
-    jpI = spT.jpK; jyI = spT.jyK;
-  } else {
+  if (!useSp) {
   if (jpOff >= 0) {
     std::vector<char> nz(njp, 0);
     for (size_t n = 0; n < nStep; ++n) for (int q = 0; q < njp; ++q) if (Jp[n*njp+q] != 0.0) nz[q] = 1;
@@ -11340,9 +11342,6 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   rk4sIniDx0(op, ind, cSub, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
-  std::vector<int> cpOff(blk.nb + 1, 0);   // the coupling entries by block (the pattern lists them by row)
-  if (useSp) { for (size_t e = 0; e < spP.cpB.size(); ++e) ++cpOff[spP.cpB[e] + 1];
-    for (int r = 0; r < blk.nb; ++r) cpOff[r+1] += cpOff[r]; }
   std::vector<double> ybar(nBase), ubar(nBase), rhsbar(nBase), kbar(s*nBase);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, nBase, np, rec.nStep(), Ascratch, infM);
@@ -11366,100 +11365,37 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       return rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, fxStart(n), dx0P, hi, lagDf,
                                  ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL, lo); });
   };
-  // companion-only block form: the sets whose every block carries costate share one pass per stage. Layout: state r*bn
-  // + a of set k at (a*nb + r)*F + k, so the blocks of one local state are contiguous and the diagonal copies of f_x
-  // are one run; one multi-right-hand-side solve per stage for the blocks >= 1 of all sets. Each set sees the
-  // operations of the single-set pass in its order (zero right-hand sides are not skipped: the same values).
-  std::vector<double> rsY, rsKB, rsR, rsU, rsMU;
-  auto stepSpSetsRos = [&](size_t n, int F, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
-    const int nb = blk.nb, nbF = nb * F;
-    const size_t Nf = (size_t)nBase * F;
-    const double h = rec.h[n]; const double *Mn = &Wf[n*bn*bn]; const int *pn = &pivf[n*bn];
-    rxMemResize(adjointSweep, rsY, Nf); rxMemResize(adjointSweep, rsKB, (size_t)s * Nf);
-      rxMemResize(adjointSweep, rsR, Nf); rxMemResize(adjointSweep, rsU, Nf);
-      rxMemResize(adjointSweep, rsMU, (size_t)np * F);
-    auto ix = [&](int st) { return (size_t)((st % bn) * nb + st / bn) * F; };
-    for (int k = 0; k < F; ++k) {
-      const double *lam = lamS[k]->data(), *mu = muS[k]->data();
-      for (int st = 0; st < nBase; ++st) rsY[ix(st) + k] = lam[st];
-      for (int p = 0; p < np; ++p) rsMU[(size_t)p * F + k] = mu[p];
-    }
-    for (int i = 0; i < s; ++i) { const double mi = T.b[i]; double *kb = &rsKB[(size_t)i * Nf];
-      for (size_t q = 0; q < Nf; ++q) kb[q] = mi * rsY[q]; }
-    const double *J0 = &JV[(n*s)*nJ];
-    double *Y = rsY.data(), *R = rsR.data(), *U = rsU.data(), *MU = rsMU.data();
-    for (int i = s - 1; i >= 0; --i) {
-      const double *kbi = &rsKB[(size_t)i * Nf];
-      for (size_t q = 0; q < Nf; ++q) R[q] = kbi[q];
-      if (nb > 1) rk4sLuSolveTMulti(Mn, bn, pn, R + F, nbF, nbF - F);
-      for (size_t e = 0; e < spP.cpRow.size(); ++e) {
-        const double v = J0[spP.cpK[e]]; const int r = spP.cpB[e];
-        double *d = R + (size_t)spP.cpJ[e] * nbF; const double *sr = R + (size_t)((spP.cpRow[e] - r * bn) * nb + r) * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
+  // companion-only block form: all sets are the lanes of one pass per stage (rk4sLaneRos)
+  rk4sLaneScr lsc;
+  std::vector<const double *> spJvP(s);
+  auto stepSp = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    for (int i = 0; i < s; ++i) spJvP[i] = &JV[(n*s+i)*nJ];
+    rk4sLaneRos(spP, spH2, T, rec.h[n], &Wf[n*bn*bn], &pivf[n*bn], spJvP.data(), Hs.data() + n*nH, &rec.k[(n*s)*nBase],
+                nBase, S, lamS, muS, lsc);
+    infM.at(n);
+    const bool ftn = ftAt(n);
+    for (int ai = 0; ai < (int)lsc.setOf.size(); ++ai) {
+      const int k = lsc.setOf[ai];
+      if (ftn) std::fill(ftr.begin(), ftr.end(), 0.0);
+      for (int i = s-1; i >= 0 && (ftn || infM.on); --i) {
+        rk4sLaneStageKb(spP, lsc, i, ai, rhsbar.data());
+        if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += rec.h[n]*T.rd[i]*rhsbar[m];
+        infM.forcing(n, rhsbar.data(), *muS[k], i);
       }
-      rk4sLuSolveTMulti(Mn, bn, pn, R, nbF, F);
-      const double *Jv = &JV[(n*s+i)*nJ];
-      for (size_t q = 0; q < Nf; ++q) U[q] = 0.0;
-      for (size_t e = 0; e < spP.fxA.size(); ++e) {
-        const double v = Jv[spP.fxK[e]]; double *d = U + (size_t)spP.fxJ[e] * nbF;
-          const double *sr = R + (size_t)spP.fxA[e] * nbF;
-        for (int q = 0; q < nbF; ++q) d[q] += v * sr[q];
-      }
-      for (size_t e = 0; e < spP.cpRow.size(); ++e) {
-        const double v = Jv[spP.cpK[e]]; const int r = spP.cpB[e];
-        double *d = U + (size_t)spP.cpJ[e] * nbF; const double *sr = R + (size_t)((spP.cpRow[e] - r * bn) * nb + r) * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-      }
-      for (size_t e = 0; e < spP.fpRow.size(); ++e) {
-        const double v = Jv[spP.fpK[e]]; const int r = spP.fpB[e];
-        double *d = MU + (size_t)spP.fpP[e] * F; const double *sr = R + (size_t)((spP.fpRow[e] - r * bn) * nb + r) * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-      }
-      const double *ki = &rec.k[(n*s+i)*nBase];
-      if (jpOff >= 0) { const double *Hn = (Hs.data() + n*nH);
-        for (size_t t = 0; t < jpI.size(); ++t) { const double hk = Hn[jpI[t]] * ki[jpB[t]];
-          double *d = MU + (size_t)jpP[t] * F; const double *sr = R + ix(jpA[t]);
-          for (int k = 0; k < F; ++k) d[k] += sr[k] * hk; } }
-      if (jyOff >= 0) { const double *Hn = (Hs.data() + n*nH);
-        for (size_t t = 0; t < jyI.size(); ++t) { const double hk = Hn[jyI[t]] * ki[jyB[t]]; double *d = Y + ix(jyC[t]);
-          const double *sr = R + ix(jyA[t]);
-          for (int k = 0; k < F; ++k) d[k] += sr[k] * hk; } }
-      for (int j = 0; j < i; ++j) { const double g = T.gam[i*s+j]; if (g != 0.0) { const double c = g/h;
-        double *d = &rsKB[(size_t)j * Nf]; for (size_t q = 0; q < Nf; ++q) d[q] += c * R[q]; } }
-      for (size_t q = 0; q < Nf; ++q) Y[q] += U[q];
-      for (int j = 0; j < i; ++j) { const double a = T.A[i*s+j]; if (a != 0.0) { double *d = &rsKB[(size_t)j * Nf];
-        for (size_t q = 0; q < Nf; ++q) d[q] += a * U[q]; } }
-    }
-    for (int k = 0; k < F; ++k) {
-      double *lam = lamS[k]->data(), *mu = muS[k]->data();
-      for (int st = 0; st < nBase; ++st) lam[st] = rsY[ix(st) + k];
-      for (int p = 0; p < np; ++p) mu[p] = rsMU[(size_t)p * F + k];
+      if (ftn) rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, lamS[k]->data(), muS[k]->data());
       postStep(n, *lamS[k], *muS[k]);
     }
   };
   // block form: S sets through one step; a set (or block) with zero costate does no work
   auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    if (useSp) { stepSp(n, S, lamS, muS); return; }
     const int nb = blk.nb;
     double h = rec.h[n]; const double *Mn = &Wf[n*bn*bn]; const int *pn = &pivf[n*bn]; const double *Jn = &rec.J[n*nfx];
     infM.at(n);
     rxMemResize(adjointSweep, bsc.abar, nBase); rxMemResize(adjointSweep, bsc.Ybar, nBase);
       rxMemResize(adjointSweep, bsc.kbar, (size_t)s*nBase + nBase);
     rxMemResize(adjointSweep, bsc.act, nb);
-    std::vector<char> batched(S, 0);
-    if (useSp && S >= 2 && !ftAt(n) && !infM.on) {
-      std::vector<std::vector<double> *> bl, bm;
-      for (int k = 0; k < S; ++k) {
-        const std::vector<double> &lamR = *lamS[k];
-        bool full = true;
-        for (int b = 0; b < nb && full; ++b) { bool nz = false;
-          for (int j = 0; j < bn; ++j) if (lamR[b*bn+j] != 0.0) { nz = true; break; } full = nz; }
-        if (full) { batched[k] = 1; bl.push_back(lamS[k]); bm.push_back(muS[k]); }
-      }
-      if (bl.size() >= 2) stepSpSetsRos(n, (int)bl.size(), bl.data(), bm.data());
-      else std::fill(batched.begin(), batched.end(), 0);
-    }
     for (int k = 0; k < S; ++k) {
-      if (batched[k]) continue;
       const std::vector<double> &lamR = *lamS[k];
       char *ac = &bsc.act[0];
       if (!rk4sBlkActive(bn, nb, lamR.data(), ac)) continue;
@@ -11474,22 +11410,17 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         for (int m = 0; m < nBase; ++m) rhs[m] = kb0[i*nBase+m];
         for (int r = 1; r < nb; ++r) if (ac[r]) {
           luSolveT(Mn, bn, pn, rhs + r*bn);
-          if (useSp) {   // the coupling entries of block r (stage 0 of the step holds the step's J)
-            const double *J0 = &JV[(n*s)*nJ];
-            for (int e = cpOff[r]; e < cpOff[r+1]; ++e) rhs[spP.cpJ[e]] += J0[spP.cpK[e]] * rhs[spP.cpRow[e]];
-          } else
           for (int a = 0; a < bn; ++a) { const double v = rhs[r*bn+a]; const double *row = Jn + (size_t)(r*bn+a)*nBase;
             for (int j = 0; j < bn; ++j) rhs[j] += row[j]*v; }
         }
         luSolveT(Mn, bn, pn, rhs);
-        if (useSp) rk4sBlkApplyJ(spP, &JV[(n*s+i)*nJ], rhs, ac, ub, muR.data());
-        else rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
+        rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
         if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
         infM.forcing(n, rhs, muR, i);
-        if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp];
+        if (jpOff >= 0) { const double *Jpn = &Jp[n*njp];
           const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
-        if (jyOff >= 0) { const double *Jyn = useSp ? (Hs.data() + n*nH) : &Jy[n*njy];
+        if (jyOff >= 0) { const double *Jyn = &Jy[n*njy];
           const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jyI.size(); ++t) yb[jyC[t]] += rhs[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]); }
         for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j];
