@@ -256,4 +256,16 @@ rxTest({
     .s <- .s[.s$time == 3, ]
     expect_equal(c(.s$a, .s$rx__sens_a_BY_p__), rep(exp(-2), 2), tolerance = 1e-7)
   })
+
+  test_that("a switch at an estimated time has its jump in every cycle of a steady state", {
+    skip_on_cran()
+    # the cycle runs from 0 to 4 and switches at p; the dose is at 4, the observation at 6 (rate 0.5)
+    .a <- function(p) 40 * exp(-1) / (1 - exp(-0.2 * p - 0.5 * (4 - p)))
+    .ev <- et(amt = 40, time = 4, ii = 4, ss = 1) |> et(6)
+    .h <- 1e-3
+    .d <- c(.a(2 + .h) - .a(2 - .h), 2 * (.a(2 + .h) - 2 * .a(2) + .a(2 - .h)) / .h) / (2 * .h)
+    for (.txt in c("d/dt(a) = -a*(0.2 + 0.3*(t > p))", "mtime(m) = p\nd/dt(a) = -a*(0.2 + 0.3*(t >= m))")) {
+      expect_equal(.at(.txt, 2, .ev), .d, tolerance = 1e-5, info = .txt)
+    }
+  })
 })
