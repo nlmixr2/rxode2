@@ -9320,7 +9320,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      if (op->adjoint) lsAdjPostEvent(_lsRaw, yp);   // (a modeled rate()/dur() start only)
+      // (a modeled rate()/dur() start only: a dose record, not an observation or a reset)
+      if (op->adjoint && getEvid(ind, _lsRaw) != 3 && !isObs(getEvid(ind, _lsRaw))) lsAdjPostEvent(_lsRaw, yp);
       // lag()/diff()/... in d/dt() step here
       if (rxModelHistRec) ctx->state = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);

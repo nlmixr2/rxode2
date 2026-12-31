@@ -441,7 +441,7 @@
     paste0("1")
   },
   function(a, b) {
-    paste0("0")
+    paste0("(-trunc((", a, ")/(", b, ")))")
   }
 )
 
@@ -734,6 +734,46 @@
 .rxD$is.infinite <- list(function(a) {
   "0"
 })
+
+## lowergamma(a, z) = gamma(a)*gammap(a, z) and uppergamma(a, z) =
+## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z), in log space since z^(a-1)
+## alone can overflow
+.rxIncGammaDz <- function(a, z) {
+  paste0(
+    "ifelse((",
+    z,
+    ")>0, exp(((",
+    a,
+    ")-1)*log(",
+    z,
+    ")-(",
+    z,
+    ")), ",
+    "(",
+    z,
+    ")^((",
+    a,
+    ")-1)*exp(-(",
+    z,
+    ")))"
+  )
+}
+.rxD$lowergamma <- list(
+  function(a, z) {
+    paste0("(lowergamma(", a, ",", z, ")*digamma(", a, ")+gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    .rxIncGammaDz(a, z)
+  }
+)
+.rxD$uppergamma <- list(
+  function(a, z) {
+    paste0("(uppergamma(", a, ",", z, ")*digamma(", a, ")-gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    paste0("(-", .rxIncGammaDz(a, z), ")")
+  }
+)
 
 .rxD$gammap <- list(
   ## d(P(a, z))/da has no elementary closed form; `gammapDera()` supplies
@@ -1148,7 +1188,7 @@
     )
   },
   function(eta, eps, delta) {
-    paste0("cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, "))")
+    paste0("(cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, ")))")
   },
   function(eta, eps, delta) {
     paste0("cosh((", delta, ")*asinh(", eta, ")-(", eps, "))*asinh(", eta, ")")
