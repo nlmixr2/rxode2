@@ -1684,10 +1684,20 @@
   .kind <- integer(0)
   .dNames <- ls(.rxD)
   .dLen <- integer(length(.dNames))
+  ## derivative names with a function that is not rxode2's own: it may capture the
+  ## caller's variables, so its answers are not caller independent
+  .dClosure <- logical(length(.dNames))
   for (.i in seq_along(.dNames)) {
     .nm <- .dNames[.i]
     .lst <- get(.nm, envir = .rxD)
     .dLen[.i] <- length(.lst)
+    .dClosure[.i] <- any(vapply(
+      .lst,
+      function(.f) {
+        is.function(.f) && !identical(environment(.f), asNamespace("rxode2")) && !is.primitive(.f)
+      },
+      logical(1)
+    ))
     for (.k in seq_along(.lst)) {
       .f <- .lst[[.k]]
       if (is.null(.f)) {
@@ -1748,7 +1758,7 @@
     baseFns = .base,
     ## functions whose translation cannot depend on the caller's environment
     ## (.rxSEcallerFree): R user functions are looked up there instead
-    known = unique(c(names(.eq), .dNames, .Call(`_rxode2_seFromSEfnTable`)$name))
+    known = unique(c(names(.eq), .dNames[!.dClosure], .Call(`_rxode2_seFromSEfnTable`)$name))
   )
   .rxSEstate$dTemplates <- .cached
   .cached
