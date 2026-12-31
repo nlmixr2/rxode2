@@ -197,6 +197,7 @@ struct lsAux : rxStepAux {
 struct lsAdjProbe;
 struct lsAdjTlsT {
   bool active = false; int nbase = 0;
+  bool mainRestart = false;   // a restart after a stiff stretch that did not take opt->stiffRestart
   rxStepRec *R = NULL; lsAux *A = NULL;  // the record being written or swept, and what liblsoda keeps with it
   size_t kHint = 0;                     // the size of the recent solves' k
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
@@ -419,6 +420,7 @@ static void lsAdjSegClose(lsAdjTlsT &T) {
 }
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
+  if (_rxC(stiff) && !ctx->opt->stiffRestart) T.mainRestart = true;   // (also when paused: the solve is the same one)
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   lsAdjSegClose(T);
   rxStepRecSegBegin(T.R, _rxC(tn), _rxC(yh)[1] + 1, T.nbase);
@@ -1863,9 +1865,10 @@ static void lsKeepKey(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, 
 }
 // an inner solve keeps its record (not a subject lsKeepSimple declines, or one with a dose the forward cancelled:
 // iniSubject clears that list, and replay does not restore it)
+// T.mainRestart: not the steps a gradient solve would make (it restarts with opt.stiffRestart)
 static bool lsKeepPut(lsAdjTlsT &T, rx_solve *rx, const rx_solving_options *op, rx_solving_options_ind *ind,
                       int nBase) {
-  if (T.R->nStep() == 0 || !lsKeepSimple(rx, op, ind)) return false;
+  if (T.mainRestart || T.R->nStep() == 0 || !lsKeepSimple(rx, op, ind)) return false;
   if (ind->ignoredDosesN != NULL && ind->ignoredDosesN[0] > 0) return false;
   rxMemAssign(adjointSweep, T.A->solve, ind->solve, ind->solve + lsKeepSolveN(op, ind));
   lsKeepSaveInd(*T.A, op, ind, nBase);
@@ -1905,6 +1908,10 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
     T.anyOff = T.A->anyOff;
     return false;
   }
+  // the repaired restart is for the recorded solve of a sweep; an inner solve that only keeps its record stays
+  // bit-identical to liblsoda
+  opt.stiffRestart = !stash;
+  T.mainRestart = false;
   rxStepKeepSpend(cSub, false);   // spent, or about to be redone
   rxStepRecBegin(nBase, 1);
   rxStepRecScope close;
