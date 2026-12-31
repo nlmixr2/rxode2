@@ -7,32 +7,29 @@
 //   - every diagonal block is f_y, the Jacobian of the plain states;
 //   - C_S = d(s_S')/dy; and s_S' reads the block of a part T of S with the coefficient C_{S without T}
 //     (d(s_ab')/d(s_a) = f_yy s_b + f_yb = C_b), once per way of taking T out of S.
-// f_y comes from the model's df()/dy() lines, C from one difference of dydt() per plain state.  One n x n
-// factorization then solves every block in order.
+// calc_jac() writes both from the model's df()/dy() lines, f_y in the rows of the plain states and C in those of the
+// sensitivity states, and one n x n factorization then solves every block in order.
 //
-// Which models: only one whose Jacobian lines are those of the plain states (trans["jac"] == "plain", see
-// .rxJacPlainOnly() in R, which checks that the equations have this form before it writes such a Jacobian).
+// Which models: only one whose Jacobian lines are these (trans["jac"] == "coupled", see .rxJacPlainOnly() in R,
+// which checks that the equations have this form before .rxJacStateModel() writes such a Jacobian).
 //
 // A Rosenbrock method keeps its order only with the exact Jacobian, so it takes C.  An implicit Runge-Kutta
-// method iterates to the solution of its stages, which does not depend on the matrix: it leaves C out.
+// method iterates to the solution of its stages, which does not depend on the matrix: its solveStages() does not
+// read C.
 //
 // A state that is zero for a parameter has no sensitivity state.  Its row in the block's system decouples
 // from the others, so a zero in its place gives the solution of the smaller system.
 #include <vector>
-#include <cmath>
-#include <cfloat>
 #include <algorithm>
 #include <utility>
 #include "../inst/include/rxMemAlloc.h"
 #include "../inst/include/rxTls.h"
 #include "../inst/include/rxode2.h"
 #include "rxLsodaLay.h"
-#include "cross.h"
 
 // The vectors of one block system
 struct rxSensBlkBuf {
-  std::vector<double> J;      // f_y, n x n by row
-  std::vector<double> C;      // N x n, the rows of the sensitivity states
+  std::vector<double> J;      // by row, n wide: f_y, then C in the rows of the sensitivity states
   std::vector<double> stage;  // the stepper's right-hand sides of one block
   std::vector<double> work, unit;
 };
@@ -68,18 +65,24 @@ public:
     lay = L;
     n = L.n;
     N = neq;
-    rxMemResize(sensBlkWork, J, (size_t)n * n);
-    rxMemResize(sensBlkWork, C, (size_t)N * n);
-    rxMemResize(sensBlkWork, work, (size_t)4 * N + n);
+    rxMemResize(sensBlkWork, J, (size_t)L.off[L.nb] * n);  // calc_jac() writes the rows of every state
+    rxMemResize(sensBlkWork, work, (size_t)n);
     return true;
   }
 
-  // f_y and, with `coupling`, C at (t, x)
-  template <class CalcJac, class Dydt>
-  void eval(CalcJac jac, Dydt dydt, int *neq, double t, double *x, rx_solving_options_ind *ind, bool coupling) {
+  // f_y and C at (t, x).  A switched-off compartment reads as 0 and stands still, and so do its sensitivities (the
+  // _ON factors of dydt()): its column, and the rows of the state and of its sensitivities, are 0.  A coupling that
+  // is not finite here is one the model has (calc_jac() already gives 0 for a term with a zero sensitivity): it
+  // stays, and the step fails.
+  template <class CalcJac>
+  void eval(CalcJac jac, int *neq, double t, double *x, rx_solving_options_ind *ind) {
     std::fill(J.begin(), J.end(), 0.0);
     jac(neq, t, x, J.data(), (unsigned int)n);
-    if (coupling) diff(dydt, neq, t, x, ind);
+    for (int r = 0; r < N; r++)
+      if (!ind->on[r] || !ind->on[lay.row[r]]) std::fill_n(&J[(size_t)r * n], n, 0.0);
+    for (int j = 0; j < n; j++)
+      if (!ind->on[j])
+        for (int r = 0; r < N; r++) J[(size_t)r * n + j] = 0.0;
   }
 
   // f_y into the rows of libode's Jacobian
@@ -90,7 +93,7 @@ public:
   // z <- W^{-1} z, W = c (I - s J): lu(v) solves with the plain states' block, scale = c s
   template <class Lu>
   void solve(double *z, double scale, Lu lu) {
-    double *v = &work[(size_t)4 * N];
+    double *v = work.data();
     lu(z);
     int p = 0;
     for (int b = 1; b < lay.nb && lay.off[b] < N; b++) {
@@ -140,75 +143,21 @@ public:
 private:
   rxLsodaLay lay;
   rxSensBlkBuf &buf() { return *this; }
-  bool haveF0 = false;  // dydt() at x is in work (diff())
 
   // row r (of block b, whose pairs start at p) of the couplings times z
   double coupled(int r, int p, int b, const double *z) const {
-    const double *c = &C[(size_t)r * n];
+    const double *c = &J[(size_t)r * n];
     double s = 0.0;
     for (int j = 0; j < n; j++) s += c[j] * z[j];
     for (; p < lay.npair && lay.pair[4 * p] == b; p++) {
       const int T = lay.pair[4 * p + 1], q = lay.pos[lay.pair[4 * p + 2] * n + lay.row[r]];
       if (q < 0) continue;  // that sensitivity is zero
-      const double *co = &C[(size_t)q * n];
+      const double *co = &J[(size_t)q * n];
       double u = 0.0;
       for (int k = lay.off[T]; k < lay.off[T + 1]; k++) u += co[lay.row[k]] * z[k];
       s += lay.pair[4 * p + 3] * u;
     }
     return s;
-  }
-
-  // C by differences of dydt(), good to second order in the step d: a first-order one shows in the second-order
-  // sensitivities at tolerances of 1e-10.  The two points of a state are central, or both on one side of x: where a
-  // central step would take it through zero (x^1.5, log(x)), and where dydt() has no finite value on one side.
-  template <class Dydt>
-  void diff(Dydt dydt, int *neq, double t, const double *x, rx_solving_options_ind *ind) {
-    rxCrossUnwatch unwatch;  // these are no evaluations along the solution
-    double *y = &work[0];
-    std::copy(x, x + N, y);
-    haveF0 = false;
-    for (int j = 0; j < n; j++) {
-      const double d = stepOf(y[j], ind->atol2 != NULL ? ind->atol2[j] : 0.0), s = y[j] < 0.0 ? -d : d;
-      if ((std::fabs(y[j]) > d && column(dydt, neq, t, j, d, -d, ind)) || column(dydt, neq, t, j, s, 2.0 * s, ind) ||
-          column(dydt, neq, t, j, -s, -2.0 * s, ind)) continue;
-      for (int r = n; r < N; r++) C[(size_t)r * n + j] = 0.0;
-    }
-  }
-
-  // cbrt(eps) of the state, and at least its absolute tolerance, below which the solve does not see it (a state at
-  // rest at zero)
-  static double stepOf(double y, double atol) {
-    const double c = std::cbrt(DBL_EPSILON), d = std::max(c * std::fabs(y), atol);
-    return d > 0.0 && std::isfinite(d) ? d : c;
-  }
-
-  // column j of C from dydt() at y_j + a and y_j + b, and at y_j unless a = -b; false when it is not finite
-  template <class Dydt>
-  bool column(Dydt dydt, int *neq, double t, int j, double a, double b, rx_solving_options_ind *ind) {
-    double *y = &work[0], *f1 = &work[N], *f2 = &work[(size_t)2 * N], *f0 = &work[(size_t)3 * N];
-    const int err = ind->err;
-    const double yj = y[j];
-    const bool central = a == -b;
-    if (!central && !haveF0) {
-      dydt(neq, t, y, f0);
-      haveF0 = true;
-    }
-    volatile double y1 = yj + a, y2 = yj + b;
-    y[j] = y1;
-    dydt(neq, t, y, f1);
-    y[j] = y2;
-    dydt(neq, t, y, f2);
-    y[j] = yj;
-    bool ok = ind->err == err;
-    ind->err = err;
-    const double h1 = y1 - yj, h2 = y2 - yj;
-    for (int r = n; r < N; r++) {
-      const double v = central ? (f1[r] - f2[r]) / (h1 - h2) :
-        ((f1[r] - f0[r]) * h2 / h1 - (f2[r] - f0[r]) * h1 / h2) / (h2 - h1);
-      C[(size_t)r * n + j] = v;
-      ok = ok && std::isfinite(v);
-    }
-    return ok;
   }
 };
 #endif

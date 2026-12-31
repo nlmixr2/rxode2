@@ -210,7 +210,9 @@ rxTest({
       # the capture/past lines the expansion emits are classified differently;
       # subjConst sizes the generated code's subject-level cache, which the
       # expansion's own parameter-only lines add to (#1726)
-      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst"))
+      # gpuSafe: the companion's time rows call rxCovSlope(), which only the
+      # host has; the expansion is solved by the CPU adjoint engines only
+      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst", "gpuSafe"))
       expect_identical(.e$flags[.fl], .o$flags[.fl], label = paste(.nm, "flags"))
     }
   })

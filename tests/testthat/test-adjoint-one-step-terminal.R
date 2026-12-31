@@ -42,5 +42,7 @@ rxTest({
     .h <- 1e-3
     .fd <- (.s(.p + c(0, .h))$central - .s(.p - c(0, .h))$central) / (2 * .h)
     expect_equal(.s(.p)[["rx__sens_central_BY_tau__"]], .fd, tolerance = 1e-5)
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p, method = "abs", hmin = 0.002, cores = 1))
+    expect_equal(.a[["rx__sens_central_BY_tau__"]], .fd, tolerance = 1e-5)
   })
 })

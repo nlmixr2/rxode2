@@ -37,4 +37,26 @@ rxTest({
     expect_equal(.a$x, c(0, 0))
     expect_equal(.a$rx__sens_x_BY_p__[2], 1 - exp(-1), tolerance = 0.02)
   })
+
+  test_that("a parameter at 0 with a Jacobian companion: the forcing is in the error test", {
+    .x <- .rxAdjointExpand("d/dt(x) = p*sin(10*t)\n", "p", slots = FALSE, jac = FALSE)
+    .m <- rxode2(.x$text)
+    .jc <- .x$jacComp
+    .jac <- c(list(model = .rxAdjointVjpModel(.m, .jc$text)), .jc[c("row", "col", "val", "h2")])
+    .ev <- as.data.frame(et(c(0, 1)))
+    .ev$id <- 1L
+    .r <- .rxAdjointSeeded(
+      .m,
+      c(p = 0),
+      .ev,
+      NULL,
+      .x$np,
+      method = "dop853s",
+      atol = 1e-10,
+      rtol = 1e-10,
+      passes = list(list(matrix(c(0, 1), 2, 1))),
+      jac = .jac
+    )
+    expect_equal(.r$grad[[1]][[1]][1, 1], (1 - cos(10)) / 10, tolerance = 1e-8, ignore_attr = TRUE)
+  })
 })
