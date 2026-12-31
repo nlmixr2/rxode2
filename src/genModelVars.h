@@ -48,7 +48,7 @@ static inline int calcRecLag(void) {
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,27));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,28));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -92,8 +92,10 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[25] = calcRecLag();
   // 1 when d/dt() reads the clock (not only delay()): a steady state then depends on when it is solved
   INTEGER(sLinCmt)[26] = pkTimeDdt(0);
+  // d/dt() reads lag()/diff()/... history, which steps at every record
+  INTEGER(sLinCmt)[27] = tb.histRec;
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 27));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 28));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -121,6 +123,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
   SET_STRING_ELT(sLinCmtN, 25, Rf_mkChar("recLag"));
   SET_STRING_ELT(sLinCmtN, 26, Rf_mkChar("clockDep"));
+  SET_STRING_ELT(sLinCmtN, 27, Rf_mkChar("histRec"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);

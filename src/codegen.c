@@ -231,6 +231,10 @@ int rxModeledVaries(void) {
   return !cslModeledOfParams();
 }
 
+int rxDdtReadsHist(void) {
+  return cslDdtReadsHist();
+}
+
 // Device units computed by rxg_pre() (#1901): the subject-level units of
 // subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
 // stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
