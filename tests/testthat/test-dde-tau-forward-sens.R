@@ -195,6 +195,10 @@ rxTest({
     )
     expect_equal(.n(.ev, tieOrder = "data"), 0L)
     expect_equal(.n(.ev, tieOrder = "evid"), 1L)
+    # a leading reset is dropped, so it cancels nothing
+    .lead <- .ev[2:1, ]
+    .lead$time <- c(2, 0)
+    expect_equal(.n(.lead), 1L)
     .ev <- rbind(cbind(id = 1, .ev[1, ]), cbind(id = 2, base::replace(.ev[2, ], "time", 2)))
     expect_equal(.n(.ev), 1L)
     # ss without ii is a plain dose

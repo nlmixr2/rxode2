@@ -984,13 +984,15 @@
   .addlDropSs <- !identical(ctl$addlDropSs, FALSE)
   # a reset before the first repeat cancels the repeats (one at the dose's time
   # comes after it only in data order)
+  # (a leading reset is dropped by the translator)
+  .reset <- .evid %in% 3:4 & stats::ave(as.numeric(.evid != 3), .id, FUN = cummax) == 1
   .canceled <- function(r) {
     if (identical(ctl$resetCancelsPending, FALSE)) {
       return(FALSE)
     }
     .after <- .time > .time[r] |
       (identical(ctl$tieOrder, "data") & .time == .time[r] & seq_along(.time) > r)
-    isTRUE(any(.evid %in% 3:4 & .id == .id[r] & .after & .time <= .time[r] + .ii[r]))
+    isTRUE(any(.reset & .id == .id[r] & .after & .time <= .time[r] + .ii[r]))
   }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
