@@ -2066,7 +2066,8 @@ struct esModeledAtRec : rxReadAt {
     } else if (ind->idx < ind->n_all_times) {
       pos = getModeledCovPos(ind, ind->ix[ind->idx]);
     }
-    if (pos > 0) ind->recCovPos = pos;
+    // rate(), dur() and their derivatives read by record (ind->idx), not by time
+    if (pos > 0) { ind->recCovPos = pos; ind->idx = pos - 1; }
   }
 };
 #define ES_MODELED_AT_REC(ind, ...) do { esModeledAtRec _esMAR(ind); __VA_ARGS__; } while (0)

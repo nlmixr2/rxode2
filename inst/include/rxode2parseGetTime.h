@@ -369,14 +369,15 @@ static inline int getModeledCovPos(rx_solving_options_ind *ind, int raw) {
 // at its record.  With doseAtRecord or addlKeepsCov it reads the dose record's
 // covariates, as getAmtAtRecord() reads f(), so co-timed records with their
 // own covariates keep them when the start is read again after a lag moved it
-// (#2718, #2727)
+// (#2718, #2727).  rate() and dur() read them by record (ind->idx), not by time.
 static inline double getModeledAtRecord(rx_solving_options_ind *ind, int raw, int isDur,
                                         double amt, double t, double *yp) {
-  int oldRec = ind->recCovPos, pos = getModeledCovPos(ind, raw);
-  if (pos > 0) ind->recCovPos = pos;
+  int oldRec = ind->recCovPos, oldIdx = ind->idx, pos = getModeledCovPos(ind, raw);
+  if (pos > 0) { ind->recCovPos = pos; ind->idx = pos - 1; }
   double ret = isDur ? getDur(ind, ind->id, ind->cmt, amt, t, yp) :
     getRate(ind, ind->id, ind->cmt, amt, t, yp);
   ind->recCovPos = oldRec;
+  ind->idx = oldIdx;
   return ret;
 }
 
