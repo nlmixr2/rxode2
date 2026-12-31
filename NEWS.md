@@ -8,6 +8,11 @@
   could supply part of a steady-state infusion. An `evid_()` pushed dose,
   which has no record, reads the values at its own time for the whole cycle.
 
+- The discrete adjoint of a model with ODE states beside `linCmt()` returns the
+  sensitivities of the ODE states; before it returned zeros (or garbage) without a
+  message, because the `linCmt()` compartments were counted as states of the ODE
+  system.  An ODE system that reads `linCmt()`, and (with the one-step methods) a
+  steady-state dose into a `linCmt()` compartment, stop with an error.
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -15,6 +20,14 @@
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
 ## Internal
+
+- `rxSolve()` tests for a modeled dose without decoding every record.  The
+  memory estimate has to know whether the data carries a modeled rate or
+  duration before it can size the arenas; it asked by decoding the `evid` of
+  every record, which built a record-length temporary per operation and hashed
+  one of them.  Only a hand-encoded internal evid can carry the flag, so the
+  decode now runs on those records alone, and ordinary data stops at the first
+  pass.
 
 - `etTrans()` orders its translated records itself rather than through
   `data.table` in R.  A record carries its subject's level of the `id` factor,
@@ -252,6 +265,23 @@
 - The backward sweep of the exact outer Hessian (`liblsoda`) sums each second-derivative entry once, for
   one of its two variables, instead of twice.  Several seed sets (a Laplace fit) are summed the same way, one after the
   other, instead of through a table of all pairs of directions per equation.  Values agree to round-off.
+- The pure `linCmt()` solve can record the tape of rxode2lincmt's costate sweep and hand each solved subject to a
+  registered callback after its last record: `rxode2LinCmtAdjArm()` (pointer table entry 149, header
+  `rxode2LinCmtAdj.h`) arms it.  Nothing is armed by default and the solve is unchanged.  Needs an rxode2lincmt with
+  the sweep's entry points.  `rxode2LinCmtDoseRec()` (entry 150) gives the sweep the `f()` a bolus, replace or
+  multiply record got, the start of the infusion it stops, and whether the solve skipped it.  An armed solve takes a
+  steady state in closed form, never from the iterated doses that `ssAtol`/`ssRtol` would accept.
+  `rxode2LinCmtAdjArmThread()` (entry 154) arms it for the solves of the calling thread only.
+
+- `linCmt()` models accept records that turn the depot or central compartment off (`EVID = 2`, negative `cmt`);
+  before, this was the error "compartment cannot be turned off".  It needs an rxode2lincmt that holds the amount of
+  such a compartment (a newer one than before); with an older one such a record, the classic event ids included, gives
+  the same error, "compartment cannot be turned off" (the classic ids were solved as if the compartment stayed on).
+
+- Pointer-table slot 152, `rxode2IndIi()`, tells rxode2lincmt the dose interval of a record, and the solve tells it
+  which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()` compartment models.  With an rxode2lincmt that uses them,
+  and `rxode2LinCmtDoseRec()` (nlmixr2/rxode2#2674), `linCmtB(which1 = -16)` is the sensitivity to each of these.
+  Slot 156, `rxode2IndSolveNo()`, numbers a subject's solves, so nothing kept from one is read in the next.
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
@@ -967,6 +997,11 @@
 
 ## Bug fixes
 
+### Plotting
+
+- `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
+  was drawn over the wrong interval (#3188).
+
 - Solving a subject with many fixed rate or duration infusions no longer costs
   the square of their number (#3115).  The start and stop of an infusion are
   paired up front, per subject, so each is one read where the scans walked
@@ -1227,6 +1262,18 @@
 
 - A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
   stop, in some sessions only, with "could not solve the system".
+- A `linCmt()` model kept none of its initial amounts, such as `central(0)`, when a lag moved the first record
+  of a subject past the start of the solve and no observation came before it.
+
+- `linCmt()` models: a replace (`evid=5`) or multiply (`evid=6`) record now
+  acts on the sensitivities the solve carries as it does on the amounts.
+  Before, `d(pred)/d(eta)` was silently wrong from such a record on, and with
+  it the EBEs and the FOCEi gradient.
+  So does a compartment switched off with `evid_()`.
+
+- `linCmt()` models without ODEs: a steady-state (`ss=1`) replace or multiply
+  record is now iterated to its steady state as in an ODE model, instead of
+  using the closed form of an added dose, which gave wrong amounts.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

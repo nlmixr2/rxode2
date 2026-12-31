@@ -617,6 +617,31 @@
   invisible(TRUE)
 }
 
+## The sweep does not solve linCmt(): an ODE state, dosing modifier or initial
+## condition that reads its output or compartments cannot be reversed (the
+## value would be read before it is set, and its derivatives taken as zero).
+## `lines` are the expansion's `lhs=rhs` lines of those.
+.rxAdjointAssertLinCmt <- function(mv, st, lines) {
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  .out <- sub("[=~].*$", "", grep("^[^=~]+[=~]linCmt[AB]?[(]", .norm, value = TRUE))
+  if (!length(.out)) {
+    return(invisible())
+  }
+  .rhs <- sub("^[^=]*=", "", lines)
+  .read <- unlist(lapply(.rhs, function(.r) all.vars(str2lang(.r))))
+  .bad <- intersect(.read, c(.out, setdiff(mv$state, st)))
+  if (length(.bad)) {
+    stop(
+      "discrete adjoint: the ODE system reads '",
+      paste(.bad, collapse = "', '"),
+      "' from linCmt(), which the adjoint sweep does not solve; ",
+      "write the linCmt() compartments as ODEs or use forward sensitivities",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 #' Build the adjoint-expansion model text for an in-engine discrete-adjoint solve
 #'
 #' Exposes the state Jacobian `F_X = dF/dy` and parameter forcing
@@ -726,6 +751,7 @@
       }
     }
   }
+  .rxAdjointAssertLinCmt(rxode2::rxModelVars(object), .st, c(.odeLines, .fLines, .carry$ode))
   .rxAdjointAssertModifiers(.model, .st)
   .rxAdjointAssertPast(.model, .st, calcSens)
   .rxAdjointAssertMtime(rxode2::rxModelVars(object), calcSens)
@@ -2188,7 +2214,6 @@
   if (!is.null(.hit)) {
     return(.hit)
   }
-  .rxAdjointRefuseLinCmt(object)
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
   .ret <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
@@ -2358,16 +2383,6 @@
   any(.m %in% .rxAdjointStiffMethods)
 }
 
-#' Refuse a model with linCmt(): the adjoint solvers reverse the steps of d/dt() only
-#' @param object rxode2 model, or its text
-#' @return nothing, called for the error
-#' @noRd
-.rxAdjointRefuseLinCmt <- function(object) {
-  if (.rxLinNcmt(object)[["numLin"]] > 0L || .rxHasUnexpandedLinCmt(rxModelVars(object))) {
-    stop("the adjoint methods do not support a model with linCmt(); write its compartments as d/dt()", call. = FALSE)
-  }
-}
-
 #' Solve a model with an in-engine discrete-adjoint (`s`) method
 #'
 #' Applies the (cached) adjoint expansion, solves with the requested adjoint
@@ -2445,7 +2460,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   )
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
-    .rxAdjointRefuseLinCmt(object)
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
     # (tangent states jump at the doses only where the engine transposes that)
     .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
@@ -3076,8 +3090,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     cover <- .one(cover)
   }
   # the engine only checks each cover's length: a transposed cover would pass
-  .st <- rxModelVars(object)$state
-  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  .st <- rxStateOde(object) # no linCmt() or carry states: they are not swept
+  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_"))
   .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
   if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
