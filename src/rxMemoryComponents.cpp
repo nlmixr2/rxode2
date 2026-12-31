@@ -140,9 +140,10 @@ NumericVector rxMemoryComponents_(
   double b_gpars       = (double)npars * nsub * nsim * sizeof(double);
   double b_gomega      = (double)(2 * neta + neta * neta) * sizeof(double);
   double b_gsigma      = (double)(2 * neps + neps * neps) * sizeof(double);
-  double b_gall_timesS = (nsim > 1)
-                           ? 2.0 * (nsim - 1) * nallTotal * sizeof(double)
-                           : 0.0;
+  /* rxOwnRecordsAlloc() (src/rxData.cpp): a block of records and a guard slot
+     per subject for each simulation after the first; rxMemoryEstimate()
+     replaces this when the data show the doses */
+  double b_gall_timesS = indOwnAlloc ? 0.0 : 2.0 * (nsim - 1) * (nallTotal + nsub) * sizeof(double);
   /* rx->ordId is the solve ORDER over individuals, not over events:
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
@@ -316,6 +317,8 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
                                Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
+int rxAdjTimeRows(CharacterVector &lhs);   // src/rxData.cpp
+
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
 //'
 //' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
@@ -331,13 +334,14 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
   int lay[RXADJ_LAY_N];
   NumericVector ret = NumericVector::create(0.0, 0.0, 0.0);
-  if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
+  if (rxode2AdjLayout(mv, method, lay) != 0 || (lay[0] & 3) != 2) return ret;   // (the other bits: rxode2AdjLayout())
   const int nb = lay[1], np = lay[2];
   CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
-  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np), dJ/dtheta, dJ/dy
+  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np) (the third, drate: 2 np), dJ/dtheta, dJ/dy
   const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
   double mx = (double)lhs.size();
-  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, np));
+  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, (b == 2 ? 2 : 1) * np));
+  if (lay[0] & 32) mx = std::max(mx, (double)lay[11] + (double)nb * np + rxAdjTimeRows(lhs));   // (after the dlag block)
   if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
   if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
   ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;
@@ -367,6 +371,26 @@ NumericVector rxMemoryRos4Components_(int neq, int cores) {
     0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
+}
+
+//' Report the byte size of the implicit methods' block system
+//'
+//' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+//' plain states' Jacobian, the couplings, the work vectors, and at most 8
+//' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+//' per thread: a steady state solves inside the record loop.
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param nPlain Number of ODE states without the sensitivities.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{sensBlkWork} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
+  const double N = (double) neq, n = (double) nPlain;
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("sensBlkWork") = nc * 2.0 * sizeof(double) *
+                               (N * n + 1.0 * N + 10.0 * n));
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers

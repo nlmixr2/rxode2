@@ -505,6 +505,27 @@ namespace rxode2 {
         return Rcpp::as<LogicalVector >(rcpp_result_gen);
     }
 
+    inline int rxNTimeCopies_() {
+        typedef SEXP(*Ptr_rxNTimeCopies_)();
+        static Ptr_rxNTimeCopies_ p_rxNTimeCopies_ = NULL;
+        if (p_rxNTimeCopies_ == NULL) {
+            validateSignature("int(*rxNTimeCopies_)()");
+            p_rxNTimeCopies_ = (Ptr_rxNTimeCopies_)R_GetCCallable("rxode2", "_rxode2_rxNTimeCopies_");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_rxNTimeCopies_();
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<int >(rcpp_result_gen);
+    }
+
     inline SEXP rxSolveFromRaw_(const RObject& obj, const RObject& rawObj, const RObject& solveState, const List& rxControl, const Nullable<CharacterVector>& specParams, const Nullable<List>& extraArgs, const RObject& params, const RObject& events, const RObject& inits) {
         typedef SEXP(*Ptr_rxSolveFromRaw_)(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
         static Ptr_rxSolveFromRaw_ p_rxSolveFromRaw_ = NULL;
@@ -1207,6 +1228,27 @@ namespace rxode2 {
         {
             RNGScope RCPP_rngScope_gen;
             rcpp_result_gen = p_rxMemoryRos4Components_(Shield<SEXP>(Rcpp::wrap(neq)), Shield<SEXP>(Rcpp::wrap(cores)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<NumericVector >(rcpp_result_gen);
+    }
+
+    inline NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
+        typedef SEXP(*Ptr_rxMemorySensBlkComponents_)(SEXP,SEXP,SEXP);
+        static Ptr_rxMemorySensBlkComponents_ p_rxMemorySensBlkComponents_ = NULL;
+        if (p_rxMemorySensBlkComponents_ == NULL) {
+            validateSignature("NumericVector(*rxMemorySensBlkComponents_)(int,int,int)");
+            p_rxMemorySensBlkComponents_ = (Ptr_rxMemorySensBlkComponents_)R_GetCCallable("rxode2", "_rxode2_rxMemorySensBlkComponents_");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_rxMemorySensBlkComponents_(Shield<SEXP>(Rcpp::wrap(neq)), Shield<SEXP>(Rcpp::wrap(nPlain)), Shield<SEXP>(Rcpp::wrap(cores)));
         }
         if (rcpp_result_gen.inherits("interrupted-error"))
             throw Rcpp::internal::InterruptedException();

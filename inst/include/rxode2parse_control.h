@@ -200,7 +200,8 @@
 #define RxMv_splitInfusionBolus 33
 #define RxMv_splitBolusInfusion 34
 #define RxMv_transitDose 35
-#define RxMv_optional 36
+#define RxMv_readFirst 36
+#define RxMv_optional 37
 #define RxMvFlag_ncmt 0
 #define RxMvFlag_ka 1
 #define RxMvFlag_linB 2
@@ -226,6 +227,9 @@
 #define RxMvFlag_subjConst 22
 #define RxMvFlag_nCross 23
 #define RxMvFlag_doseHist 24
+#define RxMvFlag_recLag 25
+#define RxMvFlag_clockDep 26
+#define RxMvFlag_histRec 27
 
 #define RxMvTrans_lib_name 0
 #define RxMvTrans_jac 1

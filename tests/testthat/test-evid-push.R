@@ -1079,6 +1079,7 @@ rxTest({
         "splitInfusionBolus",
         "splitBolusInfusion",
         "transitDose",
+        "readFirst",
         "optional"
       )
     )

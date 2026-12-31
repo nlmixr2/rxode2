@@ -635,6 +635,7 @@ static inline int handleFunctionsDoseTime(transFunctions *tf) {
     handleFunctionCross(tf) ||
     handleFunctionLogit(tf) ||
     handleFunctionDiff(tf) ||
+    handleFunctionCovSlope(tf) ||
     handleFunctionPnorm(tf) ||
     handleFunctionTransit(tf);
 }

@@ -175,7 +175,7 @@ rxTest({
     # in a one-armed if() leaves an unnamed NA; neither changes a solve
     ini = "ini",
     # the expansion supplies its own Jacobian, and only for the stiff methods
-    ignored = c("trans", "md5", "model", "version", "timeId", "dfdy")
+    ignored = c("trans", "md5", "model", "version", "timeId", "dfdy", "readFirst")
   )
 
   test_that("every rxModelVars() field of the original model survives the adjoint expansion", {
@@ -211,7 +211,9 @@ rxTest({
       # the capture/past lines the expansion emits are classified differently;
       # subjConst sizes the generated code's subject-level cache, which the
       # expansion's own parameter-only lines add to (#1726)
-      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst"))
+      # gpuSafe: the companion's time rows call rxCovSlope(), which only the
+      # host has; the expansion is solved by the CPU adjoint engines only
+      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst", "gpuSafe"))
       expect_identical(.e$flags[.fl], .o$flags[.fl], label = paste(.nm, "flags"))
     }
   })

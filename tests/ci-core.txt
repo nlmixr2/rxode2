@@ -98,3 +98,5 @@ ettrans-cache-key
 df-column-fill
 matrix-output
 row-count-threads
+infusion-pairing
+bad-solve-wipe
