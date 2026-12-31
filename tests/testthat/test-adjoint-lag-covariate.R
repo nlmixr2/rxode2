@@ -40,14 +40,14 @@ rxTest({
     set.seed(2)
     lapply(seq_len(nsub), function(i) matrix(rnorm(n * 2), n, 2))
   }
-  .seeded <- function(S, ev, cv, ...) {
+  .seeded <- function(S, ev, cv, ..., method = "liblsodaadj") {
     .rxAdjointSeeded(
       S$m,
       S$p,
       ev,
       NULL,
       S$x$np,
-      method = "liblsodaadj",
+      method = method,
       atol = 1e-10,
       rtol = 1e-10,
       ssAtol = 1e-10,
@@ -109,6 +109,32 @@ rxTest({
     .expectGrad(.SW, function(t) ifelse(t < 1, 60, 90), rate = 160)
   })
 
+  test_that("the one-step adjoints read a changing lag covariate at each dose's record", {
+    skip_on_cran()
+    .wt <- function(t) 1 + t / 12
+    .S <- .mkS("\nalag(depot) = exp(tlag)*WT", c(names(.p0), "tlag"), c(.p0, tlag = log(0.37)))
+    .bolus <- as.data.frame(et(amt = 320, cmt = "depot") |> et(time = 12, amt = 160, cmt = "depot") |> et(.obs))
+    .inf <- .bolus
+    .inf$rate <- ifelse(.inf$evid == 0, 0, 160)
+    .cv <- .cover(length(.obs))
+    # with doseAtRecord an infusion's stop reads alag() at its start's record, otherwise at its own
+    for (.case in list(list(.bolus, FALSE), list(.inf, FALSE), list(.inf, TRUE))) {
+      .ev <- .case[[1]]
+      .ev$WT <- .wt(.ev$time)
+      .ref <- .fd(.S, .ev, .cv[[1]], doseAtRecord = .case[[2]])
+      for (.m in c("liblsodaadj", "dop853s", "rk4s", "ros4s", "ros6s", "ros43s", "radauiia5s", "sdirk43s", "gauss6s")) {
+        .r <- .seeded(.S, .ev, .cv, method = .m, doseAtRecord = .case[[2]])
+        expect_identical(as.integer(.r$ok), 1L)
+        .g <- as.numeric(.r$grad[[1]][[1]])
+        .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+        # the lag column, the one read at the dose's record
+        expect_lt(.rel[4], 1e-5, label = .m)
+        # ros4s and ros43s take fixed steps here: their own flow is off by up to 1e-3 in the other columns
+        expect_lt(max(.rel), if (.m %in% c("ros4s", "ros43s")) 2e-3 else 1e-4, label = .m)
+      }
+    }
+  })
+
   test_that("a modeled lag time reading a covariate, with a bioavailability that reads one too", {
     skip_on_cran()
     .S <- .mkS(
@@ -162,5 +188,92 @@ rxTest({
     .ev <- .evFun(function(t) ifelse(t < 1, 60, 90))
     .ev$rate <- ifelse(.ev$evid == 0, 0, -2)
     expect_error(.seeded(.S, .ev, .cover(length(.obs))), "modeled dur\\(\\) that can change during an infusion")
+  })
+
+  test_that("a fixed-rate infusion stop takes the lag its start moves it with", {
+    skip_on_cran()
+    .wt <- function(t) 1 + t / 12
+    .p <- c(.p0, tlag = log(0.37))
+    .cv <- .cover(length(.obs))
+    .inf <- function(t0, amt, rate) data.frame(time = t0, amt = amt, rate = rate, evid = 1L, cmt = "depot")
+    .make <- function(...) {
+      .ev <- rbind(..., data.frame(time = .obs, amt = 0, rate = 0, evid = 0L, cmt = "depot"))
+      .ev <- .ev[order(.ev$time, -.ev$evid), ]
+      .ev$WT <- .wt(.ev$time)
+      .ev
+    }
+    .one <- .make(.inf(0, 320, 160))
+    .two <- .make(.inf(0, 320, 160), .inf(12, 160, 160))
+    .over <- .make(.inf(0, 320, 160), .inf(1, 160, 80))
+    # with f() the stop is set again from the start's lagged time; a lag reading t is read at the start's time
+    .cases <- list(
+      list("\nf(depot) = 1\nalag(depot) = exp(tlag)*WT", list(.one, .two, .over)),
+      list("\nalag(depot) = exp(tlag)*(1+t/12)", list(.one, .two, .over))
+    )
+    for (.case in .cases) {
+      .S <- .mkS(.case[[1]], names(.p), .p)
+      for (.ev in .case[[2]]) {
+        .ref <- .fd(.S, .ev, .cv[[1]])
+        for (.m in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
+          .r <- .seeded(.S, .ev, .cv, method = .m)
+          expect_identical(as.integer(.r$ok), 1L)
+          .g <- as.numeric(.r$grad[[1]][[1]])
+          .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+          expect_lt(.rel[4], 1e-5, label = .m)
+          # ros4s takes fixed steps here: judged against the largest column, since one column is near zero (the error falls
+          # five-fold with a five-fold smaller hmin)
+          .err <- if (.m == "ros4s") abs(.g - .ref) / max(abs(.ref)) else .rel
+          expect_lt(max(.err), if (.m == "ros4s") 1e-3 else 1e-4, label = .m)
+        }
+      }
+    }
+  })
+
+  test_that("a fixed-duration infusion with a lag reading time or a covariate", {
+    skip_on_cran()
+    .p <- c(.p0, tlag = log(0.37))
+    .cv <- .cover(length(.obs))
+    .ev <- as.data.frame(
+      et(amt = 320, dur = 2, cmt = "depot") |> et(time = 12, amt = 160, dur = 2, cmt = "depot") |> et(.obs)
+    )
+    .ev$WT <- 1 + .ev$time / 12
+    # without doseAtRecord the solve reads the stop's alag() at the stop's own record
+    for (.lag in c("exp(tlag)*(1+t/12)", "exp(tlag)*WT")) {
+      .S <- .mkS(paste0("\nalag(depot) = ", .lag), names(.p), .p)
+      for (.dar in c(FALSE, TRUE)) {
+        .ref <- .fd(.S, .ev, .cv[[1]], doseAtRecord = .dar)
+        for (.m in c("dop853s", "rk4s", "ros4s", "radauiia5s")) {
+          .r <- .seeded(.S, .ev, .cv, method = .m, doseAtRecord = .dar)
+          expect_identical(as.integer(.r$ok), 1L)
+          .g <- as.numeric(.r$grad[[1]][[1]])
+          .rel <- abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))
+          expect_lt(.rel[4], 1e-5, label = paste(.m, .lag, .dar))
+          expect_lt(max(.rel), if (.m == "ros4s") 2e-3 else 1e-4, label = paste(.m, .lag, .dar))
+        }
+      }
+    }
+  })
+
+  test_that("a lag of exactly 0: nocb / midpoint have no derivative when f()'s covariate changes after the record", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .txt <- "d/dt(depot) <- -ka*depot\nalag(depot) <- lg\nf(depot) <- exp(tf)*cov\nd/dt(central) <- ka*depot - k*central\n"
+    .p <- c(ka = 1, k = 0.2, tf = 0, lg = 0)
+    .d <- data.frame(
+      time = c(0, 5, 7, 9),
+      evid = c(0, 1, 0, 0),
+      amt = c(0, 100, 0, 0),
+      cov = c(1, 1, 2, 2),
+      cmt = "depot"
+    )
+    for (.m in c("dop853s", "liblsodaadj")) {
+      .lg <- function(i) {
+        suppressWarnings(
+          rxSolveAdjointRk4(.txt, .d, .p, names(.p), .m, atol = 1e-10, rtol = 1e-10, covsInterpolation = i)
+        )$rx__sens_central_BY_lg__
+      }
+      expect_true(all(is.nan(.lg("nocb"))), label = .m)
+      expect_true(all(is.nan(.lg("midpoint"))), label = .m)
+      expect_true(all(is.finite(.lg("locf"))), label = .m)
+    }
   })
 })
