@@ -65,6 +65,9 @@
 // infusion, a steady-state dose or when another dose arrived between the lagged dose's record time
 // and its arrival (rxEsLag())
 #define rxExtErrEsLagHist     256
+// the event sensitivities of a modeled rate()/dur() that changes while the infusion runs, for a
+// steady-state dose or a compartment without sensitivity states (_esReread())
+#define rxExtErrEsReread      1024  // (512 is used by #2583)
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
