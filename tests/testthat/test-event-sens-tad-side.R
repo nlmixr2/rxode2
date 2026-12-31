@@ -64,8 +64,12 @@ rxTest({
 
   test_that("a switch at a fixed time after a moved dose warns (#3251)", {
     skip_on_cran()
-    for (.ka in c("if (tad() > 1) ka <- 0.7", "tv <- tad()\nif (tv < 2) ka <- 0.7", "if (t > tlast() + 1) ka <- 0.7",
-      "if (tad() > 1) {\n ka <- 0.7\n} else {\n ka <- 0.5\n}")) {
+    for (.ka in c(
+      "if (tad() > 1) ka <- 0.7",
+      "tv <- tad()\nif (tv < 2) ka <- 0.7",
+      "if (t > tlast() + 1) ka <- 0.7",
+      "if (tad() > 1) {\n ka <- 0.7\n} else {\n ka <- 0.5\n}"
+    )) {
       expect_warning(rxode2(.mod(.ka), calcSens = "tl"), "has no jump", info = .ka)
       expect_error(.adjoint(.mod(.ka)), "a switch at a fixed time after a dose", info = .ka)
     }
