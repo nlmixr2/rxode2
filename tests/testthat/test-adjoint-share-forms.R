@@ -47,4 +47,23 @@ rxTest({
     .e <- symengine::S(sprintf("(%s)*exp(y)", .s))
     expect_type(.rxSeShare(list(.e, .e * 2), "rx_frm_t_")$text, "character")
   })
+
+  test_that("a temporary that reads a model time stands after its mtime() line", {
+    .m <- "x(0) = 10
+      d/dt(x) = -k*x
+      mtime(tm) = 2
+      d/dt(y) = k*exp(-tm*k)*x - y
+      d/dt(z) = exp(-tm*k)*x*(t > tm) - z*k"
+    .ev <- et(c(1, 3, 5))
+    .at <- function(k) {
+      .s <- rxSolve(rxode2(.m), c(k = k), .ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      as.matrix(.s[.s$time %in% c(1, 3, 5), c("x", "y", "z")])
+    }
+    .fd <- (.at(0.4 + 1e-5) - .at(0.4 - 1e-5)) / 2e-5
+    .r <- as.data.frame(
+      rxSolveAdjointRk4(rxode2(.m), .ev, c(k = 0.4), "k", method = "dop853s", atol = 1e-10, rtol = 1e-10)
+    )
+    .r <- .r[.r$time %in% c(1, 3, 5), ]
+    expect_equal(unname(as.matrix(.r[grep("_BY_k__$", names(.r))])), unname(.fd), tolerance = 1e-6)
+  })
 })
