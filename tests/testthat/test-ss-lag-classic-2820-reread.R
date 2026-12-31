@@ -30,6 +30,33 @@ rxTest({
     )
     .ssLagExpectWritten(.m, .d, .o)
   })
+  test_that("an ss record whose start another series' stop repeat closed is not given a plain start's stop", {
+    .a <- .ss(540, 24, 2, 2, 29, 2)
+    .stopRow <- nrow(.a)
+    .b <- .ss(80, 24, 45, 0, 49)
+    .d <- rbind(.a[-.stopRow, ], .b[-nrow(.b), ], .start(47), .a[.stopRow, ], .stop(49), .stop(60))
+    .ssLagExpectWritten(.m, .d, .o)
+    # nor when the plain start is before it
+    .d <- rbind(.a[-.stopRow, ], .start(35), .b[-nrow(.b), ], .a[.stopRow, ], .stop(49), .stop(60))
+    .ssLagExpectWritten(.m, .d, .o)
+  })
+  test_that("two ss series with as many stops as starts keep their own stops", {
+    # written out, the repeat at 77 would close the start at 35 before its stop
+    .a <- .ss(540, 24, 2, 2, 29, 2)
+    .c <- .ss(100, 24, 35, 0, 40)
+    .stopRow <- nrow(.a)
+    .d <- rbind(.a[-.stopRow, ], .c[-nrow(.c), ], .a[.stopRow, ], .c[nrow(.c), ])
+    .got <- .ssLagSolve(.m, .d, .o)
+    expect_true(all(is.finite(.got)))
+    expect_equal(.got, .ssLagSolve(.m, rbind(.a, .c), .o), tolerance = 1e-5)
+    # nor may a repeat close another series' start when the first stop is plain
+    for (.at in c(15, 60)) {
+      .b <- .ss(20 * (.at - 10), 72, 10, 0, .at)
+      .a <- .ss(100, 24, 0, 2, 5, 2)
+      .d <- rbind(.a[-nrow(.a), ], .b[-nrow(.b), ], .a[nrow(.a), ], .b[nrow(.b), ])
+      expect_equal(.ssLagSolve(.m, .d, .o), .ssLagSolve(.m, rbind(.a, .b), .o), tolerance = 1e-5)
+    }
+  })
   test_that("a plain stop's addl repeat does not take an ss start before later rows are read", {
     .b <- .ss(200, 24, 10, 0, 20)
     .d <- rbind(.start(0), .b[-nrow(.b), ], .stop(3, ii = 24, addl = 1), .b[nrow(.b), ], .start(26))

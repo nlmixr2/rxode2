@@ -3284,8 +3284,8 @@
   it (#2820).
 - In these tables, dropping an ambiguous pairing of a repeating stop now also
   re-reads the other steady-state records judged against it, and a stop's
-  `addl` repeats count as the same stops written out row by row, so both forms
-  give a steady-state infusion the same stop (#2820).
+  `addl` repeats count as the same stops written out row by row when another
+  start could own the steady-state infusion's stop (#2820).
 - A lagged steady-state infusion with a modeled `rate()` or `dur()` now reads
   an `alag()` that reads `t` at the dose record, as a rate or duration from
   the data does; it read it at the already lagged start, so the lag was

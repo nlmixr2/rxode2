@@ -2148,6 +2148,9 @@ struct etTransClassicSs {
   int stopRec;
   int stopRow; // its input row, whose repeats close the start's own
   double stopEnd; // the time of its last repeat
+  // written out, a repeat of another start's own stop would have taken or
+  // released it (etTransClassicSsRepeat())
+  bool released;
 };
 
 // A subject's hand-encoded fixed-rate starts (addl repeats included) of one
@@ -2188,7 +2191,8 @@ struct etTransClassicSsSubj {
   bool hasSs = false; // has a lagged ss record to link
   std::vector<std::pair<double, int>> resets; // time and record, sorted
   bool dataOrder = false; // tied records keep the order read (tieOrder="data")
-  int closedRec = -1; // the stop that already closed its start
+  // the stop that already closed its start in open and in openOwn
+  int closedRec = -1, closedOwnRec = -1;
   std::set<int> gaveUp; // start records that give their stop up at a reset
   std::vector<etTransClassicSs> wait;
   // the open starts as the records read written out row by row, and (own) with
@@ -2214,7 +2218,7 @@ struct etTransClassicSsSubj {
     paired.clear();
     pairs.clear();
     pairRecs.clear();
-    closedRec = -1;
+    closedRec = closedOwnRec = -1;
     reread = false;
   }
   // the resets sorted before record rec at `time`
@@ -2281,10 +2285,28 @@ static void etTransClassicSsClose(etTransClassicSsOpen& o, double time, int occ,
   if (close != o.end()) o.erase(close);
 }
 
+// The input row of the ss start whose repeats those of stop row i are: the stop
+// is paired with it and the rows repeat alike.  Else -1, as once a pairing of
+// that evid and rate dropped, unless this one is still provisional: then the
+// repeats read as written out.
+static int etTransClassicSsOwnRow(const etTransClassicSsSubj& subj, int i,
+                                  int evid, double amt, int occ) {
+  for (const etTransClassicSs& w : subj.wait) {
+    if (w.stopRec >= 0 && w.stopRow == i) return w.startRow;
+  }
+  std::map<int, int>::const_iterator it = subj.paired.find(i);
+  if (it == subj.paired.end() ||
+      subj.droppedKeys.count(std::make_tuple(evid - _rxRawFlg(evid),
+                                             std::fabs(amt), occ)) != 0) {
+    return -1;
+  }
+  return it->second;
+}
+
 // Count hand-encoded fixed-rate start or stop `evid` at `time` (input row i)
 // of subject cid: a start opens, a stop closes the earliest open start, or, in
-// openOwn, for a stop row paired by skipping a start's later repeats, the
-// earliest open occurrence of that start's row (#2787)
+// openOwn, for a stop row paired with an ss start whose row repeats alike, the
+// earliest open occurrence of that row (#2787)
 static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
                                   double amt, double time, int i, int rec) {
   etTransClassicSsOpen* o = etTransClassicSsOpenOf(st, cid, evid, amt);
@@ -2300,19 +2322,16 @@ static void etTransClassicSsCount(etTransClassicSsState& st, int cid, int evid,
     own->insert({time, start});
     return;
   }
-  if (subj.closedRec == rec) {
-    subj.closedRec = -1;
-    return;
+  if (subj.closedRec != rec) etTransClassicSsClose(*o, time, occ, -1);
+  if (subj.closedOwnRec != rec) {
+    etTransClassicSsClose(*own, time, occ,
+                          etTransClassicSsOwnRow(subj, i, evid, amt, occ));
   }
-  int ownRow = -1;
-  for (const etTransClassicSs& w : subj.wait) {
-    if (w.stopRec >= 0 && w.stopRow == i) ownRow = w.startRow;
-  }
-  etTransClassicSsClose(*o, time, occ, -1);
-  etTransClassicSsClose(*own, time, occ, ownRow);
+  subj.closedRec = subj.closedOwnRec = -1;
 }
 
-// The open starts a stop at `time` in occasion occ may close, if w's start is one of them: a
+// The open starts a stop at `time` in occasion occ may close, 0 when w's start
+// is not one of them (another stop closed it as the table reads): a
 // later start is never its (#2750), nor, when the stop's row repeats with the
 // ii and addl of the start's row (rowIi, rowAddl), is a later addl repeat of
 // w's start, which the stop's repeats close; `skipped` says whether such a
@@ -2325,13 +2344,27 @@ static int etTransClassicSsOpenAt(const etTransClassicSsOpen* o, double time,
   bool repeats = rowIi > 0.0 && rowAddl > 0 && rowIi == w.startIi &&
     rowAddl == w.startAddl;
   int ret = 0;
+  bool ownOpen = false;
   for (etTransClassicSsOpen::const_iterator it =
          etTransClassicSsNextOpen(*o, o->begin(), time, occ);
        it != o->end(); it = etTransClassicSsNextOpen(*o, std::next(it), time, occ)) {
     if (!repeats || it->second.row != w.startRow || it->first <= w.time) ret++;
     else skipped = true;
+    if (it->second.row == w.startRow && it->first == w.time) ownOpen = true;
   }
-  return ret;
+  return ownOpen ? ret : 0;
+}
+
+// etTransClassicSsOpenAt() with the repeats of a provisional stop closing its
+// start's own (own); when that does not say whose stop it is, as the table
+// reads written out (open)
+static int etTransClassicSsNOpen(const etTransClassicSsOpen* own,
+                                 const etTransClassicSsOpen* open, double time,
+                                 int occ, const etTransClassicSs& w,
+                                 double rowIi, int rowAddl, bool& skipped) {
+  int nOpen = etTransClassicSsOpenAt(own, time, occ, w, rowIi, rowAddl, skipped);
+  if (nOpen == 1 || w.released) return nOpen;
+  return etTransClassicSsOpenAt(open, time, occ, w, rowIi, rowAddl, skipped);
 }
 
 // Does a hand-encoded INFRM (isInfrm), start (amt > 0) or fixed-rate stop
@@ -2370,6 +2403,19 @@ static void etTransClassicSsDropStop(std::vector<etTransClassicSs>& wait, int ba
                             }), wait.end());
 }
 
+// Mark the ss records that a repeat of another start's own stop fits: written
+// out, that stop would have taken or released them
+static void etTransClassicSsMarkReleased(std::vector<etTransClassicSs>& wait,
+                                         int base, double amt, double ii,
+                                         double time, int occ) {
+  for (etTransClassicSs& w : wait) {
+    if (w.base == base && !etTransClassicSsEnded(w, occ) &&
+        etTransClassicSsFits(w, false, amt, ii, time, true)) {
+      w.released = true;
+    }
+  }
+}
+
 // Index in `wait` of the ss record that a hand-encoded record takes, or -1.
 // Sets `unknown` when a stop's owner is not known and the fitting ss records
 // are dropped from `wait`, and `skipped` when the stop's pairing skips the
@@ -2377,6 +2423,7 @@ static void etTransClassicSsDropStop(std::vector<etTransClassicSs>& wait, int ba
 static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
                                 bool isInfrm, double amt, double ii, double time,
                                 int occ, bool fixedInf,
+                                const etTransClassicSsOpen* own,
                                 const etTransClassicSsOpen* open,
                                 const std::set<int>& droppedStarts,
                                 double rowIi, int rowAddl, bool& unknown,
@@ -2402,8 +2449,8 @@ static int etTransClassicSsPick(std::vector<etTransClassicSs>& wait, int base,
     // a start from before a reset keeps this stop only when no other is open,
     // ended by the reset or not (INT_MIN)
     bool ended = etTransClassicSsEnded(wait[k], occ), kSkipped = false;
-    int nOpen = etTransClassicSsOpenAt(open, time, wait[k].startOcc < occ ? INT_MIN : occ, wait[k],
-                                       rowIi, asWritten ? 0 : rowAddl, kSkipped);
+    int nOpen = etTransClassicSsNOpen(own, open, time, wait[k].startOcc < occ ? INT_MIN : occ,
+                                      wait[k], rowIi, asWritten ? 0 : rowAddl, kSkipped);
     if (ended && nOpen != 1) {
       // left to the existing pairing, or it could take a later start's stop
       wait.erase(wait.begin() + k--);
@@ -2444,17 +2491,6 @@ static void etTransClassicSsUnpairLate(etTransClassicSsSubj& subj,
   }
 }
 
-// Whose stop this is is not known: leave the ss records it fits unpaired
-static void etTransClassicSsRelease(std::vector<etTransClassicSs>& wait, int base,
-                                    double amt, double ii, double time, int occ) {
-  wait.erase(std::remove_if(wait.begin(), wait.end(),
-                            [&](const etTransClassicSs& w) {
-                              return w.stopRec < 0 && w.base == base &&
-                                !etTransClassicSsEnded(w, occ) &&
-                                etTransClassicSsFits(w, false, amt, ii, time, true);
-                            }), wait.end());
-}
-
 // For hand-encoded classic record `rec` (input row i), the input row of the
 // lagged ss record whose INFRM or start it is, else -1; a stop is paired with
 // that ss record's start in `pairs` (and needs no link).  Without this,
@@ -2469,6 +2505,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
                                 double time, bool lagged, double rowIi,
                                 int rowAddl) {
   const etTransClassicSsOpen* open = etTransClassicSsOpenOf(st, cid, evid, amt);
+  const etTransClassicSsOpen* own = etTransClassicSsOpenOf(st, cid, evid, amt, true);
   std::vector<etTransClassicSs>& wait = st[cid].wait;
   int occ = st[cid].occOf(time, rec);
   int wh, cmt, wh100, whI, wh0;
@@ -2478,7 +2515,7 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) {
     if (lagged && amt > 0 && (fixedInf || whI == EVIDF_MODEL_RATE_ON ||
                               whI == EVIDF_MODEL_DUR_ON)) {
-      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, 0, false, -1, -1, 0.0});
+      wait.push_back({cid, i, base, amt, ii, time, false, false, -1, -1, 0.0, 0, 0, false, -1, -1, 0.0, false});
     }
     return -1;
   }
@@ -2486,20 +2523,15 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   if (!isInfrm && _rxRawFlg(evid) != EVID0_REGULAR) return -1;
   bool isStop = !isInfrm && amt < 0;
   if (isStop) {
-    etTransClassicSsUnpairLate(st[cid], etTransClassicSsOpenOf(st, cid, evid, amt, true),
-                               base, amt, ii, time, occ, fixedInf);
+    etTransClassicSsUnpairLate(st[cid], own, base, amt, ii, time, occ, fixedInf);
     if (st[cid].reread) return -1;
   }
   bool unknown = false;
   bool skipped = false;
   int found = etTransClassicSsPick(wait, base, isInfrm, amt, ii, time, occ,
-                                   fixedInf, open, st[cid].droppedStarts, rowIi,
-                                   rowAddl, unknown, skipped);
-  if (unknown) {
-    etTransClassicSsRelease(wait, base, amt, ii, time, occ);
-    return -1;
-  }
-  if (found == -1) return -1;
+                                   fixedInf, own, open, st[cid].droppedStarts,
+                                   rowIi, rowAddl, unknown, skipped);
+  if (unknown || found == -1) return -1;
   etTransClassicSs& w = wait[found];
   int row = w.row;
   if (isInfrm) {
@@ -2517,11 +2549,13 @@ static int etTransClassicSsFind(etTransClassicSsState& st, int cid,
   } else {
     st[cid].pairs.emplace_back(w.startRec, rec);
     // it closes the start it is paired with, ended by a reset or not
-    etTransClassicSsCloseRow(*etTransClassicSsOpenOf(st, cid, evid, amt, true),
-                             w.time, w.startRow);
     if (etTransClassicSsCloseRow(*etTransClassicSsOpenOf(st, cid, evid, amt),
                                  w.time, w.startRow)) {
       st[cid].closedRec = rec;
+    }
+    if (etTransClassicSsCloseRow(*etTransClassicSsOpenOf(st, cid, evid, amt, true),
+                                 w.time, w.startRow)) {
+      st[cid].closedOwnRec = rec;
     }
     st[cid].pairRecs.insert(w.startRec);
     st[cid].pairRecs.insert(rec);
@@ -2653,17 +2687,16 @@ static void etTransClassicSsRepeat(etTransClassicSsState& st, int cid, int evid,
   if (own != NULL && amt < 0) {
     int occ = st[cid].occOf(time, rec);
     int base = evid - _rxRawFlg(evid);
-    // the start row of the pairing of stop row i, if it has one
-    int ownRow = -1;
-    for (const etTransClassicSs& w : st[cid].wait) {
-      if (w.stopRec >= 0 && w.stopRow == i) ownRow = w.startRow;
-    }
-    // an occurrence of its own start's row still open: Count() closes it
+    int ownRow = etTransClassicSsOwnRow(st[cid], i, evid, amt, occ);
     if (ownRow == -1 || !etTransClassicSsRowOpen(*own, time, ownRow)) {
       etTransClassicSsUnpairLate(st[cid], own, base, amt, ii, time, occ, true);
     }
-    // it takes no ss start: the rows of the starts before it may follow
-    if (ownRow == -1) etTransClassicSsRelease(st[cid].wait, base, amt, ii, time, occ);
+    if (ownRow == -1) {
+      // it takes no ss start: the rows of the starts before it may follow
+      etTransClassicSsDropStop(st[cid].wait, base, amt, ii, time);
+    } else {
+      etTransClassicSsMarkReleased(st[cid].wait, base, amt, ii, time, occ);
+    }
   }
   etTransClassicSsCount(st, cid, evid, amt, time, i, rec);
 }
