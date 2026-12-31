@@ -900,8 +900,16 @@ rxD <- function(name, derivatives) {
   all(.f %in% .rxDtemplates()$known)
 }
 
+## The linCmt() context of the session (.rxToSElinCmt) as one string; `which*` is
+## left out, as it is always written before it is read
+.rxSElinCmtCtx <- function() {
+  .n <- setdiff(sort(names(.rxToSElinCmt)), c("which", "which1", "which2"))
+  paste(.n, as.character(mget(.n, envir = .rxToSElinCmt)), sep = "=", collapse = ";")
+}
+
 ## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
 ## An answer depends on the translation state: the C stamp, the event-sensitivity modes (stepZeroD, parHistD),
+## the linCmt() context (a second derivative goes back through rxToSE(), which reads it),
 ## whether a left-hand side is being written and whether the C translator is on.  The key is a hash
 ## of the kind, that state and the text.  The hashes are kept in a fixed number of buckets (the
 ## first three hex digits), each a named character vector: an environment binding per hash would
@@ -911,6 +919,7 @@ rxD <- function(name, derivatives) {
 ## emptied.
 .rxSElinStamp <- function() {
   c(
+    .rxSElinCmtCtx(),
     .rxSEstamp(),
     as.integer(isTRUE(.rxSEstate$stepZeroD)),
     as.integer(isTRUE(.rxSEstate$parHistD)),
@@ -1049,9 +1058,6 @@ rxSymEngineCacheReset <- function() {
 #'     - `error` for throwing an error for unknown derivatives
 #'
 #' @param parent is the parent environment to look for R-based user functions
-#'
-#' @param memo is for internal use: `FALSE` translates a `linCmtB()` call without
-#'   looking it up in the translation cache
 #'
 #' @return An rxode2 symengine environment
 #' @author Matthew L. Fidler
@@ -4161,52 +4167,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   )
 }
 
-## The linCmt() context of the session (.rxToSElinCmt) as one string; `which*` is
-## left out, as it is always written before it is read
-.rxSElinCmtCtx <- function() {
-  .n <- setdiff(sort(names(.rxToSElinCmt)), c("which", "which1", "which2"))
-  paste(.n, as.character(mget(.n, envir = .rxToSElinCmt)), sep = "=", collapse = ";")
-}
-
-## Cached answers of the R walker for linCmtB() text.  A second derivative goes back
-## through rxToSE(), which reads the linCmt() context, so that is part of the key, as
-## are the event-sensitivity modes (stepZeroD, parHistD);
-## the key cannot be plain text, under which the C translator stores its own answer.
-.rxSElinCmtBkey <- function(txt) {
-  .mode <- paste0(isTRUE(.rxSEstate$stepZeroD) + 0L, isTRUE(.rxSEstate$parHistD) + 0L)
-  paste0("R linCmtB{", .mode, ";", .rxSElinCmtCtx(), "}", txt)
-}
-## `expr`, the translation of txt, unless the cache has it
-.rxSElinCmtBmemo <- function(txt, expr) {
-  .key <- .rxSElinCmtBkey(txt)
-  .ret <- .Call(`_rxode2_seCacheGetR`, 0L, .key, .rxSEstamp())
-  if (is.na(.ret)) {
-    .ret <- expr
-    if (is.character(.ret) && length(.ret) == 1L && .rxSEcallerFree(txt)) {
-      .Call(`_rxode2_seCachePutR`, 0L, .key, .ret)
-    }
-  }
-  .ret
-}
-
-.rxFromSElinCmtB <- function(txt) {
-  .rxSElinCmtBmemo(txt, .rxFromSEwalk(.rxSubsTupleExpand(.rxUnXi(txt))))
-}
-
-## Is the call x linCmtB(), its Derivative() or a Subs() of either?  One text holds
-## many copies of a few of these, so the R walker caches each.
-.rxSEisLinCmtB <- function(x) {
-  while (is.call(x) && (identical(x[[1L]], quote(Subs)) || identical(x[[1L]], quote(Derivative)))) {
-    x <- x[[2L]]
-  }
-  is.call(x) && identical(x[[1L]], quote(linCmtB))
-}
-
-## the R walker on symengine text that parses as R
-.rxFromSEwalk <- function(txt) {
-  .rxFromSE(eval(parse(text = paste0("quote({", txt, "})"))))
-}
-
 ## Translate symengine text (one string) the way rxFromSE() does: the C
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
@@ -4217,11 +4177,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   ## linCmtB() text goes to the R walker, which hands raw sensitivity-column
   ## reads back as their state names (see .rxLinCmtBrawName)
-  .useC <- .rxFromSEuseC()
-  if (.useC && grepl("linCmtB(", txt, fixed = TRUE)) {
-    return(.rxFromSElinCmtB(txt))
-  }
-  .useC <- .useC && !.rxSEwalkHistD(txt)
+  .useC <- .rxFromSEuseC() && !grepl("linCmtB(", txt, fixed = TRUE) && !.rxSEwalkHistD(txt)
   .why <- 0L
   if (.useC) {
     .c <- .rxFromSEC(txt)
@@ -4240,8 +4196,22 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .why <- attr(.c, "why")
   }
+  .lin <- !.useC && .rxFromSEuseC() && isTRUE(getOption("rxode2.symengineCache", TRUE))
+  if (.lin) {
+    ## linCmtB() text only reaches the R walker, whose second derivatives round-trip
+    ## through symengine: remember the answer
+    .st <- .rxSElinStamp()
+    .key <- .rxSElinKey("t", .st, txt)
+    .hit <- .rxSElinGet(.key)
+    if (!is.null(.hit)) {
+      return(.hit)
+    }
+  }
   .stamp <- .rxSEstamp()
-  .ret <- .rxFromSEwalk(.x2)
+  .ret <- .rxFromSE(eval(parse(text = paste0("quote({", .x2, "})"))))
+  if (.lin) {
+    .rxSElinPut(.key, .ret, .st, txt)
+  }
   if (
     .useC &&
       is.character(.ret) &&
@@ -4714,12 +4684,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 
 #' @export
 #' @rdname rxToSE
-.rxFromSE <- function(x, memo = TRUE) {
+.rxFromSE <- function(x) {
   rxReq("symengine")
-  if (memo && is.call(x) && .rxSEisLinCmtB(x) && .rxFromSEuseC()) {
-    .txt <- deparse1(x, control = c("keepNA", "keepInteger", "digits17"))
-    return(.rxSElinCmtBmemo(.txt, .rxFromSE(x, memo = FALSE)))
-  }
   if (
     is.call(x) &&
       isTRUE(getOption("rxode2.symengineCache", TRUE)) &&

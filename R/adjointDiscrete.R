@@ -1607,7 +1607,8 @@
 #'
 #' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
 #' respect to its condition or of a second order is 0 almost everywhere, and the first derivative of `ifelse(C, v, B)`
-#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.
+#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.  The derivative of an
+#' estimated threshold is written whole.
 #' @param e a symengine node of type `Subs`
 #' @return `NULL` (not such a node: it is written whole), or a list: `lit` (the text, or its tail after
 #'   `ifelse(<cond>`), `fn`, and `cond` (the condition node, when `lit` is a tail)
@@ -1623,6 +1624,9 @@
     return(NULL)
   }
   .fn <- symengine::get_name(.f)
+  if (.fn %in% c(.rxSEstepFun, "ifelse") && .rxSeKeepStep(e, .a[[3L]])) {
+    return(NULL)
+  }
   if (.fn %in% .rxSEstepFun) {
     return(list(lit = "0", fn = .fn))
   }
@@ -1651,6 +1655,35 @@
     return(NULL)
   }
   list(lit = if (.w == 1L) ", 1, 0)" else ", 0, 1)", fn = .fn, cond = .fa[[1L]])
+}
+
+#' Does a symengine condition compare data with an estimated threshold (src/seThreshold.h)?
+#'
+#' Read off the graph, as the text of a guard can be long.
+#' @noRd
+.rxSeThreshold <- function(e) {
+  if (!identical(symengine::get_type(e), "FunctionSymbol")) {
+    return(FALSE)
+  }
+  .fn <- symengine::get_name(e)
+  .a <- symengine::get_args(e)
+  if (.fn %in% c("rxAnd", "rxOr", "rxNot")) {
+    return(any(vapply(seq_along(.a), function(.i) .rxSeThreshold(.a[[.i]]), NA)))
+  }
+  .fn %in% c("rxGeq", "rxLeq", "rxLt", "rxGt") && any(vapply(seq_along(.a), function(.i) .rxSeTheta(.a[[.i]]), NA))
+}
+
+#' Is a symengine expression one of population parameters alone?
+#' @noRd
+.rxSeTheta <- function(e) {
+  .s <- as.character(symengine::free_symbols(e))
+  length(.s) > 0L && all(startsWith(.s, "THETA_"))
+}
+
+#' Does the derivative of an estimated threshold stay (`.rxSEstepZero()`) in the `Subs()` node `e` with the value `val`?
+#' @noRd
+.rxSeKeepStep <- function(e, val) {
+  (.rxSeTheta(val) || .rxSeThreshold(val)) && !identical(.rxSEstepZero(as.character(e)), "0")
 }
 
 #' Write symengine expressions with their common sub-expressions shared

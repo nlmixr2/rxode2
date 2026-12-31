@@ -99,19 +99,6 @@ extern "C" SEXP _rxode2_seCachePutR(SEXP dirS, SEXP keyS, SEXP valS) {
   return R_NilValue;
 }
 
-/* .Call: the cached translation of one key under this stamp, or NA */
-extern "C" SEXP _rxode2_seCacheGetR(SEXP dirS, SEXP keyS, SEXP stampS) {
-  int dir = Rf_asInteger(dirS);
-  if (dir != SE_DIR_FROM && dir != SE_DIR_TO) return Rf_ScalarString(NA_STRING);
-  if (TYPEOF(keyS) != STRSXP || Rf_xlength(keyS) != 1 || !seCacheBegin(stampS)) {
-    return Rf_ScalarString(NA_STRING);
-  }
-  const char *hit = seCacheGet(dir, CHAR(STRING_ELT(keyS, 0)));
-  if (hit == NULL) return Rf_ScalarString(NA_STRING);
-  seStatsHit(dir);
-  return Rf_mkString(hit);
-}
-
 /* .Call: forget everything (a new translation session) */
 extern "C" SEXP _rxode2_seCacheResetR(void) {
   seClear();

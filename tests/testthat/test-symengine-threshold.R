@@ -39,6 +39,29 @@ rxTest({
     }
   })
 
+  test_that("the shared sub-expressions of a gradient model keep it too", {
+    .th <- c(1, 2, 1.44)
+    .x <- c(3, 4, 4.15, 4.3, 5)
+    for (.c in c(
+      "(x <= exp(THETA[3]))",
+      "(!(x > THETA[3]))",
+      "(x <= exp(THETA[3]) && z > 0)",
+      "ifelse(x <= exp(THETA[3]), 3, 1)"
+    )) {
+      .y <- rxS(paste0("y <- THETA[1] + THETA[2]*", .c))$y
+      .d <- symengine::D(.y, "THETA_3_")
+      .sh <- .rxSeShare(list(.d, .y), "rx_thr_")
+      .env <- list(x = .x, z = 1, THETA_1_ = .th[1], THETA_2_ = .th[2], THETA_3_ = .th[3])
+      .env <- list2env(c(.env, list(THETA = .th, Rx_pow_di = function(x, n) x^n)))
+      for (.l in .sh$defs) {
+        eval(str2lang(sub("~", "<-", .l, fixed = TRUE)), .env)
+      }
+      .v <- eval(str2lang(.sh$text[1]), .env)
+      expect_true(any(.v != 0), info = .c)
+      expect_equal(.v, .val(.dTxt(.c), .x, .th), info = .c)
+    }
+  })
+
   test_that("every other comparison has a derivative of 0", {
     for (.c in c(
       "(x <= THETA[3] + ETA[1])",

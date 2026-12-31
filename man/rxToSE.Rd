@@ -23,7 +23,7 @@ rxFromSE(
   parent = parent.frame()
 )
 
-.rxFromSE(x, memo = TRUE)
+.rxFromSE(x)
 }
 \arguments{
 \item{x}{expression}
@@ -46,9 +46,6 @@ of numeric derivatives.  The currently supported methods are:
 - `central` for central differences
 - `error` for throwing an error for unknown derivatives
 }\if{html}{\out{</div>}}}
-
-\item{memo}{is for internal use: \code{FALSE} translates a \code{linCmtB()} call without
-looking it up in the translation cache}
 }
 \value{
 An rxode2 symengine environment

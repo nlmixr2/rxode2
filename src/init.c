@@ -98,7 +98,6 @@ SEXP _rxode2_seFormatDouble(SEXP x, SEXP scipen);
 SEXP _rxode2_seFromSEfnTable(void);
 SEXP _rxode2_seStepZero(SEXP x, SEXP smooth);
 SEXP _rxode2_seCachePutR(SEXP dirS, SEXP keyS, SEXP valS);
-SEXP _rxode2_seCacheGetR(SEXP dirS, SEXP keyS, SEXP stampS);
 SEXP _rxode2_seCacheResetR(void);
 SEXP _rxode2_seStatsR(SEXP resetS);
 /* rxode2 -> symengine text, src/rxToSE.c */
@@ -1369,7 +1368,6 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_seFromSEfnTable", (DL_FUNC) &_rxode2_seFromSEfnTable, 0},
     {"_rxode2_seStepZero", (DL_FUNC) &_rxode2_seStepZero, 2},
     {"_rxode2_seCachePutR", (DL_FUNC) &_rxode2_seCachePutR, 3},
-    {"_rxode2_seCacheGetR", (DL_FUNC) &_rxode2_seCacheGetR, 3},
     {"_rxode2_seCacheResetR", (DL_FUNC) &_rxode2_seCacheResetR, 0},
     {"_rxode2_seStatsR", (DL_FUNC) &_rxode2_seStatsR, 1},
     {"_rxode2_rxCse", (DL_FUNC) &_rxode2_rxCse, 3},
