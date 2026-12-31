@@ -60,7 +60,14 @@ for (.q in .prunedCase) {
           collapse = "\n"
         )
         .cs <- c("tka", "trate"[.case == "infusion"], unique(.g$e)) # (the etas of the tangents last)
-        .e <- .rxAdjointExpand(.txt, .cs, stiff = .rxAdjointMethodStiff(.q$method), slots = FALSE, jac = FALSE)
+        .e <- .rxAdjointExpand(
+          .txt,
+          .cs,
+          stiff = .rxAdjointMethodStiff(.q$method),
+          stiffSp = .rxAdjointMethodStiff(.q$method),
+          slots = FALSE,
+          jac = FALSE
+        )
         .mod <- rxode2(.e$text)
         .st <- .e$st
         if (is.null(.st)) {

@@ -85,7 +85,7 @@ rxTest({
     )
   )
   # the subjects of the data set, one parameter row each; the seeded solve of the adjoint model at their parameters
-  .setup <- function(s, nsub, stiff = FALSE) {
+  .setup <- function(s, nsub, stiff = FALSE, jac = FALSE) {
     .d <- s$data()
     names(.d) <- tolower(names(.d))
     .d <- .d[.d$id %in% unique(.d$id)[seq_len(nsub)], , drop = FALSE]
@@ -93,7 +93,7 @@ rxTest({
     .ids <- sort(unique(.d$id))
     .p <- do.call(rbind, lapply(.ids, function(i) data.frame(id = i, t(s$par(i)))))
     .cs <- c("ka", "cl", "v")
-    .x <- .rxAdjointExpand(s$txt, .cs, stiff = stiff, slots = FALSE)
+    .x <- .rxAdjointExpand(s$txt, .cs, stiff = stiff, slots = FALSE, jac = !jac, stiffSp = stiff && jac)
     .m <- rxode2(.x$text)
     .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
@@ -102,7 +102,12 @@ rxTest({
     .nObs <- vapply(.ids, function(i) sum(.ev$id == i & (is.na(.ev$evid) | .ev$evid == 0)), 0L)
     .nb <- length(.x$st[!startsWith(.x$st, "rx__")])
     .cov <- withr::with_seed(5, lapply(.ids, function(i) matrix(rnorm(.nObs[i] * .nb), .nObs[i], .nb)))
-    list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids)
+    # (jac: the derivatives in a companion model, as nlmixr2est has them; the one-step methods replay with it only)
+    .jl <- if (jac) {
+      .j <- .x$jacComp
+      list(model = .rxAdjointVjpModel(.m, .j$text), row = .j$row, col = .j$col, val = .j$val, h2 = .j$h2)
+    }
+    list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids, jac = .jl)
   }
   .grad <- function(S, cores = 1L, method = "liblsodaadj", tol = 1e-9, ...) {
     .rxAdjointSeeded(
@@ -116,6 +121,7 @@ rxTest({
       atol = tol,
       rtol = tol,
       cores = cores,
+      jac = S$jac,
       ...
     )
   }
@@ -157,7 +163,8 @@ rxTest({
   # the gradient of S from the records of a plain solve, and what became of them
   .replayed <- function(S, method, tol = 1e-9, cores = 1L, kb = -1L) {
     .n <- length(S$ids)
-    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(S$m), 202L, PACKAGE = "rxode2")$lay
+    .code <- unname(odeMethodToInt(NULL)[paste0(method, "s")])
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(S$m), .code, PACKAGE = "rxode2")$lay
     on.exit({
       .ctl(10L, -1L)
       .ctl(1L, 0L, NULL)
@@ -186,7 +193,7 @@ rxTest({
       .ready()
       .adj <- paste0(.meth, "s")
       for (.nm in names(.models)) {
-        .S <- .setup(.models[[.nm]], 3L, stiff = .rxAdjointMethodStiff(.adj))
+        .S <- .setup(.models[[.nm]], 3L, stiff = .rxAdjointMethodStiff(.adj), jac = TRUE)
         .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
         .ref <- .grad(.S, method = .adj)
         expect_identical(.ref$ok, rep(1L, 3L), info = .nm)
@@ -207,7 +214,7 @@ rxTest({
     })
     test_that(paste0(.meth, ": a record that passes the memory limit is not kept"), {
       .ready()
-      .S <- .setup(.models$theo, 3L, stiff = .meth == "ros4")
+      .S <- .setup(.models$theo, 3L, stiff = .meth == "ros4", jac = TRUE)
       # 3 KB for three subjects: less than one solve's steps
       .r <- .replayed(.S, .meth, kb = 3L)
       expect_identical(.r$kept, rep(0L, 3L))
