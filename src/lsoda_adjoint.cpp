@@ -4468,7 +4468,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           lsRhs(seg, t, y, f2.data(), k.c, -2.0 * d, NULL, k.what);
           aJ.clear();
           for (int i = 0; i < nBx; ++i) {
-            const double df = 3.0 * f0[i] - 4.0 * f1[i] + f2[i];
+            // (3 f0 - 4 f1 + f2, exactly 0 where the equation does not read the clock)
+            const double df = 4.0 * (f0[i] - f1[i]) - (f0[i] - f2[i]);
             if (df != 0.0) aJ.push_back({i, df});
           }
           addQ(P, wq, aJ, k.dl, h / (2.0 * d), muK);
