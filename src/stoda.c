@@ -112,14 +112,14 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 		_rxC(ipup) = _rxC(miter);
 		_rxC(el)[1] = 1.0;
 /*
-   Initialize switching parameters.  _rxC(meth) = 1 is assumed initially.
+   Initialize switching parameters.
 */
 		_rxC(icount) = 20;
 		_rxC(irflag) = 0;
 		_rxC(pdest) = 0.;
 		_rxC(pdlast) = 0.;
 
-		cfode(ctx, 1);
+		cfode(ctx, _rxC(meth));
 		resetcoeff();
 	}			/* end if ( jstart == 0 )   */
 	/*
