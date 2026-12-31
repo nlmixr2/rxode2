@@ -8141,12 +8141,14 @@ struct rk4s_rec {
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   rxAdjComp comp;            // an adaptive method's: the sensitivity its step control sees
   void *sp = NULL;           // the Jacobian companion of the solve (rk4sSpOpen; NULL: none)
-  mutable std::vector<double> jv;   // ... and its values at every stage, as the step control read them
+  // ... and its values at every stage, as the step control read them (hv: the second derivatives at each step's start,
+  // of a replayed Rosenbrock record)
+  mutable std::vector<double> jv, hv;
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear(); to.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr; comp.rs.clear(); comp.nJ = 0; jv.clear();
+    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr; comp.rs.clear(); comp.nJ = 0; jv.clear(); hv.clear();
     cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -9006,6 +9008,8 @@ static inline void rks_plain_take(const rksTableau &T, rx_solving_options_ind *i
   rxMemResize(adjointSweep, rec->ftOn, rec->nStep(), implicit_nonautonomous(ind, op, xp, xout) ? 1 : 0);
 }
 
+#include "rk4sReplay.h"
+
 static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *ind,
                                   rx_solving_options *op, t_dydt dydt, int *neq,
                                   int nAll, int nRec, double *yp, double xp, double xout,
@@ -9017,6 +9021,8 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rk4sDsDydt = prev; rk4sDsRec = prevRec; rk4sDsNq = prevNq;
     return;
   }
+  if (rk4sReplayCur != NULL && rec != NULL && xout != xp &&
+      rk4sReplayCur->take(T, ind, op, dydt, neq, nAll, yp, &xp, xout, rec)) return;
   if (T.plain && !ind->delayHistOn && xout != xp)
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
@@ -11182,7 +11188,7 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
                           const rk4sSpPat &spP, int nBase, std::vector<double> &JV) {
   const size_t nJ = (size_t)spP.nJ, nSt = rec.nStep() * (size_t)T.s;
   if (rec.jv.size() != nSt * nJ) return rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [](size_t, int) {});
-  std::swap(JV, rec.jv);
+  std::swap(JV, rec.jv);   // (the step control's, or a replayed record's)
   for (size_t i = 0; i < nSt; ++i) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;
   return true;
 }
@@ -11250,7 +11256,10 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   if (useBlk && !factor(bn)) useBlk = useSp = false;
   if (useSp) {
     rxMemResize(adjointSweep, Hs, nStep*nH);
-    useSp = useBlk = rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [&](size_t n, int i) {
+    const bool have = rec.hv.size() == nStep*(size_t)nH && rec.jv.size() == nStep*s*(size_t)nJ;
+    if (have) std::swap(Hs, rec.hv);
+    useSp = useBlk = have ? rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV)
+      : rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [&](size_t n, int i) {
       if (i == 0 && nH > 0) std::copy(rk4sSpHv(spH), rk4sSpHv(spH) + nH, (Hs.data() + n*nH));
     });
     for (size_t n = 0; n < nStep && useSp && nH > 0; ++n) useSp = useBlk = rk4sRosTenEq(spH2, &Hs[n*nH]);
@@ -12294,6 +12303,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       rk4sSpCoverOpen(ind, neq[1], op->adjNbase, op->adjNp,
     eff);
 
+  rk4sReplay replay;   // the record of the objective's own solve at this point, if it kept one
+  const rk4sReplayScope replayOn(replay, rx, op, ind, neq[1], T, spGuard.h, usePair || rec.composite);
+
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;
 
@@ -12749,6 +12761,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind->solvedIdx = i;
   }
   rk4sKeep = NULL;   // (the steady-state periods below start each part afresh, not on the last interval's step)
+  rk4sReplayCur = NULL;
 
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
