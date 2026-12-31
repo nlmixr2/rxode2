@@ -1565,7 +1565,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rx <- paste0(
         rxFromSE(.var),
         "=",
-        rxFromSE(.expr)
+        .rxSEiniText(.var, rxFromSE(.expr), envir)
       )
       assign("..ddt", c(envir$..ddt, .rx), envir = envir)
     }
@@ -1576,7 +1576,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rx <- paste0(
         rxFromSE(.var),
         "=",
-        rxFromSE(.expr)
+        .rxSEiniText(.var, rxFromSE(.expr), envir)
       )
       assign("..sens0", c(envir$..sens0, .rx), envir = envir)
     }
@@ -2157,6 +2157,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       }
     }
     if (regexpr(.regSEdosingDdt, .var) != -1) {
+      if (endsWith(.var, "_ini_0__") && !.rxIsNumText(deparse1(x[[3]]))) {
+        assign("..iniExpr", unique(c(envir$..iniExpr, .var)), envir = envir)
+      }
       ## A d/dt(state) whose state is read by delay() is a genuine ODE, not a
       ## derivable sensitivity -- keep it in ..ddt.. even if its name matches the
       ## sensitivity convention.
@@ -2312,6 +2315,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   # assign() result here would be the list/vector accumulated so far, making the
   # pasted text grow with the square of the number of lines
   invisible(NULL)
+}
+
+# The text of an initial condition: an expression that folds to a number stays an
+# expression, since inis() applies only those again at a steady-state dose
+.rxSEiniText <- function(var, txt, envir) {
+  if (any(var == envir$..iniExpr) && .rxIsNumText(txt)) paste0(txt, "+0") else txt
 }
 
 .rxToSESquareBracket <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -5804,6 +5813,7 @@ rxS <- function(
   .env$..jac0 <- NULL
   .env$..jac0.. <- list()
   .env$..ddt <- NULL
+  .env$..iniExpr <- NULL
   .env$..ddt.. <- list()
   .env$..sens0 <- NULL
   .env$..sens0.. <- list()
