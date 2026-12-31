@@ -161,6 +161,16 @@
   a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
   faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
 
+- `.rxAdjointExpand(contract = )` and `.rxAdjointSeeded(pairs = list(contract = ))`: `liblsodaadj` forms the pair rows
+  of a contracted second-order set (the trace term of an exact Laplace outer Hessian) from the products that the pair
+  rows of the first-order sets form anyway.  The solve then needs no tangents of the contracted state, and the
+  companion has its fourth derivatives over the model states and parameters only.
+  Every dosing record has its terms, also one whose `f()`, `alag()`, `rate()` or `dur()` reads the contracted
+  directions, in a steady state too.
+
+- The jumps of the event sensitivities find a symmetric second-order block that other states separate from the
+  first-order one.
+
 - `method = "liblsodaadj"`: tangent states `rx_as_<state>_<eta>` of a seeded adjoint's model are now moved at the dosing
   records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
   those jumps.  A model with etas in `f()`, `alag()`, `rate()` or `dur()` then needs no dosed copies of its tangents, any
