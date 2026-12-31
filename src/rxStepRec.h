@@ -14,6 +14,7 @@
 #ifndef RX_STEP_REC_H
 #define RX_STEP_REC_H
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 #include <vector>
 #include <cstddef>
@@ -68,6 +69,11 @@ struct rxStepRec {
     bool ok = g.n0 <= g.n1 && t0.size() >= g.n1 && h.size() >= g.n1 && a.size() >= g.n1 * sq;
     return ok && (J.empty() || J.size() >= g.n1 * qq) && (k.empty() || k.size() >= g.n1 * sq);
   }
+  void shrink() {
+    t0.shrink_to_fit(); h.shrink_to_fit(); a.shrink_to_fit(); J.shrink_to_fit(); k.shrink_to_fit();
+    yEnd.shrink_to_fit(); yStart.shrink_to_fit(); sy0.shrink_to_fit(); key.shrink_to_fit(); kEnd.shrink_to_fit();
+    seg.shrink_to_fit();
+  }
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
                 yStart.capacity() + sy0.capacity()) +
@@ -115,6 +121,18 @@ struct rxStepReplay {
   // the subject's reversal took its steps from the record (every call that asked found its segment)
   bool complete() const { return R != nullptr && !failed && miss == 0 && taken > 0; }
 };
+// FNV-1a over the values' bits, continued from h (start at rxHashStart)
+#define rxHashStart 14695981039346656037ULL
+static inline uint64_t rxHashDoubles(uint64_t h, const double *x, size_t n) {
+  for (size_t q = 0; q < n; ++q) {
+    uint64_t b; std::memcpy(&b, &x[q], sizeof(b));
+    h = (h ^ b) * 1099511628211ULL; h ^= h >> 32;
+  }
+  return h;
+}
+// ... of the event data (times, amounts, intervals, event ids of every record) of the solve set up last (rxData.cpp):
+// part of a kept record's key
+extern uint64_t rxAdjDataStamp;
 // the subject's kept record (est's inner solve wrote it, the gradient's solve replays it): null when none may be used
 // or it was made by another method or at another point (key: the parameters, tolerances and sizes of the solve)
 rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n);

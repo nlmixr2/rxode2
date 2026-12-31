@@ -31,10 +31,23 @@ static thread_local rxStepThread *rxTh = NULL;
 static thread_local bool rxRecStash = false;
 static int rxRecNq = 0;   // the adjoint layout's base states (est registers it: rxode2AdjKeepCtl what = 1)
 // The memory the kept records' steps may take together, in KB (rxode2AdjKeepCtl what = 10 sets it, < 0: this default);
-// each subject's record gets an equal share.  A solve that passes its share keeps no record: the reversal solves its
-// intervals.  Not counted: the per-segment states, and each thread's own buffers (the open and the pending record)
+// each subject's slot holds at most an equal share, counting its buffers' capacities (rxKeepFit()).  A solve that
+// passes its share keeps no record: the reversal solves its intervals.  On top of the limit: each thread's own buffers
+// (the open, the pending and the swept record), which rxStepKeptBytes() counts
 #define RX_STEP_KEEP_KB (1 << 20)
 static int rxKeepKb = RX_STEP_KEEP_KB;
+static size_t rxKeepShare() {
+  return std::max<size_t>((size_t)rxKeepKb * 1024 / std::max<size_t>(rxKeepSlots.size(), 1), 1);
+}
+// r into its share of the limit: unused capacity is released, and a record that is still too large is freed (false)
+static bool rxKeepFit(rxStepRec &r) {
+  const size_t share = rxKeepShare();
+  if (r.bytes() <= share) return true;
+  r.shrink();
+  if (r.bytes() <= share) return true;
+  r = rxStepRec();
+  return false;
+}
 static void rxPendToSlot(rxStepThread *t);
 // a thread that ends hands its pending record to the subject's slot and frees its buffers (the thread list is not left
 // with a record per worker ever created); a thread's own object with a destructor: RX_TLS_OBJ, and the destructor reads
@@ -58,13 +71,18 @@ static rxStepThread *rxThread() {
   }
   return rxTh;
 }
-// the thread's pending record goes to its subject's slot (the buffer the slot held comes back: no copy)
+// the thread's pending record goes to its subject's slot (the buffer the slot held comes back: no copy).  One that
+// does not fit replaces the slot's earlier record too
 static void rxPendToSlot(rxStepThread *t) {
   if (t->pendSub >= 0 && t->pendSub < (int)rxKeepSlots.size()) {
     rxStepKeepSlot &K = rxKeepSlots[(size_t)t->pendSub];
     std::lock_guard<std::mutex> lk(rxSlotMu);
     if (t->pendSeq > K.failSeq && (!K.valid.load(std::memory_order_relaxed) || K.seq < t->pendSeq)) {
-      std::swap(K.rec, t->pend); K.seq = t->pendSeq; K.valid.store(true, std::memory_order_release);
+      if (rxKeepFit(t->pend)) {
+        std::swap(K.rec, t->pend); K.seq = t->pendSeq; K.valid.store(true, std::memory_order_release);
+      } else {
+        K.failSeq = t->pendSeq; K.valid.store(false, std::memory_order_release);
+      }
     }
   }
   t->pendSub = -1;
@@ -130,7 +148,7 @@ void rxStepRecKey(void *h, int method, const double *key, int n) {
   rxStepRec *r = (rxStepRec *)h;
   r->method = method;
   // (only a solve that keeps its record is given a key)
-  r->cap = std::max<size_t>((size_t)rxKeepKb * 1024 / std::max<size_t>(rxKeepSlots.size(), 1), 1);
+  r->cap = rxKeepShare();
   rxMemAssign(adjointSweep, r->key, key, key + n);
 }
 // the subject's solve is over: its record stays on the thread (a failed or empty one is dropped)
@@ -168,7 +186,10 @@ static void rxKeepReset(int nsub) {
     t->cur = rxStepRec(); t->pend = rxStepRec(); t->sweep = rxStepRec();
   }
   rxMemResize(adjointSweep, rxKeepSlots, (size_t)std::max(nsub, 0));
-  for (rxStepKeepSlot &K : rxKeepSlots) { K.valid.store(false); K.allow = K.done = false; K.failSeq = 0; }
+  for (rxStepKeepSlot &K : rxKeepSlots) {
+    K.valid.store(false); K.allow = K.done = false; K.failSeq = 0;
+    rxKeepFit(K.rec);   // (more subjects: a smaller share)
+  }
 }
 static void rxKeepDrop(int sub) {
   {
@@ -188,7 +209,10 @@ void rxStepKeepCtl(int what, int sub, const int *lay) {
     if (sub >= 0 && sub < (int)rxKeepSlots.size()) rxKeepSlots[(size_t)sub].allow = lay != NULL;
   }
   else if (what == 4) rxKeepDrop(sub);
-  else if (what == 10) rxKeepKb = sub < 0 ? RX_STEP_KEEP_KB : sub;
+  else if (what == 10) {
+    rxKeepKb = sub < 0 ? RX_STEP_KEEP_KB : sub;
+    for (rxStepKeepSlot &K : rxKeepSlots) if (!rxKeepFit(K.rec)) K.valid.store(false);
+  }
 }
 // 5 kept, 6 bytes, 7 did the last gradient solve replay
 // (5: asked by the thread that ran the solve; 6: the main thread),
@@ -237,6 +261,7 @@ void rxStepKeepSpend(int sub, bool replayed) {
   std::lock_guard<std::mutex> lk(rxSlotMu);   // (a record of the subject still pending on a thread is never published)
   K.failSeq = ++rxSeq;
   K.valid.store(false); K.allow = false; K.done = replayed;
+  rxKeepFit(K.rec);   // (a swept record left the sweep's earlier buffers here)
 }
 rxStepRec *rxStepRecSweep(rxStepRec *r) {
   rxStepThread *t = rxThread();

@@ -155,7 +155,8 @@ struct rk4sReplay {
     const double t = R.t0[k], h = R.h[k], *a = &R.a[at];
     const double err = T.rosenbrock ? tryRos(T, ind, t, h, a, &R.k[at], R.nq, nonAuto, rec->hv)
                                     : tryExplicit(T, ind, t, h, a, R.nq);
-    // (the sum over the record's steps is bounded, not each one: their size was chosen for the states)
+    // (the sum over the record's steps is bounded, not each one: their size was chosen for the states.  A limit per
+    // step next to it was measured: it does not bound the error against solving again, and it loses most records)
     if (!(sum + err <= rxAdjCompTol * (double)R.nStep())) return false;
     sum += err;
     return T.rosenbrock || stable(T, ind, dydt, neq, t, h, a, R.nq);

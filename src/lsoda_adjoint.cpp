@@ -273,24 +273,22 @@ static void lsKeepLoadInd(const lsAux &K, const rx_solving_options *op, rx_solvi
 // values, and how they are interpolated
 static void lsKeyCov(std::vector<double> &key, const rx_solving_options *op, const rx_solving_options_ind *ind) {
   if (!op->do_par_cov || op->ncov <= 0 || ind->cov_ptr == NULL) return;
-  uint64_t h = 14695981039346656037ULL;
-  for (size_t q = 0; q < (size_t)op->ncov * (size_t)ind->n_all_times_orig; ++q) {
-    uint64_t b; std::memcpy(&b, &ind->cov_ptr[q], sizeof(b));
-    h = (h ^ b) * 1099511628211ULL; h ^= h >> 32;
-  }
+  const uint64_t h = rxHashDoubles(rxHashStart, ind->cov_ptr, (size_t)op->ncov * (size_t)ind->n_all_times_orig);
   for (double v : {(double)(h >> 32), (double)(h & 0xffffffffULL), (double)op->is_locf, (double)op->instant_backward})
     key.push_back(v);
   for (int k = 0; k < op->ncov; ++k) key.push_back((double)op->par_cov_interp[k]);
 }
 // what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
-// the initial values, the subject's parameters, its covariates and its effective tolerances (its records and the other
-// rxSolve() options are not compared: they are fixed until the next rxode2AdjKeepCtl(0, ..))
+// the initial values, the subject's parameters, its covariates, its effective tolerances and the event data of the
+// solve (rxAdjDataStamp; the other rxSolve() options are not compared: they are fixed until the next
+// rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
   key.clear();
   for (double v : {(double)std::hash<std::string>()(op->modNamePtr), (double)(op->neq + op->extraCmt),
                    (double)rxEffNeq(ind, op),   // (a narrower pred-model solve under setIndNeqOverride)
-                   op->hmax2, op->HMIN, op->H0, (double)op->MXORDN, (double)op->MXORDS, (double)ind->mixest})
+                   op->hmax2, op->HMIN, op->H0, (double)op->MXORDN, (double)op->MXORDS, (double)ind->mixest,
+                   (double)(rxAdjDataStamp >> 32), (double)(rxAdjDataStamp & 0xffffffffULL)})
     key.push_back(v);
   for (int q = 0; op->inits != NULL && q < op->neq; ++q) key.push_back(op->inits[q]);
   for (int j = 0; j < rx->npars; ++j) {

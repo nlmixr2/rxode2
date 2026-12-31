@@ -228,6 +228,83 @@ rxTest({
       expect_identical(.r$g, .grad(.S, method = paste0(.meth, "s"), hmax = 100)$grad)
     })
   }
+  for (.meth in c("dop853", "ros4")) {
+    test_that(paste0(.meth, ": the records hold no more than the memory limit"), {
+      .ready()
+      .S <- .setup(.models$theo, 3L, stiff = .meth == "ros4", jac = TRUE)
+      .lay <- .Call(
+        `_rxode2_rxAdjLayoutOf`,
+        rxModelVars(.S$m),
+        unname(odeMethodToInt(NULL)[paste0(.meth, "s")]),
+        PACKAGE = "rxode2"
+      )$lay
+      withr::defer({
+        .ctl(10L, -1L)
+        .ctl(1L, 0L, NULL)
+        .ctl(0L, 0L)
+      })
+      .held <- function(kb) {
+        .ctl(0L, 0L)
+        .ctl(0L, 3L)
+        .ctl(1L, 0L, .lay)
+        .ctl(10L, kb)
+        # (twice: the buffers of the first records are reused)
+        .inner(.S, method = .meth, hmax = 100)
+        .inner(.S, method = .meth, hmax = 100)
+        sum(vapply(0:2, function(i) .ctl(6L, i), 0))
+      }
+      .full <- ceiling(.held(-1L) / 1024)
+      .kept <- 0L
+      for (.kb in ceiling(.full * seq(0.5, 1.2, 0.05))) {
+        .by <- .held(.kb)
+        expect_lte(.by, .kb * 1024, label = paste("bytes held at a limit of", .kb, "KB"))
+        .kept <- .kept + sum(vapply(0:2, function(i) .ctl(5L, i), 0L))
+      }
+      expect_gt(.kept, 0L)
+      # a smaller limit releases what the slots hold
+      .held(-1L)
+      .ctl(10L, 3L)
+      expect_lte(sum(vapply(0:2, function(i) .ctl(6L, i), 0)), 3 * 1024)
+    })
+  }
+  for (.meth in c("dop853", "ros4", "liblsoda")) {
+    test_that(paste0(.meth, ": a record made at another infusion rate or amount is not replayed"), {
+      .ready()
+      .mk <- function(rate, amt = 100) {
+        c(.oral, data = .made(function(i) data.frame(time = c(0, 10), amt = amt, rate = rate, evid = 1L)))
+      }
+      .adj <- if (.meth == "liblsoda") "liblsodaadj" else paste0(.meth, "s")
+      .set <- function(s) .setup(s, 3L, stiff = .meth == "ros4", jac = .meth != "liblsoda")
+      .A <- .set(.mk(20))
+      .lay <- .Call(
+        `_rxode2_rxAdjLayoutOf`,
+        rxModelVars(.A$m),
+        unname(odeMethodToInt(NULL)[.adj]),
+        PACKAGE = "rxode2"
+      )$lay
+      withr::defer({
+        .ctl(1L, 0L, NULL)
+        .ctl(4L, -1L)
+      })
+      .others <- list(rate = .mk(25), amt = .mk(20, 90))
+      for (.nm in names(.others)) {
+        # (the same model on both sides: the other data only)
+        .B <- .A
+        .B$ev <- .set(.others[[.nm]])$ev
+        .g <- function() .grad(.B, method = .adj, hmax = 100)$grad
+        .ref <- .g()
+        .ctl(0L, 3L)
+        .ctl(1L, 0L, .lay)
+        .inner(.A, method = .meth, hmax = 100)
+        for (.i in 0:2) {
+          .ctl(3L, .i, 1L)
+        }
+        expect_identical(.g(), .ref, info = .nm)
+        expect_identical(vapply(0:2, function(i) .ctl(7L, i), 0L), rep(0L, 3L), info = .nm)
+        .ctl(1L, 0L, NULL)
+      }
+    })
+  }
   test_that("a record made at other covariate values, or interpolated otherwise, is not replayed", {
     .ready()
     .data <- function(wt) {
