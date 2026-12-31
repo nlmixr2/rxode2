@@ -10,6 +10,11 @@
 // sits in an if/else/while chain that contains a state-dependent line.
 // Iterated to a fixed point, so it is conservative in the direction of
 // keeping the continuous time.
+//
+// A temporary of rxOptExpr() (rx_expr_...) that reads no state is not a
+// statement of its own, but a part of the lines that read it (rxode2#3132):
+// its value keeps the continuous time, and the PK-type lines read a second
+// copy of it, _rxPk_rx_expr_..., computed with the record time.
 
 static inline int pkTimeIdStart(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -78,6 +83,12 @@ static inline int pkTimeHasVar(pkTimeVars *d, const char *s, int len) {
     if ((int)strlen(d->v[i]) == len && !strncmp(d->v[i], s, len)) return 1;
   }
   return 0;
+}
+
+static inline void pkTimeDropVar(pkTimeVars *d, const char *s, int len) {
+  for (int i = d->n; i--;) {
+    if ((int)strlen(d->v[i]) == len && !strncmp(d->v[i], s, len)) d->v[i] = d->v[--d->n];
+  }
 }
 
 static inline void pkTimeAddVar(pkTimeVars *d, const char *s, int len) {
@@ -220,6 +231,21 @@ static inline void pkTimeGroupsFind(pkTimeGroups *g, int n) {
   while (g->nStack > 0) g->last[g->stack[--g->nStack]] = n - 1;
 }
 
+// Is line i the assignment of a temporary of rxOptExpr()?  Its variable is
+// returned in *start and *len.
+static inline int pkTimeTemp(int i, int *start, int *len) {
+  if (sbPm.lType[i] != TASSIGN) return 0;
+  *len = pkTimeLhs(sbPm.line[i], start);
+  return *len > 8 && !strncmp(sbPm.line[i] + *start, "rx_expr_", 8);
+}
+
+// Does the line read one of the variables in d (its own variable not counted)?
+static inline int pkTimeReadsVar(const char *s, pkTimeVars *d) {
+  int start = 0, len = 0, hasT = 0;
+  len = pkTimeLhs(s, &start);
+  return pkTimeLineReadsDep(len > 0 ? s + start + len : s, d, &hasT);
+}
+
 // The state names, as the generated C spells them
 static inline void pkTimeSeedStates(pkTimeVars *d) {
   d->v = NULL;
@@ -278,7 +304,10 @@ static inline int pkTimeLinePass(int n, int *dep, int *hasT, pkTimeVars *d) {
       dep[i] = 1;
       changed = 1;
     }
-    if (dep[i] && pkTimeMarkLhs(i, d)) changed = 1;
+    // a temporary takes no state dependence from the chain it sits in
+    int start = 0, len = 0;
+    if (dep[i] && (!pkTimeTemp(i, &start, &len) || pkTimeReadsVar(sbPm.line[i], d)) &&
+        pkTimeMarkLhs(i, d)) changed = 1;
   }
   return changed;
 }
@@ -306,15 +335,46 @@ static inline int pkTimeGroupPass(pkTimeGroups *g, int *dep) {
   return changed;
 }
 
-// Fill isPk[i] (sbPm.n entries) with 1 when line i is PK-type and reads `t`;
-// returns the number of such lines.
+// The temporaries that read no state but `t`, directly or through another
+// temporary; isTmp[i] marks their lines
+static inline void pkTimeTempsT(int n, pkTimeVars *d, pkTimeVars *tmp, int *isTmp) {
+  for (int i = 0; i < n; ++i) {
+    int start = 0, len = 0, hasT = 0;
+    isTmp[i] = 0;
+    if (!pkTimeTemp(i, &start, &len) || pkTimeReadsVar(sbPm.line[i], d)) continue;
+    pkTimeLineReadsDep(sbPm.line[i], tmp, &hasT);
+    if (!hasT && !pkTimeReadsVar(sbPm.line[i], tmp)) continue;
+    isTmp[i] = 1;
+    pkTimeAddVar(tmp, sbPm.line[i] + start, len);
+  }
+}
+
+// Add the identifiers of the line that are in tmp to need
+static inline void pkTimeNeed(const char *s, pkTimeVars *tmp, pkTimeVars *need) {
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (pkTimeHasVar(tmp, s + k, len)) pkTimeAddVar(need, s + k, len);
+  }
+}
+
+// The temporaries that PK-type lines read, set by pkTimeClassify()
+static pkTimeVars pkTimeCopies;
+
+// Fill isPk[i] (sbPm.n entries) with 1 when line i has a PK-type reading of
+// `t`, and pkTimeCopies; returns the number of such lines.  A marked temporary
+// is written twice (see above).
 static inline int pkTimeClassify(int *isPk) {
   int n = sbPm.n;
+  pkTimeVars *need = &pkTimeCopies;
+  need->v = NULL;
+  need->n = 0;
+  need->nAlloc = 0;
   if (n <= 0) return 0;
   for (int i = 0; i < n; ++i) isPk[i] = 0;
   if (!pkTimeAnyT(n)) return 0;
-  int *dep = (int*)R_alloc(n, sizeof(int));
+  int *dep = (int*)R_alloc(2 * (size_t)n, sizeof(int)); // and isTmp
   int *hasT = (int*)R_alloc(n, sizeof(int));
+  int *isTmp = dep + n;
   for (int i = 0; i < n; ++i) dep[i] = hasT[i] = 0;
   pkTimeGroups g;
   pkTimeGroupsFind(&g, n);
@@ -325,10 +385,24 @@ static inline int pkTimeClassify(int *isPk) {
     changed = pkTimeLinePass(n, dep, hasT, &d);
     changed = pkTimeGroupPass(&g, dep) || changed;
   }
+  pkTimeVars tmp;
+  tmp.v = NULL;
+  tmp.n = 0;
+  tmp.nAlloc = 0;
+  pkTimeTempsT(n, &d, &tmp, isTmp);
   int ret = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!dep[i] && hasT[i] && pkTimeCandidate(sbPm.lType[i])) {
-      isPk[i] = 1;
+  // backwards: a temporary is read after it is assigned
+  for (int i = n; i--;) {
+    if (isTmp[i]) {
+      int start = 0, len = 0;
+      pkTimeTemp(i, &start, &len);
+      isPk[i] = pkTimeHasVar(need, sbPm.line[i] + start, len);
+    } else {
+      isPk[i] = !dep[i] && pkTimeCandidate(sbPm.lType[i]) &&
+        (hasT[i] || pkTimeReadsVar(sbPm.line[i], &tmp));
+    }
+    if (isPk[i]) {
+      pkTimeNeed(sbPm.line[i], &tmp, need);
       ret++;
     }
   }
@@ -351,6 +425,93 @@ static inline int pkTimeDoseT(void) {
   return anyT;
 }
 
+int linCmtReadsAmount(const char *line); // codegen.c
+
+// Does identifier s[0..len) of the generated C move with the clock at a fixed state: the time, the time of the last
+// dose, linCmt(), transit(), a time-to-event value or crossing (not the amount or number of the doses)?  hist: delay()
+// too, whose value moves with the history, not with the clock
+static inline int pkTimeMoves(const char *s, int len, int hist) {
+  static const char *const starts[] = {"_rxDelay", "_tad", "_tafd", "_tlast", "_rxTlS", "_transit",
+                                       "_rxTte", "_rxCross", "linCmt", NULL};
+  if (len == 1 && s[0] == 't') return 1;
+  for (int k = hist ? 0 : 1; starts[k] != NULL; ++k) {
+    int n = (int)strlen(starts[k]);
+    if (len >= n && !strncmp(starts[k], s, n)) return 1;
+  }
+  return 0;
+}
+
+// The variables that move with the clock at the current line
+typedef struct pkTimeClock {
+  pkTimeVars d;
+  int hist;
+  int ode; // a line of the equations moves
+} pkTimeClock;
+
+// Does line s read one of them (the variable it assigns is no read)?
+static inline int pkTimeClockReads(pkTimeClock *k, const char *s) {
+  int pos = 0, len = 0, b, skip = 0;
+  if ((b = pkTimeLhs(s, &pos)) > 0) pos += b;
+  // a linCmt() amount follows its own solution, not the state vector
+  if (linCmtReadsAmount(s + pos)) return 1;
+  while ((b = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (skip > 0) {
+      skip--;
+    } else if (pkTimeMoves(s + b, len, k->hist) || pkTimeHasVar(&k->d, s + b, len)) {
+      return 1;
+    } else if (len >= 8 && !strncmp("_rxDelay", s + b, 8)) {
+      skip = 3; // _rxDelay(_ind, state, t, T): this t is not a read of the model
+    }
+  }
+  return 0;
+}
+
+// Line i, whose value moves also when its block's condition does (cond); sets the variable it assigns.  In a block
+// (inBlock) an assignment may not be reached: the variable keeps what it was.  Returns 1 when anything changed.
+static inline int pkTimeClockLine(pkTimeClock *k, int i, int inBlock, int cond) {
+  const char *s = sbPm.line[i];
+  int start = 0, len, dep = cond || pkTimeClockReads(k, s);
+  // (a model given by matrices has no d/dt() lines: every line counts)
+  if (dep && (sbPm.lType[i] == TDDT || tb.isMexp || tb.matn || tb.matnf)) k->ode = 1;
+  if (dep) return pkTimeMarkLhs(i, &k->d);
+  if (!inBlock && (len = pkTimeLhs(s, &start)) > 0) pkTimeDropVar(&k->d, s + start, len);
+  return 0;
+}
+
+// The if/else/while block in lines a..b, to a fixed point (a loop reads what a later line assigned): all of it moves
+// when a condition in it does
+static inline void pkTimeClockBlock(pkTimeClock *k, int a, int b) {
+  int cond = 0;
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (int i = a; i <= b; ++i) {
+      if (pkTimeClockLine(k, i, 1, cond)) changed = 1;
+      if (!cond && sbPm.lType[i] == TLOGIC && pkTimeClockReads(k, sbPm.line[i])) cond = changed = 1;
+    }
+  }
+}
+
+// 1 when a d/dt() line reads something that moves with the clock (pkTimeMoves()), directly or through the variables it
+// reads; what only an output line or a dosing modifier reads does not count
+static inline int pkTimeDdt(int hist) {
+  int n = sbPm.n;
+  if (n <= 0) return 0;
+  pkTimeGroups g;
+  pkTimeGroupsFind(&g, n);
+  pkTimeClock k = {{NULL, 0, 0}, hist, 0};
+  for (int i = 0; i < n && !k.ode; ++i) {
+    int end = -1;
+    for (int j = 0; j < g.n; ++j) if (g.first[j] == i && g.last[j] > end) end = g.last[j];
+    if (end < 0) {
+      pkTimeClockLine(&k, i, 0, 0);
+    } else {
+      pkTimeClockBlock(&k, i, end);
+      i = end;
+    }
+  }
+  return k.ode;
+}
+
 // Append `line`, reading the identifier `t` as `_tPK`.
 static inline void pkTimeAppendLine(sbuf *out, const char *line) {
   int k = 0;
@@ -365,6 +526,8 @@ static inline void pkTimeAppendLine(sbuf *out, const char *line) {
       if (j - k == 1 && line[k] == 't') {
         sAppendN(out, "_tPK", 4);
       } else {
+        // and a temporary as its record-time copy
+        if (pkTimeHasVar(&pkTimeCopies, line + k, j - k)) sAppendN(out, "_rxPk_", 6);
         sAppendN(out, line + k, j - k);
       }
       k = j;

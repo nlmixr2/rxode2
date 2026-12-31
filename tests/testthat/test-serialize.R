@@ -548,20 +548,33 @@ rxTest({
     })
     lagTheta <- c(tcl = log(4), tv = log(20), tka = log(1.1), eta_lag = 0.1)
     # doses BOTH the lagged depot and the unlagged central -- a mixed-delay
-    # regimen, which must be refused (NA) on the replay just as on the solve
+    # regimen: rxode2lincmt either refuses its lag derivative (NA) or serves it
     lagEv <- et(amt = 100, cmt = "depot") |>
       et(amt = 50, cmt = "central", time = 0) |>
       et(seq(0.1, 24, 0.5))
     lagRef <- rxSolve(lagMod, lagTheta, lagEv)
     lagFile <- tempfile(fileext = ".rxbin")
     rxSolve(lagMod, lagTheta, lagEv, serializeFile = lagFile)
+    lagOde <- rxode2({
+    cl <- exp(tcl); v <- exp(tv); ka <- exp(tka); lag <- 2 * exp(eta_lag)
+    alag(depot) <- lag
+    d / dt(depot) <- -ka * depot
+    d / dt(central) <- ka * depot - cl / v * central
+    cp <- central / v
+  })
 
     test_that("C-state replay keeps the linCmt() modeled-alag mask", {
-      expect_true(all(is.na(lagRef$dcp))) # the behavior being preserved
-      expect_equal(
-        as.data.frame(cStateSolve(lagMod, .rxReadStateBundle(lagFile), params = lagTheta)),
-        as.data.frame(lagRef)
-      )
+      .replay <- as.data.frame(cStateSolve(lagMod, .rxReadStateBundle(lagFile), params = lagTheta))
+      expect_equal(.replay, as.data.frame(lagRef))
+      # a served lag derivative is dcp/deta_lag of the ODE model
+      if (!all(is.na(lagRef$dcp))) {
+        .cp <- function(h) {
+          rxSolve(lagOde, lagTheta + c(0, 0, 0, h), lagEv, atol = 1e-12, rtol = 1e-12)$cp
+        }
+        .dcp <- (.cp(1e-5) - .cp(-1e-5)) / 2e-5
+        expect_equal(.replay$cp, .cp(0), tolerance = 1e-6)
+        expect_equal(.replay$dcp, .dcp, tolerance = 1e-6)
+      }
     })
 
     # ind->pkSkip (rxode2#1429): addl repeats must not end a nocb interval

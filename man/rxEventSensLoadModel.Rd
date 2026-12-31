@@ -10,8 +10,9 @@ rxEventSensLoadModel(model)
 \item{model}{A built jump-sensitivity model (carrying \code{eventSensInfo}).}
 }
 \value{
-invisibly \code{TRUE} when the jumps were activated, \code{FALSE} otherwise
-(fd model / no sensitivities).
+invisibly \code{TRUE} when the runtime was bound to \code{model}: its jumps, or
+for an fd model the resets of its sensitivities at replace, multiply and
+turn-off records; \code{FALSE} otherwise (no sensitivities).
 }
 \description{
 For downstream packages (e.g. nlmixr2est's FOCEi) that solve a sensitivity

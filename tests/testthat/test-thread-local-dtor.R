@@ -26,6 +26,7 @@ rxTest({
       "_esLagHistT",
       "ssWindowT",
       "rxAdjArenaState",
+      "rxLcAdjCb_t", # a function pointer
       "lsAdjLimCache",
       "rxCovCacheT",
       "rx_fn_pointers",
