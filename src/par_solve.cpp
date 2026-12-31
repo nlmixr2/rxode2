@@ -5839,7 +5839,7 @@ extern "C" void handleSSinf8(int *neq,
 // is then that of a constant rate, but its event sensitivities are not.
 static inline bool ssFullIiStopMoves(rx_solving_options_ind *ind) {
   if (!_esOn() || _rxEsNParam <= 0) return false;
-  if (ind->whI == EVIDF_INF_RATE) return dF != NULL && (ind->rx->needSort & needSortF);
+  if (ind->whI == EVIDF_INF_RATE) return dFEs != NULL && (ind->rx->needSort & needSortF);
   return ind->whI == EVIDF_MODEL_RATE_ON || ind->whI == EVIDF_MODEL_DUR_ON;
 }
 
