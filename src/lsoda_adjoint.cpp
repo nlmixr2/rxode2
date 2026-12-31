@@ -2120,8 +2120,9 @@ static void lsAdjFullSets(const X &xk, int nSet, std::vector<int> &aOf, std::vec
   std::vector<int> bl(nBk, 0);
   for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb)
     if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
-  aOf.resize((size_t)nSet * nBk); lev.resize(aOf.size());
-  def.assign(aOf.size(), std::vector<char>(n, 1));
+  rxMemResize(adjointSweep, aOf, (size_t)nSet * nBk);
+  rxMemResize(adjointSweep, lev, aOf.size());
+  rxMemAssign(adjointSweep, def, aOf.size(), std::vector<char>(n, 1));
   for (size_t q = 0; q < aOf.size(); ++q) {
     const int b = (int)(q % nBk);
     aOf[q] = (int)q; lev[q] = bl[b];
@@ -2145,9 +2146,9 @@ static void lsSsPeriodFill(rxAdjSsPeriod &pm, const std::vector<int> &aOf, int n
     const int nk = std::min(nSet, D - j0);
     auto at = [&](int k, int b) { return (size_t)aOf[(size_t)k * nBk + b] * n; };
     std::fill(e.begin(), e.end(), 0.0);
-    mq.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    rxMemAssign(adjointSweep, mq, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
     for (int k = 0; k < nk; ++k) if (st[j0 + k] >= 0) e[at(k, (j0 + k) / n) + (j0 + k) % n] = 1.0;
-    end.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    rxMemAssign(adjointSweep, end, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
     reverse(e.data(), mq, end);
     for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
     for (int k = 0; k < nk; ++k) {
