@@ -70,6 +70,18 @@
 
 ## New features
 
+- A power with a positive base and a fractional exponent, such as `cp^gamma` or
+  `(WT/70)^0.75`, calls the C library's `pow()` directly in a generated model
+  instead of going through R's `R_pow()`.  Results are bitwise the same.  The
+  right-hand side of a sigmoid effect model takes about a fifth less time.
+  Windows is unchanged.
+
+- The values a model computes once per subject are checked per call against the
+  time-varying covariates only, instead of testing every parameter those values
+  read.  Results are bitwise the same.  The right-hand side of a model with 30
+  parameters and time-varying covariates takes about a fifth less time; a model
+  with few parameters is about unchanged.
+
 - `rxSolve()` warns once when a supplied value and an assignment of the same
   variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
   assigned twice, `WT` keeps its value from record to record, like the maximum

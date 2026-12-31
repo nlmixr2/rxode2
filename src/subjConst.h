@@ -362,7 +362,8 @@ static inline int scCovKeyEnabled(void) {
 // The per-thread layout of the classified model's doubles: nKey leaf parameter
 // values, nKey flags (1 = a step-interpolated time-varying covariate compared
 // per call, -1 = one that changes every call, 0 = holds for the subject), one
-// ok flag per candidate unit, and the cached values.  The subject id and the
+// ok flag per candidate unit, the cached values, and the list of the keys
+// compared per call (up to nKey).  The subject id and the
 // count of compared covariates are its int header, in gon.
 static inline void scLayout(int *nKey, int *nCand, int *nVal) {
   nKey[0] = nCand[0] = nVal[0] = 0;
@@ -393,7 +394,7 @@ static inline int scSubjSize(void) {
   if (nCand == 0) return 0;
   // the subject and key count are the int header (RX_SC_IHEAD, in gon); the
   // first double is the owner tag of the block (codegenSubjConst.h)
-  return 2 * nKey + nCand + nVal + 1;
+  return 3 * nKey + nCand + nVal + 1;
 }
 
 #endif // __SUBJCONST_H__
