@@ -4458,6 +4458,18 @@ static void rxDelaySSSolve(int *neq, double *yp, double xp, double xout,
                            rx_solving_options *op, rx_solving_options_ind *ind,
                            int eff, void *ctx);
 
+// Whether the individual's (possibly overridden) state count is pure linCmt().
+// The carry states come last, so in a pure linCmt() model an override that
+// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
+// a carrying gradient model); sent to the ODE branch its neqOde is negative.
+static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  const int linStates = op->numLinSens + op->numLin;
+  if (op->neq != linStates + op->numLinCarry) return false;
+  const int eff = rxEffNeq(ind, op);
+  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
+}
+
 // A pushed (evid_()) dose has no values of its own: the ones at its time are
 // read once and kept for the whole cycle
 struct ssRecCovScope {
@@ -4504,7 +4516,9 @@ static inline void solveWith1Pt(int *neq,
   // sized for op->neq, only stepping uses the smaller stride.
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
-  if (neqOde == 0 && eff > 0) {
+  // neqOde is below 0 for a pure linCmt() model whose override drops the carry
+  // states: no ODEs, and ind_linCmt() brings no solver context
+  if (eff > 0 && (neqOde == 0 || indIsPureLinCmt(ind, op))) {
     if (!isSameTime(xout, xp)) {
       preSolve(op, ind, xp, xout, yp);
       linSolve(neq, ind, yp, &xp, xout);
@@ -7349,9 +7363,11 @@ void handleSS(int *neq,
       dropHistoryDoses(ind);
     }
     ind->cacheME=0;
-    // Reset LHS to NA
+    // The calculated variables keep the previous record's values: lag() of one
+    // reads them at this record, in the solve as in the output.  The hidden
+    // evid 9 record at time 0 is not in the output, so its values are dropped.
     ind->inLhs = 0;
-    for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
+    if (*i > 0 && getEvid(ind, ind->ix[*i - 1]) == 9) rxLhsIni(ind, op);
     double yDosed = ind->cmt < neq[0] ? yp[ind->cmt] : 0.0;
     // whether yp lacks a bolus's first dose: handle_evid() does not give a lagged
     // modeled start (its dur() is 0 here), and the reset below erases one
@@ -12554,18 +12570,6 @@ void setupLinH(rx_solve *rx, int solveid,
   }
   ind->linCmtH = NA_REAL;
   ind->linCmtHparIndex = -3;
-}
-
-// Whether the individual's (possibly overridden) state count is pure linCmt().
-// The carry states come last, so in a pure linCmt() model an override that
-// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
-// a carrying gradient model); sent to the ODE branch its neqOde is negative.
-static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
-                                   rx_solving_options *op) {
-  const int linStates = op->numLinSens + op->numLin;
-  if (op->neq != linStates + op->numLinCarry) return false;
-  const int eff = rxEffNeq(ind, op);
-  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
 }
 
 // This is used by focei to optimize per individual

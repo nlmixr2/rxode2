@@ -1293,6 +1293,14 @@
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
 
+- `lag()` and the other backward reads of a calculated variable are right in `d/dt()` after a steady-state dose.
+  Solving the steady state cleared the calculated variables, so during the solve the dose's record read a missing
+  previous value (0 with `lag0()`), while the output columns showed the right one.  The steady state itself is now
+  solved with the previous record's values too.
+
+- A `linCmt()` model solved beside a model with covariate-carry states (nlmixr2est's `est = "nlm"` and the other
+  nlm-family methods with a covariate) no longer crashes R at a steady-state dose.
+
 - Event sensitivities with a modeled lag time: an infusion, `replace` or `multiply` record that switches a
   compartment back on now has the sensitivity of the right-hand side that starts with it, at the state the
   compartment has (drug flowing into it, a nonzero `inits=` value that other compartments read), at first,
