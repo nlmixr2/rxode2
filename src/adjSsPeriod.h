@@ -34,7 +34,8 @@ struct rxAdjSsPeriod {
   }
   // to[0 .. m - 1] += w times the sums lo .. lo + m - 1 of every row (w[k] != 0 only where the row is made)
   void sums(const double *w, int lo, int m, double *to) const {
-    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < m; ++p) to[p] += w[k] * B[(size_t)k * nMu + lo + p];
+    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < m; ++p)
+      to[p] += w[k] * B[(size_t)k * nMu + lo + p];
   }
   // the series w = sum_j (M^T)^j nu, its sums w B into mu; settled(nu) after each period: 1 the costate is gone, -1 it
   // stays or decays too slowly, 0 neither yet.  The last answer is returned (0: not within maxPer periods)

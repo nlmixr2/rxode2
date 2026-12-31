@@ -2112,6 +2112,85 @@ static size_t lsSsRecAt(const std::vector<int> &snapRec, bool is2, double t, int
     if (snapRec[q] >= 0 && _lsSsAll[q].ss2 == is2 && fabs(_lsSsAll[q].t - t) < 1e-8) r = (size_t)snapRec[q];
   return r;
 }
+// The period of a steady state as a matrix on one set's states (its blocks of n; st: their base states, -1: none).
+// The period is linear in the costate and the same for every set, so it is transposed once from each unit costate:
+// nSet of them in a pass, each in a set of its own of the plan with every vector (aOf: the vector of (set, block), of
+// nT entries).  reverse(e, mq): the period transposed on e, its sums added to mq (nSet rows, then nSet for F_p's)
+template <class Rev>
+static void lsSsPeriodFill(rxAdjSsPeriod &pm, const std::vector<int> &aOf, int nT, const std::vector<int> &st, int nSet,
+                           int n, int nMu, Rev reverse) {
+  const int D = (int)st.size(), nBk = D / n;
+  pm.n = D; pm.nMu = 2 * nMu;
+  std::vector<double> e(nT), image(D), sums((size_t)2 * nMu);
+  std::vector<std::vector<double> > mq;
+  for (int j0 = 0; j0 < D; j0 += nSet) {
+    const int nk = std::min(nSet, D - j0);
+    auto at = [&](int k, int b) { return (size_t)aOf[(size_t)k * nBk + b] * n; };
+    std::fill(e.begin(), e.end(), 0.0);
+    mq.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    for (int k = 0; k < nk; ++k) if (st[j0 + k] >= 0) e[at(k, (j0 + k) / n) + (j0 + k) % n] = 1.0;
+    reverse(e.data(), mq);
+    for (int k = 0; k < nk; ++k) {
+      for (int b = 0; b < nBk; ++b) std::copy_n(&e[at(k, b)], n, &image[(size_t)b * n]);
+      std::copy(mq[k].begin(), mq[k].end(), sums.begin());
+      std::copy(mq[nSet + k].begin(), mq[nSet + k].end(), sums.begin() + nMu);
+      pm.put(j0 + k, image.data(), sums.data());
+    }
+  }
+}
+
+// nu := M^T nu on the vectors of the plan P, a vector that several sets share once; val(v, k, c): set k's value of base
+// state c in the vectors v
+template <class Plan, class Val>
+static void lsSsPeriodStep(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n,
+                           Val val, double *nu) {
+  const int D = (int)st.size(), nBk = D / n;
+  std::vector<double> next(P.T, 0.0), out(D);
+  std::vector<char> done(P.m, 0);
+  for (int k = 0; k < nSet; ++k) {
+    std::fill(out.begin(), out.end(), 0.0);
+    for (int j = 0; j < D; ++j) {
+      const double z = st[j] >= 0 ? val(nu, k, st[j]) : 0.0;
+      if (z != 0.0) pm.mul(j, z, out.data());
+    }
+    for (int b = 0; b < nBk; ++b) {
+      const int a = P.aOf[(size_t)k * nBk + b];
+      if (a < 0 || done[a]) continue;
+      done[a] = 1;
+      std::copy_n(&out[(size_t)b * n], n, &next[(size_t)a * n]);
+    }
+  }
+  if (P.maskOn) for (int c = 0; c < P.T; ++c) next[c] *= P.mask[c];
+  std::copy(next.begin(), next.end(), nu);
+}
+
+// sum_j (M^T)^j nu over the periods, its parameter sums into muS, with the same end as the loop over the period's steps.
+// > 0: the costate is gone
+template <class Plan, class Val>
+static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n, int nMu,
+                            int maxPer, Val val, double *nu, std::vector<std::vector<double> > &muS) {
+  const int D = (int)st.size();
+  std::vector<double> w(P.T, 0.0), z(D);
+  rk4sSsSettle settle;
+  int end = 0;
+  for (int j = 0; j < maxPer && end == 0; ++j) {
+    for (int c = 0; c < P.T; ++c) w[c] += nu[c];
+    lsSsPeriodStep(pm, P, st, nSet, n, val, nu);
+    end = settle.next(nu, P.T);
+  }
+  for (int k = 0; k < nSet; ++k) {
+    for (int j = 0; j < D; ++j) z[j] = st[j] >= 0 ? val(w.data(), k, st[j]) : 0.0;
+    pm.sums(z.data(), 0, nMu, muS[k].data());
+    if (k >= P.vN) pm.sums(z.data(), nMu, nMu, muS[k].data());
+  }
+  for (int l = 0; P.vN > 0 && l < (int)P.vA.size(); ++l) if (P.vA[l] >= 0) {
+    std::fill(z.begin(), z.end(), 0.0);
+    std::copy_n(&w[(size_t)P.vA[l] * n], n, z.begin());
+    pm.sums(z.data(), nMu, nMu, muS[nSet + l].data());
+  }
+  return end;
+}
+
 // the continuous-infusion steady state's term -J^{-T} (false: singular J)
 template <class SP, class XK>
 static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *y, int nBase, size_t nKeep) {
@@ -3606,9 +3685,14 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       // every set with every block, nothing shared
       auto fullPlan = [&](XPlan &P) {
         std::vector<int> aOf((size_t)nSet * nBk), lev((size_t)nSet * nBk, 0), bl(nBk, 0), perm;
-        for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb) if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
+        for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb)
+          if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
         std::vector<std::vector<char> > def((size_t)nSet * nBk, std::vector<char>(n, 1));
-        for (int k = 0; k < nSet; ++k) for (int b = 0; b < nBk; ++b) { aOf[(size_t)k * nBk + b] = k * nBk + b; lev[(size_t)k * nBk + b] = bl[b]; for (int i = 0; i < n; ++i) def[(size_t)k * nBk + b][i] = xk.st[(size_t)b * n + i] >= 0; }
+        for (int k = 0; k < nSet; ++k) for (int b = 0; b < nBk; ++b) {
+          const size_t q = (size_t)k * nBk + b;
+          aOf[q] = (int)q; lev[q] = bl[b];
+          for (int i = 0; i < n; ++i) def[q][i] = xk.st[(size_t)b * n + i] >= 0;
+        }
         mkPlan(P, aOf, lev, def, perm);
       };
       // set k's value on base state c in the vectors V (0 where the set has no vector there)
@@ -4092,78 +4176,21 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           if (c >= 0 && cur[c] && nu[at] != 0.0) { before[at] = nu[at]; nu[at] = 0.0; }
         }
       };
-      // The period of R transposed once (R.pm).  It is linear in the costate and the same for every set: unit costates
-      // of the states of one set, nSet of them in a pass, each in a set of its own.  The sums with the model block's F_p
-      // apart: a set whose model states are combinations (P.vN) has those in rows of its block vectors
+      // The period of R transposed once (lsSsPeriodFill).  Its sums with the model block's F_p go to rows apart: a set
+      // whose model states are combinations (P.vN) has those in rows of its block vectors
       auto ssMatInit = [&](lsSsRecord &R) {
         if (!R.pm.have.empty()) return;
         XPlan U;
         fullPlan(U);
         for (XQ &q : U.qd) if (q.e0 == xk.fp.data()) q.k += nSet;
-        const int D = nBk * n;
-        R.pm.n = D; R.pm.nMu = 2 * nMu;
-        std::vector<double> e(U.T), image(D), sums((size_t)2 * nMu);
-        std::vector<std::vector<double> > mq, end;
-        for (int j0 = 0; j0 < D; j0 += nSet) {
-          const int nk = std::min(nSet, D - j0);
-          e.assign(U.T, 0.0);
-          mq.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
-          end.assign(muS.size(), std::vector<double>(nMu, 0.0));
-          for (int k = 0; k < nk; ++k)
-            if (xk.st[j0 + k] >= 0) e[(size_t)U.aOf[(size_t)k * nBk + (j0 + k) / n] * n + (j0 + k) % n] = 1.0;
+        lsSsPeriodFill(R.pm, U.aOf, U.T, xk.st, nSet, n, nMu, [&](double *e, std::vector<std::vector<double> > &mq) {
+          std::vector<std::vector<double> > end(muS.size(), std::vector<double>(nMu, 0.0));
           jl.perClear(R.per, nSet);
-          ssBack(U, R, e.data(), &mq);
+          ssBack(U, R, e, &mq);
           muS.swap(end); ssEnd(R); muS.swap(end);   // (the sums of its infusions)
-          for (int k = 0; k < nk; ++k) {
-            for (int b = 0; b < nBk; ++b) std::copy_n(&e[(size_t)U.aOf[(size_t)k * nBk + b] * n], n, &image[(size_t)b * n]);
-            for (int p = 0; p < nMu; ++p) { sums[p] = mq[k][p] + end[k][p]; sums[(size_t)nMu + p] = mq[nSet + k][p]; }
-            R.pm.put(j0 + k, image.data(), sums.data());
-          }
-        }
+          for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
+        });
         jl.perClear(R.per, nSet);
-      };
-      // sum_j (M^T)^j nu over the periods with R.pm, and its parameter sums into muS: the loop over ssBack() as
-      // products, with the same end.  > 0: the costate is gone
-      auto ssSeries = [&](const XPlan &P, lsSsRecord &R, double *nu) {
-        const int D = nBk * n, T = P.T;
-        std::vector<std::pair<int, int> > own(P.m, std::make_pair(-1, -1));   // a (set, block) of each vector
-        for (int k = 0; k < nSet; ++k) for (int b = 0; b < nBk; ++b) {
-          const int a = P.aOf[(size_t)k * nBk + b];
-          if (a >= 0 && own[a].first < 0) own[a] = std::make_pair(k, b);
-        }
-        std::vector<double> w(T, 0.0), next(T), z(D), out(D);
-        auto gather = [&](const double *V, int k) {
-          for (int j = 0; j < D; ++j) z[j] = xk.st[j] >= 0 ? valZ(P, V, k, xk.st[j]) : 0.0;
-        };
-        rk4sSsSettle settle;
-        int st = 0;
-        for (int git = 0; git < R.ic.maxGeo && st == 0; ++git) {
-          for (int c = 0; c < T; ++c) w[c] += nu[c];
-          std::fill(next.begin(), next.end(), 0.0);
-          for (int k = 0; k < nSet; ++k) {
-            gather(nu, k);
-            std::fill(out.begin(), out.end(), 0.0);
-            for (int j = 0; j < D; ++j) if (z[j] != 0.0) R.pm.mul(j, z[j], out.data());
-            for (int b = 0; b < nBk; ++b) {
-              const int a = P.aOf[(size_t)k * nBk + b];
-              if (a >= 0 && own[a] == std::make_pair(k, b)) std::copy_n(&out[(size_t)b * n], n, &next[(size_t)a * n]);
-            }
-          }
-          if (P.maskOn) for (int c = 0; c < T; ++c) next[c] *= P.mask[c];
-          std::copy(next.begin(), next.end(), nu);
-          st = settle.next(nu, T);
-        }
-        for (int k = 0; k < nSet; ++k) {
-          gather(w.data(), k);
-          R.pm.sums(z.data(), 0, nMu, muS[k].data());
-          if (k >= P.vN) R.pm.sums(z.data(), nMu, nMu, muS[k].data());
-        }
-        for (int l = 0; P.vN > 0 && l < (int)P.vA.size(); ++l) if (P.vA[l] >= 0) {
-          std::fill(z.begin(), z.end(), 0.0);
-          std::copy_n(&w[(size_t)P.vA[l] * n], n, z.begin());
-          R.pm.sums(z.data(), nMu, nMu, muS[nSet + l].data());
-        }
-        return st;
       };
       auto ssIcX = [&](const XPlan &P, const double *V0, bool rows, double tSs, bool is2, double *before = NULL,
                        int rec = -1, lsSsRecord *R0 = NULL) {
@@ -4201,7 +4228,10 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           std::copy(V.begin(), V.end(), nu);
           ssOpen(P, R, nu);
           rk4sSsSettle settle;
-          if (mat) st = ssSeries(P, R, nu);
+          if (mat) {
+            auto val = [&](const double *v, int k, int c) { return valZ(P, v, k, c); };
+            st = lsSsPeriodSeries(R.pm, P, xk.st, nSet, n, nMu, R.ic.maxGeo, val, nu, muS);
+          }
           for (int git = 0; sum && !mat && git < R.ic.maxGeo && st == 0; ++git) {
             ssBack(P, R, nu, &muS);
             st = settle.next(nu, T);
