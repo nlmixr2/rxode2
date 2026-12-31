@@ -765,6 +765,8 @@
 #' @param events an rxode2 event table (to mirror the state-j doses onto the
 #'   sensitivity compartments).
 #' @param jumpMap the jump map from `.rxDelaySensJumpMap()` (`$jumpMap`).
+#' @param addlDropSs as in [rxSolve()]: the `addl` repeats of a steady-state
+#'   dose are plain doses.
 #' @param st ODE state names (`$st` from `.rxDelaySensJumpMap()`), for numeric-cmt
 #'   resolution.
 #' @return `.rxDelaySensJumpMap()`: list with `alagf`, `jumpMap`, and `st`, or
@@ -901,7 +903,7 @@
 #' @rdname dot-rxDelaySensJumpMap
 #' @export
 #' @keywords internal
-.rxDelaySensJumpEvents <- function(jumpMap, st, events) {
+.rxDelaySensJumpEvents <- function(jumpMap, st, events, addlDropSs = TRUE) {
   if (is.null(jumpMap) || length(jumpMap) == 0L || isTRUE(attr(st, "doseHistory"))) {
     return(events)
   }
@@ -966,7 +968,8 @@
   }
   .cmtN[.cmtN %in% "(default)"] <- if (.lin) NA_character_ else st[1L]
   # an ss bolus's jumps are applied by its steady-state cycles (C, #2403); only
-  # its addl repeats are mirrored, from the first repeat on
+  # its addl repeats are mirrored, from the first repeat on (with
+  # addlDropSs = FALSE they are steady-state doses too)
   .ss <- .num("ss", 0)
   .ss[is.na(.ss)] <- 0
   .ssBolus <- .ss > 0
@@ -981,7 +984,7 @@
       .row <- .ev[.r, , drop = FALSE]
       .row[[.cmtCol]] <- .jm$sensCmt
       if (.ssBolus[.r]) {
-        if (.addl[.r] < 1) {
+        if (.addl[.r] < 1 || !addlDropSs) {
           next
         }
         .row[[.nm("time")]] <- .row[[.nm("time")]] + .num("ii", 0)[.r]

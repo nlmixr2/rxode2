@@ -119,6 +119,60 @@ rxTest({
     .s <- as.data.frame(rxSolve(.m3, .ev, params = .p2, atol = 1e-10, rtol = 1e-10))
     expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .ref[, "tau"])) / max(abs(.ref[, "tau"])), 1e-5, label = "alag")
   })
+
+  test_that("steady-state delay() jumps: rounding, delay() in the jump, evid = 4, addlDropSs, nested solves (#2403)", {
+    .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b"
+    .p <- c(k = 0.5, kb = 0.3, tau = 1.2)
+    .tt <- c(0.3, 0.7, 1.4, 2.3, 3.1, 4.4, 5.5, 6.6, 8.3, 9.1, 10.5, 13.4)
+    .chk <- function(label, txt, ev, p, ..., sens = names(p)) {
+      .m0 <- rxode2(txt)
+      .g <- function(d) {
+        p["tau"] <- p["tau"] + d
+        rxSolve(.m0, ev, params = p, atol = 1e-13, rtol = 1e-13, method = "dop853", ...)$b
+      }
+      .fd <- (.g(1e-4) - .g(-1e-4)) / 2e-4
+      .s <- as.data.frame(rxSolve(rxode2(txt, calcSens = sens), ev, params = p, atol = 1e-10, rtol = 1e-10, ...))
+      expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .fd)) / max(abs(.fd)), 1e-5, label = label)
+    }
+    # t0 + tau - t0 is not a multiple of ii in floating point
+    .pii <- c(k = 0.5, kb = 0.3, tau = 1.3)
+    .ev <- et(amt = 10, cmt = "a", time = 10, ss = 1, ii = 1.3) |> et(10 + c(0.2, 0.5, 1.1, 1.5))
+    .chk("tau = ii at t0 = 10", .txt, .ev, .pii)
+    .pii["tau"] <- 0.6
+    .ev <- et(amt = 10, cmt = "a", time = 7, ss = 1, ii = 0.3) |> et(7 + c(0.1, 0.2, 0.5, 1.1))
+    .chk("tau = 2 ii at t0 = 7", .txt, .ev, .pii, ssAtol = 1e-10, ssRtol = 1e-10, maxSS = 5000)
+    .txtC <- paste0(
+      "d/dt(a) <- -k*a\nd/dt(c) <- 0.5 - kc*c\n",
+      "d/dt(b) <- k*delay(a, tau)*(1 + delay(c, tau2)) - kb*b"
+    )
+    .ss <- function(...) et(amt = 10, cmt = "a", ss = 1, ii = 4, ...)
+    .pC <- c(k = 0.5, kc = 0.2, kb = 0.3, tau = 1.2, tau2 = 1.5)
+    .chk("delay() in the jump", .txtC, .ss() |> et(.tt), .pC, sens = "tau")
+    .chk("delay() in the jump, alag", paste0(.txtC, "\nalag(a) <- 0.7"), .ss() |> et(.tt), .pC, sens = "tau")
+    .chk("evid = 4", .txt, .ss(evid = 4, addl = 2) |> et(.tt), .p)
+    .ev <- et(amt = 10, cmt = "a", time = 1, ss = 2, ii = 4, addl = 2) |> et(.tt)
+    .chk("ss = 2 addlDropSs = FALSE", .txt, .ev, .p, addlDropSs = FALSE)
+    .chk("ss = 2 addlDropSs = TRUE", .txt, .ev, .p, addlDropSs = TRUE)
+    # subjects of one parallel solve keep their own jumps
+    .m <- rxode2(.txt, calcSens = names(.p))
+    .tau <- c(1.2, 5.3, 4, 2.7)
+    .pars <- data.frame(k = 0.5, kb = 0.3, tau = .tau)
+    .all <- as.data.frame(rxSolve(.m, .ss() |> et(.tt), params = .pars, cores = 2L))
+    for (.i in seq_along(.tau)) {
+      .one <- as.data.frame(rxSolve(.m, .ss() |> et(.tt), params = c(k = 0.5, kb = 0.3, tau = .tau[.i])))
+      expect_equal(.all$rx__sens_b_BY_tau__[.all$sim.id == .i], .one$rx__sens_b_BY_tau__, tolerance = 1e-10)
+    }
+    # an infinite delay is refused by the solver, with no endless push of its jumps
+    expect_error(rxSolve(.m, .ss() |> et(.tt), params = c(k = 0.5, kb = 0.3, tau = Inf)))
+    # the pairs of an outer solve do not reach a nested solve of another model, and are kept for the outer
+    .m1 <- rxode2("d/dt(x) <- -0.1*x")
+    .ev1 <- et(amt = 10, ss = 1, ii = 4) |> et(0:4)
+    .ref <- rxSolve(.m1, .ev1)$x
+    .prev <- .rxSetDelaySensJumpSS(list(list(stateJ = "x", sensCmt = "z")), c("x", "y", "z"))
+    on.exit(.rxRestoreDelaySensJumpSS(.prev), add = TRUE)
+    expect_equal(rxSolve(.m1, .ev1)$x, .ref)
+    expect_equal(.rxDelaySensJumpSSEnv$pairs, list(0L, 2L))
+  })
 })
 
 rxTest({
