@@ -44,10 +44,12 @@ static int rxOdeintDenseSegment(DenseStepper &dense_stepper, System &sys,
         int raw = ind->ix[obs];
         double t_obs = ind->timeThread[raw];
         if ((fwd && t_obs > t_cur + 1e-8) || (!fwd && t_obs < t_cur - 1e-8)) break;
-        // one before the segment was filled by an earlier one (the segment
-        // before a pushed dose), as dop853's dense output skips it
+        // around a pushed dose the outputs after the segment are left to the
+        // next one (the last step overshoots xout) and those before it were
+        // filled by the last one
+        if ((fwd ? t_obs > xout : t_obs < xout) && !isSameTimeDop(t_obs, xout)) break;
         if (!isObs(getEvid(ind, raw)) ||
-            (fwd && t_obs < xp - 1e-8) || (!fwd && t_obs > xp + 1e-8)) { obs++; continue; }
+            ((fwd ? t_obs < xp : t_obs > xp) && !isSameTimeDop(t_obs, xp))) { obs++; continue; }
         _growSolveIfNeeded(ind, op, obs, (obs + 1 != ind->n_all_times));
         double *slot = getSolve(obs);
         dense_stepper.calc_state(t_obs, state);
