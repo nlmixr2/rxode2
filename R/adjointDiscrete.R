@@ -739,22 +739,31 @@
     rxode2::rxFromSE(.d)
   }
   # the right-hand sides are written once for all states, their common sub-expressions as temporaries
-  # (`rx_adjsh_<k>__`, ahead of the lines)
-  .odeSh <- .rxSeShare(
-    lapply(.st, function(i) {
-      .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
-      if (inherits(.d, "Basic")) {
-        .d
-      } else if (is.numeric(.d) && length(.d) == 1L) {
-        # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
-        symengine::S(.d)
-      } else {
-        symengine::S(0)
-      }
-    }),
-    "rx_adjsh_"
-  )
-  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeSh$text)
+  # (`rx_adjsh_<k>__`, ahead of the lines); a model time among the equations starts a new group, as the equations
+  # after it read its new value
+  .odeSe <- lapply(.st, function(i) {
+    .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
+    if (inherits(.d, "Basic")) {
+      .d
+    } else if (is.numeric(.d) && length(.d) == 1L) {
+      # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
+      symengine::S(.d)
+    } else {
+      symengine::S(0)
+    }
+  })
+  .odeAt <- vapply(seq_len(.ns), function(i) max(0L, .carry$mtAt[.carry$mtAt < i]), 0L)
+  .odeText <- character(.ns)
+  .odeDefs <- character(0)
+  .odeDefsAt <- numeric(0)
+  for (.a in unique(.odeAt)) {
+    .w <- which(.odeAt == .a)
+    .sh <- .rxSeShare(.odeSe[.w], if (.a == 0L) "rx_adjsh_" else sprintf("rx_adjsh_%d0", .a))
+    .odeText[.w] <- .sh$text
+    .odeDefs <- c(.odeDefs, .sh$defs)
+    .odeDefsAt <- c(.odeDefsAt, rep(.a + 0.25, length(.sh$defs)))
+  }
+  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeText)
   # Preserve modeled dosing modifiers (f/alag/rate/dur) so the forward primal
   # applies the same dosing as the real model.
   .fLines <- character(0)
@@ -1253,8 +1262,7 @@
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeSh$defs,
-      c(.carry$mtime, .odeLines)[order(c(.carry$mtAt, seq_along(.odeLines) - 0.5))],
+      c(.carry$mtime, .odeDefs, .odeLines)[order(c(.carry$mtAt, .odeDefsAt, seq_len(.ns) - 0.5))],
       .carry$ode,
       .fLines,
       .sensLines,
