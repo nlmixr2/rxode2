@@ -5471,11 +5471,20 @@ static void rk4sSpFpCols(rk4sSpPat &P) {
     P.fqS.push_back((int)P.fqA.size());
   }
 }
-// the row pointers of the cp list and F_p's columns (entries are listed by ascending row)
-static void rk4sSpRowPtr(rk4sSpPat &P, size_t nB) {
-  rxMemAssign(adjointSweep, P.cpRS, nB + 1, 0);
-  for (int a : P.cpRow) P.cpRS[a + 1]++;
-  for (size_t a = 0; a < nB; ++a) P.cpRS[a + 1] += P.cpRS[a];
+// the entries of f_x, of the couplings and of F_p by column (they are listed by ascending row)
+static void rk4sSpCols(rk4sSpPat &P) {
+  auto byCol = [&](int nCol, const std::vector<int> &row, const std::vector<int> &slot, auto colOf,
+                   std::vector<int> &S, std::vector<int> &A, std::vector<int> &K) {
+    std::vector<std::vector<int> > at((size_t)nCol);
+    for (size_t e = 0; e < row.size(); ++e) at[colOf(e)].push_back((int)e);
+    S.push_back(0);
+    for (const std::vector<int> &c : at) {
+      for (int e : c) { A.push_back(row[e] % P.n); K.push_back(slot[e]); }
+      S.push_back((int)A.size());
+    }
+  };
+  byCol(P.n, P.fxA, P.fxK, [&](size_t e) { return P.fxJ[e]; }, P.fjS, P.fjA, P.fjK);
+  byCol(P.n * P.nb, P.cpRow, P.cpK, [&](size_t e) { return P.cpB[e] * P.n + P.cpJ[e]; }, P.cjS, P.cjA, P.cjK);
   rk4sSpFpCols(P);
 }
 // the layout's places: at (place -> state, -1: left out) and its inverse pos
@@ -5505,7 +5514,7 @@ bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
   for (int r = 0; r < l.nb; ++r) for (int a = 0; a < n; ++a) {
     if (!rk4sSpBlkRow(sp, r, a, m0, P)) return false;
   }
-  rk4sSpRowPtr(P, (size_t)nP);
+  rk4sSpCols(P);
   return true;
 }
 // the second-derivative entries (dJ/dtheta, dJ/dy) as lhs-style indices with their value slots

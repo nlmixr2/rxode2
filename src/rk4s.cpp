@@ -8450,22 +8450,12 @@ struct rksStepSys {
   }
 };
 
-// out = y + dt sum_j c[j] k_j, j < nj: two terms per pass, with the rounding of one term after another
+// out = y + dt sum_j c[j] k_j, j < nj
 static inline void rksAddTerms(const double *c, int nj, double dt, int N, const double *y, const double *k,
                                double *out) {
-  const double *in = y;
-  int held = -1;
-  for (int j = 0; j < nj; ++j) {
-    if (c[j] == 0.0) continue;
-    if (held < 0) { held = j; continue; }
-    const double a = dt * c[held], b = dt * c[j], *p = k + (size_t)held * N, *q = k + (size_t)j * N;
-    for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m] + b * q[m];
-    in = out; held = -1;
-  }
-  if (held >= 0) {
-    const double a = dt * c[held], *p = k + (size_t)held * N;
-    for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m];
-  } else if (in == y) for (int m = 0; m < N; ++m) out[m] = y[m];
+  double a[rk4sMaxTerms]; const double *p[rk4sMaxTerms]; int nt = 0;
+  for (int j = 0; j < nj; ++j) if (c[j] != 0.0) { a[nt] = dt * c[j]; p[nt++] = k + (size_t)j * N; }
+  rk4sSumTerms(out, N, 1.0, y, nt, a, p);
 }
 // One trial step of an adaptive embedded pair: compute all stages a_i (into
 // `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
