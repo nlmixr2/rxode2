@@ -126,7 +126,10 @@ rxTest({
     for (.c in .cases) {
       .t <- paste0("ka <- 0.8\n", .c[1], "\nd/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - central / 10\n")
       .r <- as.numeric(.c[2])
-      .s <- .ss(rxode2(.t, calcSens = "ka"), .r)
+      .m <- rxode2(.t, calcSens = "ka")
+      # the sensitivities cannot follow a re-read in the periodic regimen
+      expect_error(.ss(.m, .r))
+      .s <- .ss(.m, .r, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
       .a <- .ss(.mod(.c[1]), .r, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
       expect_equal(.s$central, .a$central, tolerance = 1e-7, label = .c[1])
     }
