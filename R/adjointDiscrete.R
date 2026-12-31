@@ -744,6 +744,11 @@
 #' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
 #'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
 #'   explicit terms from output seeds
+#' @param contract with `hvp` and `hess = TRUE`: `NULL`, or a list of base states: `sum`, the contracted
+#'   second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
+#'   that are parameters), `skip`, tangents without rows of second derivatives, and `over`, the model states.  The
+#'   rows of `sum` are then over (`over`, `hvp`) alone, with its first derivatives over `hvp` beside them (`r` = the
+#'   number of variables): the engine forms the rest from the rows of the tangents (`src/adjContract.h`)
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
@@ -762,7 +767,8 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE
+  stiffSp = FALSE,
+  contract = NULL
 ) {
   .oldHist <- .rxSEstate$parHistD
   .rxSEstate$parHistD <- TRUE
@@ -1427,12 +1433,16 @@
               ini = mget(.st[.hasIni], .iniEnv),
               outputs1 = outputs1,
               calcSens = calcSens,
+              contract = contract,
               mods = if (.depBolus) {
                 .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
                 .rhs <- stats::setNames(mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)), .st)
-                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens))))
+                c(
+                  .mods,
+                  if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens)), contract$over)
+                )
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
@@ -2146,7 +2156,8 @@
   ini = list(),
   outputs1 = character(0),
   calcSens = character(0),
-  mods = list()
+  mods = list(),
+  contract = NULL
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -2173,7 +2184,7 @@
     if (.share) NA_character_ else rxode2::rxFromSE(.x)
   }
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
-  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
+  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars), .third = integer(0)) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
     # only a variable the expression reads has a nonzero first derivative
@@ -2199,6 +2210,18 @@
         if (.rxSEisZero(.d2)) {
           next
         }
+        # ... and the third ones along the states `.third` (positions in `st`, the first is 0): the rows of
+        # src/adjContract.h lsAdjCon::th
+        for (.s in .third) {
+          .d3 <- symengine::D(.d2, .sym[[.s]])
+          if (!.rxSEisZero(.d3)) {
+            .ten[[length(.ten) + 1L]] <<- list(
+              c(.rxAdjModRow + 16L * .rxAdjModStep + .row * 512L + .s - 1L, u - 1L, r - 1L),
+              .tenText(.d3),
+              .d3
+            )
+          }
+        }
         if (!is.na(.row) && .share) {
           # the expression itself: its text is written once for the whole table (.rxSeShare())
           .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, r - 1L), NA_character_, .d2)
@@ -2220,17 +2243,41 @@
   }
   if (isTRUE(tensor)) {
     # rows: the leading hb equations, then the outputs, then the initial values (parameters only)
-    for (i in seq_len(.hb)) {
+    .hv <- .ns + seq_len(.nh)
+    .isSum <- st %in% contract$sum
+    .us <- setdiff(seq_along(.vars), which(.isSum | st %in% contract$skip))
+    # a contracted state's row: over the model states and `hvp`, and its first derivatives over `hvp` (r = nv)
+    .first <- function(.e, .row) {
+      for (u in .hv) {
+        .d1 <- symengine::D(.e, .sym[[u]])
+        .t1 <- if (.rxSEisZero(.d1)) "0" else rxode2::rxFromSE(.d1)
+        if (!.isZero(.t1)) {
+          .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, .nv), .t1, .d1)
+        }
+      }
+    }
+    for (i in setdiff(seq_len(.hb), which(st %in% contract$skip))) {
       .f <- .rxAdjointGet(model, "rx__d_dt_", st[i], "__")
-      if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
+      if (!inherits(.f, "Basic")) {
+        next
+      }
+      .over <- match(contract$over, st)
+      # (only a record with a dosing modifier reads the third derivatives of an equation of x)
+      .third <- if (length(mods) && st[i] %in% contract$over) .over else integer(0)
+      if (length(.third) && max(.third) > 512L) {
+        stop("a contracted second-order set has no row numbers for more than 512 states", call. = FALSE)
+      }
+      .second(.f, "", .row = i - 1L, .us = if (.isSum[i]) c(.over, .hv) else .us, .third = .third)
+      if (.isSum[i]) .first(.f, i - 1L)
     }
     .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))
     for (k in seq_along(.g)) {
-      .second(.g[[k]], "", .row = .hb + k - 1L)
+      .second(.g[[k]], "", .row = .hb + k - 1L, .us = .us)
     }
     for (i in seq_len(.hb)) {
       if (inherits(ini[[st[i]]], "Basic")) {
-        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
+        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .hv)
+        if (.isSum[i]) .first(ini[[st[i]]], .hb + length(outputs) + i - 1L)
       }
     }
     # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep
@@ -2259,6 +2306,29 @@
             .g1 <- .tenText(.G)
             if (!.isZero(.g1)) {
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
+            }
+          }
+          # the fourth derivatives, for a contracted state: rows of the kinds 12 .. 15,
+          # (state) nh^2 + (m - 1) nh + m2 - 1
+          if (m > 0L && kd < 5L && st[i] %in% contract$over) {
+            for (m2 in m:.nh) {
+              .G2 <- symengine::D(.G, .sym[[.ns + m2]])
+              if (!.rxSEisZero(.G2)) {
+                .o4 <- (i - 1L) * .nh^2L + (m - 1L) * .nh + m2 - 1L
+                # (a larger one would be read as a row of the next kind)
+                if (.o4 >= .rxAdjModStep) {
+                  stop(
+                    "a contracted second-order set: the fourth derivatives of the dosing modifier of '",
+                    st[i],
+                    "' have no row numbers with ",
+                    .nh,
+                    " directions",
+                    call. = FALSE
+                  )
+                }
+                .r4 <- .rxAdjModRow + (kd + 11L) * .rxAdjModStep + .o4
+                .second(.G2, "", .row = .r4, .us = .ns + m2:.nh)
+              }
             }
           }
         }
@@ -3259,7 +3329,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`,
 #'   with a warning that says why.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
-#'   Hessian (one call per stage).
+#'   Hessian (one call per stage).  `contract` (`"liblsodaadj"`, with `all` and `jac$blk`, whose last block is the
+#'   state of `.rxAdjointExpand(contract = )`): the rows of a contracted second-order set; per subject (a column) the
+#'   q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+#'   The sets are then those of `src/adjContract.h`; the ones after the contracted one have no rows (`NA`).
 #' @param passes optional K-set route: a list of backward passes over ONE
 #'   forward solve, each a list of cover sets (each as `cover`);
 #'   `pairs$set = c(pass, set)` (0-based, default `c(0, 0)`) runs the pairs on
@@ -3529,11 +3602,22 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # jac$blk (blocks x companion base states, 0-based, -1 none): the base states that repeat the model states' layout
   # (the eta tangents); the sweep then carries adjoints of the model states alone
+  if (!is.null(pairs$contract) && (is.null(jac$blk) || is.null(passes) || !isTRUE(pairs$all))) {
+    stop("'pairs$contract' needs 'jac$blk', 'passes' and 'pairs$all'", call. = FALSE)
+  }
   if (!is.null(jac$blk)) {
     .blk <- as.matrix(jac$blk)
     storage.mode(.blk) <- "integer"
-    .Call(`_rxode2_rxAdjBlkSet`, .blk, PACKAGE = "rxode2")
-    on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, PACKAGE = "rxode2"), add = TRUE)
+    .con <- pairs$contract
+    if (!is.null(.con)) {
+      .con <- as.matrix(.con)
+      storage.mode(.con) <- "double"
+      if (ncol(.con) != length(.nObs)) {
+        stop("'pairs$contract' has ", ncol(.con), " columns for ", length(.nObs), " subjects", call. = FALSE)
+      }
+    }
+    .Call(`_rxode2_rxAdjBlkSet`, .blk, .con, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjBlkSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
   }
   .flat <- function(l) as.double(unlist(lapply(l, function(m) as.vector(t(m)))))
   if (!is.null(passes)) {
