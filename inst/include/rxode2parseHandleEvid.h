@@ -119,6 +119,129 @@ static inline int getInfusionMateDoseNumber(rx_solving_options_ind *ind, int l) 
   return -1;
 }
 
+// The most fixed rate/duration infusion rates of one subject that are paired
+// up front; past that the scans do the pairing, as they always have.
+#define RX_INF_PAIR_KEYS 32
+
+// Record, in ind->infPair, the start/stop pairing the scans would work out, so
+// that each is one read instead of a walk over every dose.
+//
+// Both scans (handleInfusionGetEndOfInfusionIndex() and
+// handleInfusionStartDefault()) pair the k-th start of an (evid, amt) with that
+// key's k-th stop, and walk the subject's whole dose list for every infusion
+// record they are asked about, which costs the square of a subject's infusion
+// count (nlmixr2/rxode2#3115).  This writes the same pairing with one forward
+// walk per rate: two cursors, one over that rate's starts and one over its
+// stops, in dose order.
+//
+// Only entries left at 0 are written, so a pairing etTrans() recorded for the
+// infusions the scans would pair wrongly (nlmixr2/rxode2#1348) and its
+// RX_INF_UNPAIRED marks both stand.  A stop with no start of its own is left
+// alone, so the scan still reaches it and still reports the corrupt table.
+// A stop preceding its rate's first start is skipped, because both scans skip
+// it too.  Doses pushed while solving are not covered (the table ends at
+// n_all_times_orig), and those keep the scans.
+// Collect the distinct (evid, |amt|) infusion rates of the subject into
+// keyEvid/keyAmt; returns the count, or -1 when there are more than
+// RX_INF_PAIR_KEYS.
+static inline int rxInfPairKeys(rx_solving_options_ind *ind, int *keyEvid,
+                                double *keyAmt) {
+  int nKey = 0;
+  for (int j = 0; j < ind->ndoses; j++) {
+    int r = ind->idose[j];
+    if (r < 0 || r >= ind->n_all_times_orig) continue;
+    int evid = getEvid(ind, r);
+    if (!isDose(evid)) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) continue;
+    double amt = getDose(ind, r);
+    if (!(amt > 0.0) && !(amt < 0.0)) continue;
+    double a = (amt < 0.0) ? -amt : amt;
+    int seen = 0;
+    for (int k = 0; k < nKey; k++) {
+      if (keyEvid[k] == evid && keyAmt[k] == a) { seen = 1; break; }
+    }
+    if (seen) continue;
+    if (nKey == RX_INF_PAIR_KEYS) return -1;
+    keyEvid[nKey] = evid;
+    keyAmt[nKey] = a;
+    nKey++;
+  }
+  return nKey;
+}
+
+// The record of dose j when it is (evid, amt) -- amt negated for a stop -- or
+// -1 when it is not, or when the dose points outside the subject's records.
+static inline int rxInfPairRec(rx_solving_options_ind *ind, int j, int evid,
+                               double amt) {
+  int c = ind->idose[j];
+  if (c < 0 || c >= ind->n_all_times_orig) return -1;
+  if (getEvid(ind, c) != evid || getDose(ind, c) != amt) return -1;
+  return c;
+}
+
+// The next start of rate (evid, amt) at or after dose *sj; advances *sj past it.
+// -1 when no start is left.
+static inline int rxInfPairNextStart(rx_solving_options_ind *ind, int evid,
+                                     double amt, int *sj) {
+  for (; *sj < ind->ndoses; (*sj)++) {
+    int c = rxInfPairRec(ind, *sj, evid, amt);
+    if (c >= 0) {
+      (*sj)++;
+      return c;
+    }
+  }
+  return -1;
+}
+
+// The dose that first starts rate (evid, amt), or -1 when it never starts.
+static inline int rxInfPairFirstStart(rx_solving_options_ind *ind, int evid,
+                                      double amt) {
+  for (int j = 0; j < ind->ndoses; j++) {
+    if (rxInfPairRec(ind, j, evid, amt) >= 0) return j;
+  }
+  return -1;
+}
+
+// Record that stop r ends the infusion start sr began, unless either already
+// has a mate, or r is not after sr.
+static inline void rxInfPairSet(rx_solving_options_ind *ind, int sr, int r) {
+  if (r <= sr) return;
+  if (ind->infPair[sr] != 0 || ind->infPair[r] != 0) return;
+  ind->infPair[sr] = r - sr;
+  ind->infPair[r] = sr - r;
+}
+
+// Pair the starts and stops of one infusion rate (evid, amt) in dose order.
+static inline void rxInfPairRate(rx_solving_options_ind *ind, int evid,
+                                 double amt) {
+  // the scans look for a stop only after this rate's first start
+  int j0 = rxInfPairFirstStart(ind, evid, amt);
+  if (j0 < 0) return;   // this rate never starts: every stop is the scan's
+  int sj = j0;  // the dose the start cursor has reached
+  for (int j = j0; j < ind->ndoses; j++) {
+    int r = rxInfPairRec(ind, j, evid, -amt);
+    if (r < 0) continue;   // not a stop of this rate
+    // the stop's own start: this rate's next start that no earlier stop took
+    int sr = rxInfPairNextStart(ind, evid, amt, &sj);
+    if (sr < 0) break;    // no start left for this stop: the scan reports it
+    rxInfPairSet(ind, sr, r);
+  }
+}
+
+static inline void rxFillInfusionPairs(rx_solving_options_ind *ind) {
+  if (ind == NULL || ind->infPair == NULL || ind->ndoses <= 0 ||
+      ind->n_all_times_orig <= 0) return;
+  int keyEvid[RX_INF_PAIR_KEYS];
+  double keyAmt[RX_INF_PAIR_KEYS];
+  int nKey = rxInfPairKeys(ind, keyEvid, keyAmt);
+  if (nKey < 0) return;
+  for (int k = 0; k < nKey; k++) {
+    rxInfPairRate(ind, keyEvid[k], keyAmt[k]);
+  }
+}
+
 static inline void handleInfusionGetEndOfInfusionIndex(int idx, int *infEixds,
 																											 rx_solve *rx,
                                                        rx_solving_options *op,
@@ -1914,6 +2037,17 @@ static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
   }
   return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
 }
+// Whether a derivative of any order moves a dose's alag(): its n first ones l,
+// and with np2 > 0 the calcSens2 ones lq and the n x np2 mixed ones l2.  The
+// first ones alone do not tell: 0.5 + th * eta at th = eta = 0 has only the
+// mixed one.
+static inline int _esLagMoves(const double *l, int n, const double *lq,
+                              const double *l2, int np2) {
+  for (int i = 0; i < n; i++) if (l[i] != 0.0) return 1;
+  for (int i = 0; i < np2; i++) if (lq[i] != 0.0) return 1;
+  for (int i = 0; i < n * np2; i++) if (l2[i] != 0.0) return 1;
+  return 0;
+}
 // Compartments needed through the second-order block.
 static inline int _esNeed2(int ns, int np, int np2) {
   if (_rxEsSym > 0 && _rxEsI2 != NULL) return _rxEsI2Need;
@@ -2001,8 +2135,10 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre, d
 // Bruno).  A, B: bit masks over a slot's three indices.  X(1, B) are rows of
 // the full right-hand side; X(2, B) and X(3, 0) are rows with a helper
 // direction c0 (c1 for a = c0) in time's place (a sensitivity row is affine in
-// the states carrying one direction).  Tables and the slot trailer come from
-// d3FEs (.rxEventSensEv3Tab()); _rxEsNParam3 = number of slots.
+// the states carrying one direction).  That holds no explicit time derivative, so
+// a right-hand side that reads t (flag 8) takes X(2, B) and X(3, 0) from
+// differences along the solution instead (_esEv3SideT()).  Tables and the slot
+// trailer come from d3FEs (.rxEventSensEv3Tab()); _rxEsNParam3 = number of slots.
 #define _ES_EV3_ADD 0
 #define _ES_EV3_REPL 1
 #define _ES_EV3_MULT 2
@@ -2014,7 +2150,9 @@ typedef struct {
 } _esEv3Tr;
 
 typedef struct {
-  double *E0, *X2, *X3, *Xa; // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
+  // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
+  double *E0 = nullptr, *X2 = nullptr, *X3 = nullptr, *Xa = nullptr;
+  double sg = -1.0; // where _esEv3SideT() reads: -1 before the event, 1 after
 } _esEv3Side;
 
 static inline int _esEv3On(void) {
@@ -2074,6 +2212,20 @@ static inline int _esEv3Hc(const double *h, int ns, int k) {
   return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
 }
 
+// drop the moving jumps when their helper directions are not usable (flag 8
+// needs none)
+static inline void _esEv3CheckDirs(_esEv3Tr *tr) {
+  if ((tr->flag & 10) != 2) return;
+  int ns = tr->ns, np = tr->np;
+  if (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np) {
+    tr->flag &= 1;
+  } else if (tr->c1 < 0) {
+    // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
+    for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
+  }
+}
+
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
@@ -2089,12 +2241,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
   int ok = _esEv3Valid(tr, neq);
-  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
-  if ((tr->flag & 2) && tr->c1 < 0) {
-    // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
-    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
-    for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
-  }
+  _esEv3CheckDirs(tr);
   if (!ok) {
     _esEv3Free(tr);
     return 0;
@@ -2286,13 +2433,85 @@ static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const doubl
   return 1;
 }
 
+// One point of _esEv3SideT(): the right-hand side a time s from the event, at
+// y + s*v1 + s^2/2*v2 (v2 may be NULL)
+static inline int _esEv3Path(int id, double xout, const double *y, const double *v1,
+                             const double *v2, double s, int neq, double *w, double *out,
+                             rx_solving_options_ind *ind) {
+  for (int i = 0; i < neq; i++) {
+    w[i] = y[i] + s * v1[i] + (v2 == NULL ? 0.0 : 0.5 * s * s * v2[i]);
+  }
+  return _esRhsFull(id, xout + s, w, neq, out, ind);
+}
+
+// The step of _esEv3SideT(): 2^-10, halved (to 2^-20) while 64 steps of the
+// right-hand side f would move a state by more than max(1, |y|): a fast
+// infusion otherwise takes the points far from the event's state
+static inline double _esEv3Step(const double *y, const double *f, int ns) {
+  double h = 1.0 / 1024.0;
+  for (int k = 0; k < ns; k++) {
+    while (h > 1.0 / 1048576.0 && 64.0 * h * fabs(f[k]) > fmax(1.0, fabs(y[k]))) h *= 0.5;
+  }
+  return h;
+}
+
+// x_tt, x_tta and x_ttt of a right-hand side that reads t: the first and second
+// derivative of the right-hand side along the solution, from five points on the
+// side's own side of the event (a switch in t at the event is not straddled, and
+// the value at the event is not used).  The points stay at times >= 0: an event
+// within 5 steps of 0 reads both sides after it.  w (neq) and e (3*neq) scratch.
+static inline int _esEv3SideT(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                              double *y, int neq, double *w, double *e,
+                              rx_solving_options_ind *ind) {
+  // weights (times 12) of the first and second derivative at 0 from 1, ..., 5
+  static const double w1[5] = {-77.0, 214.0, -234.0, 122.0, -25.0};
+  static const double w2[5] = {71.0, -236.0, 294.0, -164.0, 35.0};
+  const double h = _esEv3Step(y, sd->E0, tr->ns); // a power of two: xout + j*h is exact
+  const double sg = xout >= 0.0 && xout < 5.0 * h ? 1.0 : sd->sg;
+  int ns = tr->ns, np = tr->np;
+  double *y2 = e + neq, *y3 = e + 2 * neq;
+  for (int i = 0; i < neq; i++) y2[i] = y3[i] = 0.0;
+  for (int j = 0; j < 5; j++) {
+    if (!_esEv3Path(id, xout, y, sd->E0, NULL, sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    for (int i = 0; i < neq; i++) y2[i] += w1[j] * e[i] / (12.0 * sg * h);
+  }
+  for (int j = 0; j < 5; j++) {
+    if (!_esEv3Path(id, xout, y, sd->E0, y2, sg * (j + 1) * h, neq, w, e, ind)) return 0;
+    for (int i = 0; i < neq; i++) y3[i] += w2[j] * e[i] / (12.0 * h * h);
+  }
+  for (int k = 0; k < ns; k++) {
+    sd->X2[k] = y2[k];
+    sd->X3[k] = y3[k];
+    for (int a = 0; a < np; a++) sd->Xa[a * ns + k] = y2[ns + a * ns + k];
+  }
+  return 1;
+}
+
+// x_tt, x_tta and x_ttt of one side, sd->E0 filled
+static inline int _esEv3SideMoved(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                                  double *y, int neq, double *w, double *e,
+                                  rx_solving_options_ind *ind) {
+  if (tr->flag & 8) return _esEv3SideT(tr, sd, id, xout, y, neq, w, e, ind);
+  int ns = tr->ns, c1 = tr->c1;
+  if (c1 < 0) {
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
+    return _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtttDiag(tr, sd, hd, id, xout, y, neq, w, e, ind);
+  }
+  const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
+  return _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+    _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
+    _esEv3SideXttt(tr, sd, hb, id, xout, y, neq, w, e, ind);
+}
+
 // time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
 // IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
 // scratch.
 static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                                  double *y, double *IR, const double *ir, int neq, int mv,
                                  double *w, double *e, rx_solving_options_ind *ind) {
-  int ns = tr->ns, c1 = tr->c1, ok;
+  int ok;
   double *save = NULL;
   if (ir != NULL) {
     save = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
@@ -2301,17 +2520,7 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
     memcpy(IR, ir, (size_t)neq * sizeof(double));
   }
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
-  if (ok && mv && c1 < 0) {
-    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
-    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtttDiag(tr, sd, hd, id, xout, y, neq, w, e, ind);
-  } else if (ok && mv) {
-    const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
-    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
-      _esEv3SideXttt(tr, sd, hb, id, xout, y, neq, w, e, ind);
-  }
+  if (ok && mv) ok = _esEv3SideMoved(tr, sd, id, xout, y, neq, w, e, ind);
   if (save != NULL) {
     memcpy(IR, save, (size_t)neq * sizeof(double));
     free(save);
@@ -2378,6 +2587,7 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
     sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
     sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
   }
+  sd[1].sg = 1.0;
   double *w = sb + 2 * n1, *e = w + neq;
   // onPre / onPost (0 or 1; -1: as is): the event's compartment was off before /
   // is off after it, so its row of the right-hand side is zero on that side
@@ -3395,21 +3605,20 @@ static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
 // right-hand side before it; 1 when the dose time moves.  A record that stays at its
 // data time (getLag()) has none: its slots are 0.
 static inline int _esTlLag(_esTl *s) {
-  int c = s->c, np = s->np, np2 = s->np2, moves = 0, w = s->ind->wh0;
+  int c = s->c, np = s->np, np2 = s->np2, w = s->ind->wh0;
   if (w == EVID0_SS0 || w == EVID0_SS20 || w == EVID0_OFF || w == EVID0_ONDOSE) return 0;
   rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
   if (_esTlN3() > 0) {
     s->L3 = (double*) rxMemCalloc(fixed, _esEv3Size(s->ns, np, _esTlN3()), sizeof(double));
     if (s->L3 != NULL) rxEsLag((t_dLag) d3FEs, s->id, s->xout, s->yp, s->L3);
   }
-  for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
   if (np2 > 0) {
     rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
     rxEsLag(d2LagEs, s->id, s->xout, s->yp, s->L2);
-    for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
   }
   s->ind->esTlUsed = 0;
-  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+  return _esLagMoves(s->L + c * np, np, s->LQ + c * np2, s->L2 + c * np * np2, np2) &&
+    !_rxEsUseCalcJac && !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 
@@ -3686,6 +3895,27 @@ static inline double *_esDoseY(int id, double xout, double *yp, double *IR, int 
   return y;
 }
 
+// A replace, multiply or switch-off sets or scales a linCmt() compartment's amount,
+// so its row of the carried linCmt() sensitivities (the derivatives in the PK
+// parameters, held in the states after the amounts) takes the same factor: 0
+// for a replace or switch-off (f()'s derivative is the dose decomposition's, linCmtB()), the
+// multiplier for a multiply.
+static inline void _linCmtSensKeep(double *yp, rx_solving_options *op,
+                                   rx_solving_options_ind *ind, int cmt, double keep) {
+  if (op->numLinSens <= 0) return;
+  int c = cmt - op->linOffset;
+  if (c < 0 || c >= op->numLin) return;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int oral0 = rx->linCmtOral0, ncmt = op->numLin - oral0, width = 2*ncmt + oral0;
+  double *sens = yp + op->linOffset + op->numLin;
+  if (c < oral0) {
+    sens[width*ncmt] *= keep; // the depot only depends on ka
+    return;
+  }
+  sens += width*(c - oral0);
+  for (int k = 0; k < width; ++k) sens[k] *= keep;
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -3777,6 +4007,7 @@ static inline int handle_evid(int evid, int neq,
       }
       cancelRunningExtraInfusionStops(ind, cmt, xout);
       if (_esOn()) _esSSClearCmt(cmt);
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer
@@ -4468,6 +4699,7 @@ static inline int handle_evid(int evid, int neq,
         }
         free(_esYF);
       }
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
         _esOffDose * op->inits[cmt];     //dosing before obs
       break;
@@ -4558,6 +4790,7 @@ static inline int handle_evid(int evid, int neq,
           }
           free(_esYF);
         }
+        _linCmtSensKeep(yp, op, ind, cmt, _esAlpha);
         yp[cmt] *= _esAlpha;     //dosing before obs
       }
       break;

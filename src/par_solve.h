@@ -280,6 +280,12 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ncmt) ind->pendingDosesN[0] = 0;
   }
 
+// Every solve of a subject starts here, whatever its method: its number (rxode2IndSolveNo(), never 0)
+static inline void rxSubjectSolveStart(int solveid, rx_solving_options_ind *ind) {
+  rxSolveDiagClear(solveid);
+  if (++ind->solveNo == 0) ind->solveNo = 1;
+}
+
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
@@ -287,7 +293,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
     // a new solve of this subject: drop diagnostics left by an earlier failure
-    if (inLhs == 0) rxSolveDiagClear(solveid);
+    if (inLhs == 0) rxSubjectSolveStart(solveid, ind);
     ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
     ind->op = op;
     ind->rx = rx;
@@ -838,6 +844,12 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
   }
   // First set the last values of time and compartment values
   if (op->numLin > 0) {
+    // Every solve starts with solvedIdx = 0.  A first record later than the
+    // start (a lag moved it) is advanced to like any other row; left at 0,
+    // linCmt() would take row 0 as solved and lose its initial amounts.
+    if (!ind->doSS && ind->idx == 0 && ind->solvedIdx == 0 && !isSameTime(xout, xp)) {
+      ind->solvedIdx = -1;
+    }
     ind->linCmtAlast = yp + op->linOffset;
     ind->tprior = xp + ind->curShift; // Set the time to the time to solve to.
     ind->tout   = xout + ind->curShift;
