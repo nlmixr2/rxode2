@@ -33,6 +33,34 @@ rxTest({
     }
   })
 
+  ## est #2647: the Jacobian model is another compiled model, and a table
+  ## translated for the given model was translated again, which lost the
+  ## constant covariates
+  test_that("a translated table is used as it is by the model with its Jacobian", {
+    .m <- rxode2({
+      cl <- exp(wcl * log(WT / 70)) * AGE / 40
+      d / dt(center) <- -cl / 30 * center
+      cp <- center
+    })
+    .d <- data.frame(
+      id = rep(1:2, each = 3),
+      time = rep(c(0, 1, 12), 2),
+      amt = rep(c(100, 0, 0), 2),
+      evid = rep(c(1, 0, 0), 2),
+      WT = rep(c(50, 100), each = 3),
+      AGE = c(20, 30, 40, 60, 60, 60)
+    )
+    .p <- c(wcl = 0.75)
+    .ref <- rxSolve(.m, .p, .d, method = "ros4", atol = 1e-10, rtol = 1e-10)$cp
+    .et <- etTrans(.d, .m)
+    expect_equal(rxSolve(.m, .p, .et, method = "ros4", atol = 1e-10, rtol = 1e-10)$cp, .ref)
+    ## set up as from C
+    local({
+      local_mocked_bindings(rxIsImplicit = function(method) FALSE)
+      expect_equal(rxSolve(.m, .p, .et, method = "ros4", atol = 1e-10, rtol = 1e-10)$cp, .ref)
+    })
+  })
+
   test_that("a GPU ros54p solve set up from C falls back to ros54p with the Jacobian", {
     .m <- rxode2({
       d/dt(y1) <- -k1 * y1 + k3 * y2 * y3
@@ -120,9 +148,60 @@ rxTest({
       d/dt(a) <- rxJacSensState1
       d/dt(rx__sens_a_BY_ETA_1___) <- -rx__sens_a_BY_ETA_1___
     })
-    .j <- .rxJacStateModel(.m)
+    .j <- .rxJacStateModel(.m, full = TRUE)
     .df <- grep("^df\\(", strsplit(.j$code, "\n")[[1]], value = TRUE)
     expect_true("df(a)/dy(rx__sens_a_BY_ETA_1___)=0;" %in% .df)
     expect_true("df(rx__sens_a_BY_ETA_1___)/dy(rx__sens_a_BY_ETA_1___)=-1;" %in% .df)
+  })
+
+  test_that("the Jacobian lines share their subexpressions and give the same solve", {
+    ## a user variable with the prefix of the Jacobian's temporaries
+    .m <- rxode2({
+      rxJacShare <- 0.01
+      ke <- exp(lke + eta)
+      v <- 10 * exp(eta)
+      d/dt(depot) <- -ka * depot * (1 + rxJacShare * depot / (20 + depot))
+      d/dt(central) <- ka * depot * (1 + rxJacShare * depot / (20 + depot)) -
+        ke * central / (20 + central / v) - exp(lke + eta) * central / v
+      d/dt(rx__sens_central_BY_eta) <- -ke * central * exp(rxJacShare * central / v) / (20 + central / v)
+    })
+    .j <- .rxJacStateModel(.m)
+    expect_true(any(grepl("^rx_expr_rxJacShareX_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
+    .obj <- rxModelVars(.j$obj)
+    for (.n in c("params", "state", "lhs")) {
+      expect_identical(.obj[[.n]], rxModelVars(.m)[[.n]], label = .n)
+    }
+    .p <- c(lke = log(0.5), eta = 0.1, ka = 2)
+    .ev <- et(amt = 100) |> et(seq(0.5, 24, by = 0.5))
+    .ref <- rxSolve(.m, .p, .ev, method = "dop853", atol = 1e-12, rtol = 1e-12)
+    for (.meth in c("ros4", "radauiia5")) {
+      .r <- rxSolve(.m, .p, .ev, method = .meth, atol = 1e-10, rtol = 1e-10)
+      for (.s in rxModelVars(.m)$state) {
+        expect_equal(.r[[.s]], .ref[[.s]], tolerance = 1e-6, label = paste(.meth, .s))
+      }
+    }
+  })
+
+  test_that("a model's own rx_expr_ names are kept in the Jacobian lines", {
+    .m <- rxode2("d/dt(x) = -rx_expr_k*x*exp(rx_expr_k)/(1 + x*exp(rx_expr_k)); x(0) = 2")
+    .j <- .rxJacStateModel(.m)
+    expect_identical(rxModelVars(.j$obj)$params, "rx_expr_k")
+    expect_true(any(grepl("^rx_expr_rxJacShare_[0-9]+~", strsplit(.j$code, "\n")[[1]])))
+    .f <- function(method) {
+      rxSolve(.m, c(rx_expr_k = 0.3), et(0:4), method = method, atol = 1e-10, rtol = 1e-10)$x
+    }
+    expect_equal(.f("ros4"), .f("dop853"), tolerance = 1e-7)
+  })
+
+  test_that("Jacobian lines with delay() or tad() of a state", {
+    .f <- function(m, p, ev, ...) as.data.frame(rxSolve(m, p, ev, atol = 1e-10, rtol = 1e-10, ...))
+    .m <- rxode2("d/dt(x) = r*x*(1 - delay(x, 1)); x(0) = 0.1")
+    expect_no_warning(.r <- .f(.m, c(r = 1), et(0:20), method = "ros4"))
+    expect_equal(.r$x, .f(.m, c(r = 1), et(0:20), method = "dop853", stiff2 = 0)$x, tolerance = 1e-6)
+    .m <- rxode2("d/dt(depot) = -ka*depot; d/dt(c) = ka*depot - k*c*exp(-a*tad(depot))")
+    .p <- c(ka = 1, k = 0.3, a = 0.1)
+    .ev <- et(amt = 10) |> et(0:10)
+    expect_no_warning(.r <- .f(.m, .p, .ev, method = "ros4"))
+    expect_equal(.r$c, .f(.m, .p, .ev, method = "dop853")$c, tolerance = 1e-6)
   })
 })
