@@ -116,8 +116,10 @@ test_that("one-step adjoint: companion-only text, small blocks", {
     expect_gt(.d$nlhs, 100L)
     expect_false(any(grepl("rx__adj(FX|FP|Jp|Jy)_", .s$x$text)), label = paste(.m, "text"))
     expect_equal(.s$r$ok, c(1L, 1L), label = paste(.m, "ok"))
-    # the same reversal as the dense text (to round-off)
-    expect_lt(.rel(.s$r$grad[[1]][[1]], .d$r$grad[[1]][[1]]), 1e-10, label = paste(.m, "vs dense text"))
+    # the same reversal as the dense text: to round-off with the same steps.  dop853s tests the sensitivity of the plain
+    # states only where the text gives it the blocks, so its steps differ: compared where neither solve has an error left
+    .same <- if (.m == "dop853s") lapply(c(TRUE, FALSE), function(b) .run(.m, b, 1e-12)) else list(.s, .d)
+    expect_lt(.rel(.same[[1]]$r$grad[[1]][[1]], .same[[2]]$r$grad[[1]][[1]]), 1e-10, label = paste(.m, "vs dense text"))
     # and the forward sensitivities
     expect_lt(.rel(.s$r$grad[[1]][[1]], .ref), 1e-5, label = paste(.m, "vs forward"))
     # threads: identical

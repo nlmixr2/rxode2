@@ -333,8 +333,8 @@ static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_
 // est's control of the kept forward records (rxStepRec.cpp): what = 0 size to sub subjects (0: the fit is over, all
 // memory of the records is freed), 1 the adjoint layout of the solve (lay, NULL: off), 2 this thread's inner solves
 // keep their record (sub 0 / 1), 3 subject sub may replay its record (lay non-NULL), 4 drop (sub < 0: all), 5 is
-// subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay, 10 the memory all records may take (sub:
-// KB, < 0: the default of 1 GB).
+// subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay, 10 the memory all records may take
+// (sub: KB, < 0: the default of 1 GB).
 // Inside a parallel loop only 2 and 5 may be called (each thread for the subject it solves); the others change or read
 // every subject's record: from the main thread while no solve runs
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {

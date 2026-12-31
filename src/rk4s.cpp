@@ -8149,7 +8149,8 @@ struct rk4s_rec {
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear(); to.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr; comp.rs.clear(); comp.nJ = 0; jv.clear(); hv.clear();
+    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr; comp.rs.clear(); comp.nJ = 0;
+    jv.clear(); hv.clear();
     cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -9032,8 +9033,7 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
     rk4sDsDydt = prev; rk4sDsRec = prevRec; rk4sDsNq = prevNq;
     return;
   }
-  if (rk4sReplayCur != NULL && rec != NULL && xout != xp &&
-      rk4sReplayCur->take(T, ind, op, dydt, neq, nAll, yp, &xp, xout, rec)) return;
+  if (rk4sReplayTake(T, ind, op, dydt, neq, nAll, yp, &xp, xout, rec)) return;
   if (T.plain && !ind->delayHistOn && xout != xp)
     rks_plain_take(T, ind, op, dydt, neq, nAll, nRec, yp, xp, xout, rec);
   else if (T.implicitRK) radau_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
@@ -12287,7 +12287,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     eff);
 
   rk4sReplay replay;   // the record of the objective's own solve at this point, if it kept one
-  const rk4sReplayScope replayOn(replay, rx, op, ind, neq[1], T, spGuard.h, usePair || rec.composite);
+  const rk4sReplayScope replayOn(replay, rx, op, ind, neq[1], T, spGuard.h, usePair);
 
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;

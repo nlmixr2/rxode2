@@ -64,6 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
+    # (no step of dop853 reaches the edge of its stability region: every one is reversed)
+    slow = list(
+      txt = .oral$txt,
+      par = function(i) c(ka = 0.2 + 0.01 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
+      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+    ),
     # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix; one dose, since the record of a stiff
     # subject that restarts is not kept, see the test at the end)
     stiff = list(
@@ -168,7 +174,12 @@ rxTest({
     }
     .g <- .grad(S, cores = cores, method = paste0(method, "s"), tol = tol)
     .done <- .ask(7L)
-    list(kept = .kept, replayed = .done, g = .g$grad, again = .grad(S, cores = cores, method = paste0(method, "s"), tol = tol)$grad)
+    list(
+      kept = .kept,
+      replayed = .done,
+      g = .g$grad,
+      again = .grad(S, cores = cores, method = paste0(method, "s"), tol = tol)$grad
+    )
   }
   for (.meth in c("dop853", "ros4")) {
     test_that(paste0(.meth, ": the adjoint reverses the steps of the plain solve"), {
@@ -183,14 +194,14 @@ rxTest({
         expect_identical(.r$kept, rep(.k, 3L), info = .nm)
         # (other steps than the reversal's own: equal to the accuracy of the solves, each checked at a tighter tolerance)
         .exact <- .grad(.S, method = .adj, tol = 1e-12)$grad
-        .err <- function(g) max(abs(g - .exact)) / max(abs(.exact))
+        .err <- function(g) max(abs(unlist(g) - unlist(.exact))) / max(abs(unlist(.exact)))
         expect_lt(.err(.r$g), if (.meth == "ros4") 1e-5 else 1e-6, label = paste(.nm, "replayed"))
         # a record is replayed once
         expect_identical(.r$again, .ref$grad, info = .nm)
         # 1 and 2 threads
         expect_identical(.replayed(.S, .meth, cores = 2L)$g, .r$g, info = .nm)
-        if (.nm %in% c("theo", "infusion") && .meth == "dop853") {
-          expect_true(any(.r$replayed == 1L), info = .nm)
+        if (.nm == "slow") {
+          expect_identical(.r$replayed, rep(1L, 3L))
         }
       }
     })

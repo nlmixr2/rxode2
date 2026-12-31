@@ -1,12 +1,12 @@
-// The one-step adjoints reverse the steps of the objective's own solve (dop853, ros4): its kept record (rxStepRec.h) is
-// taken interval by interval instead of solving the subject again.  Included by rk4s.cpp.
+// The one-step adjoints reverse the steps of the objective's own solve (dop853, ros4): its kept record (rxStepRec.h)
+// is taken interval by interval instead of solving the subject again.  Included by rk4s.cpp.
 //
-// A plain solve tests its states only (est's inner solve: the plain states and their eta tangents), so a recorded step is
-// a proposal: the sensitivity of rxAdjComp.h goes along, and the steps are taken as long as its error stays within
+// A plain solve tests its states only (est's inner solve: the plain states and their eta tangents), so a recorded step
+// is a proposal: the sensitivity of rxAdjComp.h goes along, and the steps are taken as long as its error stays within
 // what the reversal's own solve allows (rxAdjCompTol a step, over all steps) and the method is stable on them.  d has
 // the plain states only: the tangents are sensitivities that the solve did test.  Where that ends, the
-// reversal's own solve goes on from the start of that step; the record's later intervals then start from other states and
-// are solved too.  The companion's values at the stages, which the reversal reads, go to the record on the way.
+// reversal's own solve goes on from the start of that step; the record's later intervals then start from other states
+// and are solved too.  The companion's values at the stages, which the reversal reads, go to the record on the way.
 #ifndef RK4S_REPLAY_H
 #define RK4S_REPLAY_H
 struct rk4sReplay {
@@ -41,7 +41,8 @@ struct rk4sReplay {
     return true;
   }
   // d of the step (t, h) with the stage states a, its new value in dHi: the scaled error
-  double tryExplicit(const rksTableau &T, const rx_solving_options_ind *ind, double t, double h, const double *a, int nq) {
+  double tryExplicit(const rksTableau &T, const rx_solving_options_ind *ind, double t, double h, const double *a,
+                     int nq) {
     const int n = P.n, s = T.s;
     rxMemResize(adjointSweep, kd, (size_t)s * n);
     for (int i = 0; i < s; ++i) {
@@ -56,8 +57,8 @@ struct rk4sReplay {
   }
   // whether an explicit step of size h from the stage state a stays inside the method's stability region (T.stabArg
   // holds 0.85 times its radius, the margin of a step that is still to be made).  The companion holds J at a.
-  bool stable(const rksTableau &T, rx_solving_options_ind *ind, t_dydt dydt, int *neq, double t, double h, const double *a,
-              int nq) {
+  bool stable(const rksTableau &T, rx_solving_options_ind *ind, t_dydt dydt, int *neq, double t, double h,
+              const double *a, int nq) {
     if (!(T.stabRe > 0.0)) return true;
     double norm = 0.0;
     for (int i = 0; i < P.n; ++i) {
@@ -146,34 +147,53 @@ struct rk4sReplay {
     for (const rk4sRosTen::E &e : H.par[0]) if (e.b < n) L[(size_t)e.a * n + e.b] += Hv[e.k] * cp[e.c];
     return luFactor(M.data(), n, piv.data());
   }
+  // whether the reversal takes recorded step k (its sensitivity in dHi)
+  bool passes(const rksTableau &T, rx_solving_options_ind *ind, t_dydt dydt, int *neq, size_t k, bool nonAuto,
+              rk4s_rec *rec) {
+    const rxStepRec &R = *rp.R;
+    const size_t at = k * (size_t)R.s * R.nq;
+    const double t = R.t0[k], h = R.h[k], *a = &R.a[at];
+    const double err = T.rosenbrock ? tryRos(T, ind, t, h, a, &R.k[at], R.nq, nonAuto, rec->hv)
+                                    : tryExplicit(T, ind, t, h, a, R.nq);
+    // (the sum over the record's steps is bounded, not each one: their size was chosen for the states)
+    if (!(sum + err <= rxAdjCompTol * (double)R.nStep())) return false;
+    sum += err;
+    return T.rosenbrock || stable(T, ind, dydt, neq, t, h, a, R.nq);
+  }
+  // the record's interval [xp, xout] from the state y; false: it has none, or one of another form
+  bool find(const rksTableau &T, int nAll, double xp, double xout, const double *yp, size_t &j) const {
+    const rxStepRec &R = *rp.R;
+    if (nAll != R.nq || R.s != T.s || !R.rows(nAll)) return false;
+    j = rp.findSeg(xp, xout, nAll, yp);
+    return j < R.seg.size() && R.holds(R.seg[j]);
+  }
+  // the sensitivity at the start of an interval: afresh at the first one and where an event may have moved the state
+  void begin(rx_solving_options_ind *ind, const rx_solving_options *op, const double *yp) {
+    const int n = P.n;
+    C.on = ind->on;
+    if (C.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
+      C.restart(ind, n, op->adjNp, yp, ind->atol2[0], ind->rtol2[0]);
+    rxMemResize(adjointSweep, z, n); rxMemResize(adjointSweep, dHi, n); rxMemResize(adjointSweep, dLo, n);
+  }
   // The recorded steps of [*xp, xout] into rec, y and *xp moved on.  true: the interval is done
   bool take(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq, int nAll,
             double *yp, double *xp, double xout, rk4s_rec *rec) {
     if (rp.R == NULL || off) return false;
     const rxStepRec &R = *rp.R;
-    const int nq = R.nq, n = P.n;
-    const size_t j = nAll == nq && R.s == T.s && R.rows(nAll) ? rp.findSeg(*xp, xout, nAll, yp) : R.seg.size();
-    if (j == R.seg.size() || !R.holds(R.seg[j])) { off = true; return false; }
-    C.on = ind->on;
-    if (C.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
-      C.restart(ind, n, op->adjNp, yp, ind->atol2[0], ind->rtol2[0]);
-    rxMemResize(adjointSweep, z, n); rxMemResize(adjointSweep, dHi, n); rxMemResize(adjointSweep, dLo, n);
+    const int nq = R.nq;
+    size_t j = 0;
+    if (!find(T, nAll, *xp, xout, yp, j)) { off = true; return false; }
+    begin(ind, op, yp);
     const bool nonAuto = T.rosenbrock && implicit_nonautonomous(ind, op, *xp, xout);
     const size_t sq = (size_t)R.s * nq, nJ = (size_t)C.nJ;
     rxStepSeg g = R.seg[j];
     const size_t n1 = g.n1, jv0 = rec->jv.size(), hv0 = rec->hv.size();
     double hMax = 0.0;
     for (g.n1 = g.n0; g.n1 < n1; ++g.n1) {
-      const double t = R.t0[g.n1], h = R.h[g.n1], *a = &R.a[g.n1 * sq];
-      const double err = T.rosenbrock ? tryRos(T, ind, t, h, a, &R.k[g.n1 * sq], nq, nonAuto, rec->hv)
-                                      : tryExplicit(T, ind, t, h, a, nq);
-      // (the sum over the record's steps is bounded, not each one: their size was chosen for the states)
-      if (!(sum + err <= rxAdjCompTol * (double)R.nStep()) ||
-          (!T.rosenbrock && !stable(T, ind, dydt, neq, t, h, a, nq))) break;
-      sum += err;
+      if (!passes(T, ind, dydt, neq, g.n1, nonAuto, rec)) break;
       std::swap(C.d, dHi);
       rec->jv.insert(rec->jv.end(), C.jv.begin(), C.jv.begin() + (size_t)T.s * nJ);
-      hMax = std::max(hMax, std::fabs(h));
+      hMax = std::max(hMax, std::fabs(R.h[g.n1]));
     }
     struct { std::vector<double> &t0, &h, &a, &J, &k; } dst = {rec->t0, rec->h, rec->a, rec->J, rec->k};
     rp.appendSeg(dst, g);
@@ -195,13 +215,19 @@ struct rk4sReplay {
   bool complete() const { return !off && rp.taken > 0; }
 };
 static thread_local rk4sReplay *rk4sReplayCur = NULL;   // of this subject's reversal (NULL: it solves for itself)
+// the interval [*xp, xout] of a recorded solve from the kept record (true), or its first steps
+static inline bool rk4sReplayTake(const rksTableau &T, rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt,
+                                  int *neq, int nAll, double *yp, double *xp, double xout, rk4s_rec *rec) {
+  return rk4sReplayCur != NULL && rec != NULL && xout != *xp &&
+    rk4sReplayCur->take(T, ind, op, dydt, neq, nAll, yp, xp, xout, rec);
+}
 // one subject's reversal: its kept record is open in it and spent at its end (a record is replayed once)
 struct rk4sReplayScope {
   int sub; const rk4sReplay &R;
   rk4sReplayScope(rk4sReplay &R_, rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
-                  int sub_, const rksTableau &T, void *spH, bool not_) : sub(sub_), R(R_) {
+                  int sub_, const rksTableau &T, void *spH, bool pairs) : sub(sub_), R(R_) {
     const int method = T.dopErr ? RX_STEP_REC_DOP853 : T.plain ? RX_STEP_REC_ROS4 : 0;
-    if (op->adjoint == 0 || not_ || method == 0 || op->stiff2 > 0 || op->hasDelay || !rxStepKeepAsk(8, sub)) return;
+    if (op->adjoint == 0 || pairs || method == 0 || op->stiff2 > 0 || op->hasDelay || !rxStepKeepAsk(8, sub)) return;
     std::vector<double> key;
     rxAdjSolveKey(key, rx, op, ind);
     if (R_.open(sub, method, key, spH, op->adjNbase, op->adjNp)) rk4sReplayCur = &R_;
