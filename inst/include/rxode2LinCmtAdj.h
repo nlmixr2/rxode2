@@ -30,7 +30,8 @@
  * rxode2LinCmtReread(ind, i, on), pointer slot 157 (found by name as well): the infusion of a modeled rate() or dur()
  * that raw record on started runs after the record at sorted position i.  It returns the sorted position of the record
  * whose rate() or dur() it has from there on (i, or with nonmem = TRUE the next data record), or -1 when it is not
- * read again there. */
+ * read again there.  For the start `on` of a fixed rate it returns the sorted position of `on` when the model has an
+ * f(), which makes rxode2 time the stop by its start, alag() included, and else -1. */
 #if defined(__cplusplus)
 extern "C" {
 #endif

@@ -79,10 +79,15 @@ void rxode2LinCmtAdjArmThread(rxLcAdjCb_t fn, void *ctx) {
   myFn = fn;
 }
 
-// which record's rate() or dur() a running modeled infusion has after the record at sorted position i (rxode2LinCmtAdj.h)
+// which record's rate() or dur() a running modeled infusion has after the record at sorted position i, and whether the
+// stop of a fixed rate is timed by its start (rxode2LinCmtAdj.h)
 int rxode2LinCmtReread(rx_solving_options_ind *ind, int i, int on) {
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-  int dataRec = 0, cmt = -1;
+  int dataRec = 0, cmt = -1, wh, wh100, whI, wh0;
+  getWh(getEvid(ind, on), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI == EVIDF_INF_RATE) {
+    return (rx->needSort & needSortF) && isFixedRateRereadStart(rx, wh0) ? getSortedPosition(ind, on) : -1;
+  }
   if (modeledRereadStart(rx, ind, i, &dataRec) == NULL || (!dataRec && ind->ix[i] != on) ||
       !modeledRereadKind(rx, modeledInfusionKind(ind, on, &cmt))) return -1;
   return rx->nonmem ? rereadNextRecord(ind, i) : i;
