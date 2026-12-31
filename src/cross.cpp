@@ -84,6 +84,10 @@ void rxCrossWatch(int subj) {
   _rxCrossWatchSubj = subj;
 }
 
+int rxCrossWatched(void) {
+  return _rxCrossWatchSubj;
+}
+
 // A solver evaluation of g at t (in time order): the first crossing between
 // two of them is a candidate
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
