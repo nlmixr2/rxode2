@@ -57,8 +57,9 @@ static bool rxLcSkipped(rx_solving_options_ind *ind, int raw, double *f) {
 static double rxLcF(rx_solving_options_ind *ind, int raw, int whI, int cmt, double t, double *yp) {
   const bool modeled = (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) && raw >= 0 &&
     raw + 1 < ind->n_all_times && getDose(ind, raw + 1) != 0.0;
-  if (whI != EVIDF_INF_RATE && !modeled) return getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp);
   rxReadAt at(ind);
+  ind->ssTime = NA_REAL;  // asked during a linCmt() interval, whose covariates are those of its middle
+  if (whI != EVIDF_INF_RATE && !modeled) return getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp);
   ind->idx = getDoseRecordIdx(ind, raw);
   at.dose(raw);
   return getAmtNoFlag(ind, ind->id, cmt, 1.0, getAllTimes(ind, raw), yp);
