@@ -1269,7 +1269,11 @@
   message (#3224).
 
 - A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
-  sensitivity jump; building the sensitivities (forward or adjoint) now warns (#3251).
+  sensitivity jump; building the forward sensitivities now warns, and the adjoint methods decline it (#3251).
+
+- The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
+  also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,
+  whose sensitivities were wrong without one.
 
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave

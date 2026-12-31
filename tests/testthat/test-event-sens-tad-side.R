@@ -53,7 +53,12 @@ rxTest({
         tolerance = 1e-5,
         info = .ka
       )
-      expect_equal(.adjoint(.txt)$rx__sens_cent_BY_tl__, .fd, tolerance = 1e-6, info = .ka)
+      if (.ka == "if (tad() < 5) ka <- 1.1") {
+        # (the adjoint declines a threshold beside a modeled alag(), here one the next dose always overtakes)
+        expect_error(.adjoint(.txt), "a switch at a fixed time after a dose")
+      } else {
+        expect_equal(.adjoint(.txt)$rx__sens_cent_BY_tl__, .fd, tolerance = 1e-6, info = .ka)
+      }
     }
   })
 
@@ -61,7 +66,7 @@ rxTest({
     skip_on_cran()
     for (.ka in c("if (tad() > 1) ka <- 0.7", "tv <- tad()\nif (tv < 2) ka <- 0.7", "if (t > tlast() + 1) ka <- 0.7")) {
       expect_warning(rxode2(.mod(.ka), calcSens = "tl"), "has no jump", info = .ka)
-      expect_warning(.adjoint(.mod(.ka)), "has no jump", info = .ka)
+      expect_error(.adjoint(.mod(.ka)), "a switch at a fixed time after a dose", info = .ka)
     }
     for (.txt in c(
       .mod("if (tad() > 0) ka <- 0.7"),
@@ -69,6 +74,33 @@ rxTest({
       "ka <- exp(tl)\nif (tad() > 1) ka <- 0.7\nd/dt(cent) <- -ka*cent"
     )) {
       expect_no_warning(rxode2(.txt, calcSens = "tl"))
+    }
+  })
+
+  test_that("the adjoint methods decline a switch at a time that moves with a parameter, however it is written", {
+    skip_on_cran()
+    .mt <- "mtime(sw) <- s0\nif (t > sw) ka <- 0.7"
+    for (.ka in c(
+      paste0("s0 <- exp(tl) + 1\n", .mt),
+      paste0("s0 ~ exp(tl) + 1\n", .mt),
+      paste0("l1 ~ exp(tl)\ns0 = l1 + 1\n", .mt),
+      "if (t > exp(tl) + 1) ka <- 0.7",
+      "l1 ~ exp(tl) + 1\nif (l1 < t) ka <- 0.7",
+      "l1 ~ exp(tl) + 1\nif (t - l1 >= 0) ka <- 0.7"
+    )) {
+      expect_error(
+        .adjoint(.mod(.ka)),
+        "does not support .* that depends on a sensitivity parameter \\(tl\\)",
+        info = .ka
+      )
+    }
+    # a threshold with a parameter, without a lag
+    .txt <- "ka <- 0.5\nif (tad() > exp(tl)) ka <- 0.7\nd/dt(cent) <- -ka*cent"
+    expect_error(.adjoint(.txt), "does not support .* that depends on a sensitivity parameter \\(tl\\)")
+    # fixed switches stay served
+    for (.txt in c(.mod("if (t > 2) ka <- 0.7"), .mod("mtime(sw) <- 2\nif (t > sw) ka <- 0.7"))) {
+      .fd <- .diff(function(p) .solve(rxode2(.txt), p)$cent, 1e-5)
+      expect_equal(.adjoint(.txt)$rx__sens_cent_BY_tl__, .fd, tolerance = 1e-6, info = .txt)
     }
   })
 })

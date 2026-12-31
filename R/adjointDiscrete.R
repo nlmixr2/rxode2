@@ -601,37 +601,72 @@
   invisible(TRUE)
 }
 
-## An mtime() that moves with a sensitivity parameter needs a time-jump term the
-## adjoint does not have; refuse it.
-.rxAdjointAssertMtime <- function(mv, calcSens) {
-  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
-  .mt <- grep("^mtime[(]", .norm, value = TRUE)
-  if (length(.mt) == 0L) {
-    return(invisible(TRUE))
-  }
-  .rhs <- function(l) sub(";[[:space:]]*$", "", sub("^[^=]*=", "", l))
-  .vars <- function(l) tryCatch(all.vars(str2lang(.rhs(l))), error = function(e) character(0))
-  .asg <- grep("^[A-Za-z._][A-Za-z0-9._]*[[:space:]]*=[^=]", .norm, value = TRUE)
-  .asgNm <- sub("[[:space:]]*=.*$", "", .asg)
-  .dep <- unique(unlist(lapply(.mt, .vars)))
-  .seen <- character(0)
-  while (length(setdiff(.dep, .seen))) {
-    .new <- setdiff(.dep, .seen)
-    .seen <- c(.seen, .new)
-    .dep <- unique(c(.dep, unlist(lapply(.asg[.asgNm %in% .new], .vars))))
-  }
-  .bad <- intersect(.dep, calcSens)
-  if (length(.bad)) {
+## A switch at a time that moves with a sensitivity parameter needs a time-jump term
+## the adjoint does not have; refuse it.  Read from the loaded model, which follows
+## assignments of every kind: an mtime(), a comparison of time with an expression of the
+## parameters (`t > lag + 1`), and one of the dose clock (`tad() > 1`) when its threshold or
+## a modeled alag() moves it (a switch at the dose itself, `tad() > 0`, has the dose's jump).
+.rxAdjointAssertMtime <- function(model, st, calcSens) {
+  .p <- .rxSEres(calcSens)
+  .free <- function(e) .rxEventSensFreeSyms(.rxSEfollow(model, e, by = .p))
+  .mt <- model$..mtimeOrd
+  .mtFree <- lapply(.mt, function(.v) .free(get(paste0("rx__mtimeRhs_", .v, "__"), envir = model)))
+  .stop <- function(what, bad) {
     stop(
       sprintf(
-        paste0(
-          "the discrete adjoint does not support an mtime()",
-          " that depends on a sensitivity parameter (%s); use sensMethod=\"forward\""
-        ),
-        paste(.bad, collapse = ", ")
+        "the discrete adjoint does not support %s that depends on a sensitivity parameter (%s); use sensMethod=\"forward\"",
+        what,
+        paste(calcSens[.p %in% bad], collapse = ", ")
       ),
       call. = FALSE
     )
+  }
+  .bad <- intersect(unlist(.mtFree), .p)
+  if (length(.bad)) {
+    .stop("an mtime()", .bad)
+  }
+  .atDose <- function(e) {
+    .d <- symengine::expand(symengine::get_args(e)[[1L]] - symengine::get_args(e)[[2L]])
+    .c <- .rxTlCalls(.d)
+    if (length(.c) != 1L) {
+      return(FALSE)
+    }
+    .c <- .c[[1L]]
+    .t <- if (startsWith(as.character(.c), "ta")) 0 else symengine::S("t")
+    any(vapply(
+      list(.d - (.t - .c), .d + (.t - .c), .d - .c, .d + .c),
+      function(.x) paste(symengine::expand(.x)) == "0",
+      NA
+    ))
+  }
+  .walk <- function(e) {
+    if (is.numeric(e)) {
+      return(invisible())
+    }
+    if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% c("rxGeq", "rxGt", "rxLeq", "rxLt")) {
+      .fv <- .free(e)
+      .clock <- length(.rxTlCalls(e)) > 0L
+      .bad <- intersect(.fv, .p)
+      if (length(.bad) && (.clock || any(c("t", "time") %in% .fv))) {
+        .stop(sprintf("a switch at a time ('%s')", rxFromSE(e)), .bad)
+      }
+      if (.clock && !is.null(.rxTlSensInfo(model, st, calcSens, list(e))) && !.atDose(e)) {
+        stop(
+          "the discrete adjoint does not support a switch at a fixed time after a dose ('",
+          rxFromSE(e),
+          "') together with an alag() that depends on a sensitivity parameter; use sensMethod=\"forward\"",
+          call. = FALSE
+        )
+      }
+    }
+    for (.a in as.list(symengine::get_args(e))) {
+      .walk(.a)
+    }
+    invisible()
+  }
+  for (.s in st) {
+    .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
+    if (!is.null(.f)) .walk(.f)
   }
   invisible(TRUE)
 }
@@ -747,7 +782,6 @@
     stop("discrete adjoint requires a model with ODE states", call. = FALSE)
   }
   .carry <- .rxAdjointCarryLines(.model, rxode2::rxModelVars(object), .st)
-  .rxDoseClockSwitchCheck(.model, rxode2::rxModelVars(object), calcSens, "adjoint sensitivities")
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .model$..followBy <- .rxSEres(c(.st, calcSens)) # .rxSEfollow()
   .fromSE <- function(nm) {
@@ -797,7 +831,7 @@
   .rxAdjointAssertLinCmt(rxode2::rxModelVars(object), .st, c(.odeLines, .fLines, .carry$ode))
   .rxAdjointAssertModifiers(.model, .st)
   .rxAdjointAssertPast(.model, .st, calcSens)
-  .rxAdjointAssertMtime(rxode2::rxModelVars(object), calcSens)
+  .rxAdjointAssertMtime(.model, .st, unique(c(calcSens, hvp)))
   .fxLines <- character(0)
   # Analytic Jacobian for the stiff adjoint solvers only (Rosenbrock/implicit-RK
   # and the dop853s+ros4s composite).  Emit the nonzero base block (F_X) as real
