@@ -1316,7 +1316,8 @@ static void cgMexpOffRows(int nCol) {
     if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
     if (nCol) {
       sAppend(&sbOut, ") for (int _c = 0; _c < %d; _c++) _mat[_c * %d + __DDT%d__] = 0.0;\n", nCol, nCol, i);
-      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n", i, nCol, i, nCol);
+      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n",
+              i, nCol, i, nCol);
     } else {
       sAppend(&sbOut, ") _matf[__DDT%d__] = 0.0;\n", i);
     }
@@ -2127,7 +2128,7 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
           nState, nLhs, nPar);
   sAppend(&sbOut, "#define RXG_NEQ1 %d\n#define RXG_NLHS1 %d\n#define RXG_NPAR1 %d\n",
           nState > 0 ? nState : 1, nLhs > 0 ? nLhs : 1, nPar > 0 ? nPar : 1);
-  sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (found_jac == 1 && good_jac == 1) ? 1 : 0);
+  sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (rxJacGiven() && !rxJacPlainGiven()) ? 1 : 0);
   sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
   sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
   sFree(&keyHdr);

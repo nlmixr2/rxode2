@@ -36,18 +36,15 @@ rxTest({
       ),
       .script
     )
-    # system2(env=) makes the Windows child fail at once (status 5): the variables
-    # are set in this process and inherited
+    # (not system2(env =): on Windows that puts the settings on Rscript's command line)
     .out <- withr::with_envvar(
       c(NOT_CRAN = "true", OMP_NUM_THREADS = "4"),
-      suppressWarnings(
-        system2(
-          file.path(R.home("bin"), "Rscript"),
-          args = c("--vanilla", shQuote(.script)),
-          stdout = TRUE,
-          stderr = TRUE
-        )
-      )
+      suppressWarnings(system2(
+        file.path(R.home("bin"), "Rscript"),
+        args = c("--vanilla", shQuote(.script)),
+        stdout = TRUE,
+        stderr = TRUE
+      ))
     )
     unlink(.script)
     .out
