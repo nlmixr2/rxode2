@@ -12,7 +12,7 @@ rxTest({
     # the derivative read there differs
     .ml <- paste0(.rrB, "alag(depot)=lg\ndur(depot)=(D1-0.1)*exp(-(b-0.2)*t)")
     .mp <- paste0(.rrB, "alag(depot)=lg\ndur(depot)=D1")
-    for (.me in c("dop853s", "liblsodaadj")) {
+    for (.me in c("dop853s", "liblsodaadj", "cvodesadj")) {
       expect_true(.refused(.rrAdj(.ml, c("ka", "b", "lg"), .rrEvDur, .me)), label = .me)
       # a parameter-only one reads the same derivative and still solves
       .s <- .rrAdj(.mp, c("ka", "D1", "lg"), .rrEvDur, .me)
