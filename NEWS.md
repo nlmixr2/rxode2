@@ -21,6 +21,14 @@
 
 ## Internal
 
+- `convertId_()` finds a repeated integer id with a hash rather than a
+  red-black tree, so finding a data set's distinct ids costs one hash lookup
+  per record.  The levels still follow the order the ids appear in.  The other
+  column types are unchanged, a double's NA included.
+
+- `etTrans()` no longer zero-fills its event columns (`ID`, `TIME`, `EVID`,
+  `AMT`, `II`, `DV`, `CMT`, `CENS` and `LIMIT`) before its fill loop writes
+  every row of each of them.
 - `rxSolve()` decides whether a character `cmt` column holds compartment
   numbers from the distinct names rather than every record.  A model with
   named compartments ran `as.integer()` over the whole column, discarded the
