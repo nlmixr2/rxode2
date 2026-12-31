@@ -316,13 +316,23 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   }
   for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
     # unclass(): an rxRateDur or rxEvid column matches as text
-    if (any(unclass(dat[[.col]]) %in% c(-1, -2))) {
+    .x <- unclass(dat[[.col]])
+    if (any(.x == -1 | .x == -2, na.rm = TRUE)) {
       return(TRUE)
     }
   }
   .evid <- unclass(dat[["evid"]])
-  is.numeric(.evid) &&
-    any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
+  if (!is.numeric(.evid)) {
+    return(FALSE)
+  }
+  # only a hand-encoded internal evid carries a modeled rate or duration, and
+  # ordinary data has none, so test for one before decoding: the decode builds
+  # a record-length temporary per operation and hashes one of them for %in%
+  if (!any(.evid >= 100, na.rm = TRUE)) {
+    return(FALSE)
+  }
+  .rateI <- (.evid[!is.na(.evid) & .evid >= 100] %/% 10000) %% 10
+  any(.rateI == 8 | .rateI == 9)
 }
 
 #' Whether a model splits a bolus into a modeled infusion
@@ -880,7 +890,23 @@ rxMemoryEstimate <- function(
   }
   # ros4's per-thread stepper scratch, as the method or a composite's stiff
   # secondary ("dop853+ros4")
-  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+  # ros4s (213) runs that stepper for its own steps, over the states and nBase
+  # more sensitivities, with the neq x neq Jacobian it copies them from
+  .method2 <- c(stiff, if (is.null(.ci)) NA_integer_ else .ci$stiff2)
+  if (any(.method2 == 213L, na.rm = TRUE)) {
+    .nb <- if (is.null(model)) {
+      0
+    } else if (.adjCo[2] > 0) {
+      .adjCo[1]
+    } else {
+      .mi$adjNbase
+    }
+    .sizes <- c(
+      .sizes,
+      rxMemoryRos4Components_(as.integer(neq + .nb), as.integer(cores)) +
+        max(1, cores) * 8 * (as.numeric(neq)^2 + 2 * as.numeric(neq + .nb))
+    )
+  } else if (any(.method2 == 13L, na.rm = TRUE)) {
     .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
   }
   # the block system of a forward-sensitivity model, for every implicit method
