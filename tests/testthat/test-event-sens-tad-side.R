@@ -83,6 +83,7 @@ rxTest({
       .mod("if (tad() > 1) ka <- 0.7"),
       .mod("tv <- tad()\nif (tv < 2) ka <- 0.7"),
       .mod("if (t > tlast() + 1) ka <- 0.7"),
+      .mod("if (tad() > 1) {\n ka <- 0.7\n} else {\n ka <- 0.5\n}"),
       # a threshold with a parameter, without a lag
       "ka <- 0.5\nif (tad() > exp(tl)) ka <- 0.7\nd/dt(cent) <- -ka*cent"
     )) {

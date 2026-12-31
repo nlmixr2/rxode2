@@ -157,7 +157,8 @@ rxTest({
       rxode2(.mod("tad() > exp(tp)", ""), calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"),
       "has no jump"
     )
-    # nothing moves
+    # nothing moves, or the dose itself does
+    expect_no_warning(rxode2(.mod("tad() > 0"), calcSens = "tl"))
     expect_no_warning(rxode2("k <- exp(lk)\nif (tad() > 1) k <- 0.7\nd/dt(cent) <- -k*cent", calcSens = "lk"))
   })
 })
