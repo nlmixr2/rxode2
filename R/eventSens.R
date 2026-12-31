@@ -859,8 +859,8 @@
 
 #' Can the jump move a dose at the orders the model carries?
 #'
-#' The second order refuses a right-hand side with delay() and the third one that
-#' reads the time (`.rxEventSensDerivs()`, `.rxEventSensInfo()`).
+#' The second order refuses a right-hand side with delay()
+#' (`.rxEventSensDerivs()`).
 #' @param model Loaded symbolic model.
 #' @param map result of `.rxEventSensMap(obj)`.
 #' @return `TRUE` when neither applies.
@@ -875,7 +875,7 @@
     function(.n) grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(get(.n, envir = model)), perl = TRUE),
     logical(1)
   )
-  !any(.delay) && (is.null(map$map3) || .rxEventSensAuto(model, map$states))
+  !any(.delay)
 }
 
 #' Decode which compartments carry modeled alag/F/rate/dur
@@ -1710,13 +1710,15 @@
 #' (pIdx*np2 + qIdx) and 0-based compartments of its pairs (01, 02, 12) and its
 #' own compartments.  Moving-time jumps take x_tt / x_tta / x_ttt from the
 #' right-hand side with a helper direction c0 (c1 for a = c0) in time's place,
-#' so they need the pairs (a, c0) and (c0, c1).
+#' so they need the pairs (a, c0) and (c0, c1).  A right-hand side that reads the
+#' time takes them from differences along the solution (no helper direction).
 #' @param map Filtered `.rxEventSensMap()` result.
 #' @param useCalcJac matExp()/indLin() model.
 #' @param auto `derivs$auto3`.
 #' @return `NULL` without third-order compartments, else list(n3, flag, vals):
 #'   flag bit 1 = fixed-time jumps, 2 = moving-time jumps too, 4 = the
-#'   fixed-time fallback on each slot's own compartment only; vals the trailer.
+#'   fixed-time fallback on each slot's own compartment only, 8 = moving-time
+#'   jumps by differences in time; vals the trailer.
 #' @noRd
 .rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
   .m2 <- map$map2
@@ -1808,7 +1810,7 @@
   }
   # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block)
   .diag <- !is.na(.c0) && .c2e(.c0, .c0)[1] >= 0L
-  .move <- .ok && auto && (!is.na(.c1) || .diag)
+  .move <- .ok && (!auto || !is.na(.c1) || .diag)
   .hc <- unlist(lapply(.sp, function(.a) {
     if (is.na(.c0)) {
       return(rep(-1L, 2L * .ns))
@@ -1818,7 +1820,7 @@
     }
     c(.c2(.a, .c0), .c2(.c0, .a))
   }))
-  .flag <- as.integer(.ok) + 2L * as.integer(.move) + 4L * as.integer(.fix)
+  .flag <- as.integer(.ok) + 2L * as.integer(.move) + 4L * as.integer(.fix) + 8L * as.integer(.move && !auto)
   list(
     n3 = .n3,
     flag = .flag,
@@ -2509,8 +2511,8 @@
     lag3 = .build3(map$lagCmt, "lag"),
     rate3 = .build3(map$rateCmt, "rate"),
     dur3 = .build3(map$durCmt, "dur"),
-    ## the physical right-hand side reads no time (ev3 moving-time jumps take
-    ## its time derivatives from the sensitivity rows)
+    ## the physical right-hand side reads no time, so the ev3 moving-time jumps
+    ## take its time derivatives from the sensitivity rows (else differences)
     auto3 = is.null(map$map3) ||
       !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt)) ||
       .rxEventSensAuto(.model, .states),
@@ -4030,8 +4032,8 @@ rxEventSensDeactivate <- function() {
         "third-order sensitivities (calcSens3) are not supported with a modeled ",
         paste(.bad, collapse = "/"),
         " that depends on a sensitivity parameter in this model (the exact moving-event ",
-        "jump needs the dense layout without matExp()/indLin(), a right-hand side that ",
-        "does not read the time, and second-order sensitivities of the parameter); use ",
+        "jump needs the dense layout without matExp()/indLin() and second-order ",
+        "sensitivities of the parameter); use ",
         "calcSens/calcSens2 only, or fix the alag()/rate()/dur() to constants",
         call. = FALSE
       )
