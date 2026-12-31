@@ -111,7 +111,7 @@ rxTest({
     expect_equal(rxode2(.deriv, calcSens = .nm, calcSens2 = .nm, calcJac = TRUE)$eventSens, "fd")
     .time <- paste0("y(0)<-10\nd/dt(y) <- -k*y*t\n", .lag)
     expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcJac = TRUE)$eventSens, "jump")
-    expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcSens3 = "l", calcJac = TRUE)$eventSens, "fd")
+    expect_equal(rxode2(.time, calcSens = "l", calcSens2 = "l", calcSens3 = "l", calcJac = TRUE)$eventSens, "jump")
   })
 
   test_that("parameters named like functions compile in the delay() terms (#2780)", {

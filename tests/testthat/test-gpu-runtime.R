@@ -291,8 +291,9 @@ rxTest({
     })
     .run <- .rxGpuRun(.m, "rkt54", 2L, backend = "cpu")
     .lay <- .run$lib$layout
-    ## AutoSwitch state, filled flag, key (tka, tcl, wt), values (ka, cl)
-    expect_equal(.lay[["ad"]], 4L + 1L + 3L + 2L)
+    ## AutoSwitch state, filled flag, key (tka, tcl, wt), values (ka, cl), and
+    ## the two the Jacobian lines share (exp(tka), exp(tcl))
+    expect_equal(.lay[["ad"]], 4L + 1L + 3L + 2L + 2L)
     .p <- .pmat(.m, 2, tka = log(1.5), tcl = log(0.3), wt = 80)
     .p[2, rxModelVars(.m)$params == "wt"] <- 60
     .y <- matrix(c(100, 0), 2, 2, byrow = TRUE)
