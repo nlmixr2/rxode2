@@ -4,8 +4,17 @@
 // Shared by the Rosenbrock drivers (libode's and odeint's ros4): whether
 // their df/dt term can be nonzero over an interval.
 
+#include <cfloat>
+#include <cmath>
 #include <vector>
 #include "parQuarters.h"
+
+// The second time of ros4's df/dt difference (libode's ode_dfdt_() step, sqrt(DBL_EPSILON) max(|t|, 1)), which the
+// reversal of ros4's steps (rk4s.cpp) differentiates too
+static inline double rxFtTime1(double t) {
+  volatile double t1 = t + std::sqrt(DBL_EPSILON) * (std::fabs(t) > 1.0 ? std::fabs(t) : 1.0);
+  return t1;
+}
 
 extern "C" int rxModelTimeDep;
 extern "C" int rxDydtForceN(void);
