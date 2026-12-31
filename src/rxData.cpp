@@ -8153,6 +8153,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     object = rxode2(object);
     rxSolveDat->mv = rxModelVars(object);
   }
+  // The event data belongs to the model as given: the Jacobian model swapped in
+  // below has the same parameters and states, and a table etTrans() translated
+  // for the given model is used as it is
+  RObject dataModel = object;
   if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
       (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
        rxImplicitMethod(asInt(rxControl[Rxc_stiff2], "stiff2")))) {
@@ -8644,7 +8648,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // Update event table with observations if they are missing
     {
       rxEtTransStrCmpParamsGuard strCmpParams(rxSolveDat->par1);
-      rxSolve_ev1Update(object, rxControl, specParams, extraArgs, params,
+      rxSolve_ev1Update(dataModel, rxControl, specParams, extraArgs, params,
                         ev1, inits, rxSolveDat);
     }
 
@@ -8822,7 +8826,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     _lastT0 = clock();
 #endif// rxSolveT
     if (!didNesting) {
-      rxSolve_simulate(object, rxControl, specParams, extraArgs,
+      rxSolve_simulate(dataModel, rxControl, specParams, extraArgs,
                        params, ev1, inits, rxSolveDat);
       // RSprintf("\nold method:\n");
     } else {
@@ -9836,6 +9840,8 @@ extern "C" {
   extern int rxLsodaN, rxLsodaNb;
   extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
   extern int rxLsodaNcol;
+  extern int *rxLsodaPair, *rxLsodaPos;
+  extern int rxLsodaNpair;
 }
 
 // The forward-sensitivity layout of a model's states, for ros4's block solve
@@ -9850,8 +9856,8 @@ extern "C" {
 struct rxSensLay {
   int ros4N = 0, ros4Max = 0;
   int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
-  std::vector<int> off, row, pat, dep, col;
-  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
+  std::vector<int> off, row, pat, dep, col, pair, pos;
+  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, -1};
   // per state, the order of its forward sensitivity (ssAnderson.h); empty when there is none
   std::vector<int> depth;
 };
@@ -10002,6 +10008,33 @@ static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int>
   rxSensColours(d, nb, col, ncol);
   dep = d;
 }
+// the block of the parts p[i], i in `mask`: 0 when there is none, -1 when two have these parts
+static int rxSensPartBlock(const std::multimap<std::string, int> &idx, const std::vector<std::string> &p, int mask) {
+  std::vector<std::string> q;
+  for (size_t i = 0; i < p.size(); i++) if (mask & (1 << i)) q.push_back(p[i]);
+  const std::string k = rxSensKey(q);
+  const size_t m = idx.count(k);
+  return m == 0 ? 0 : m > 1 ? -1 : idx.find(k)->second;
+}
+// rxLsodaLay.pair: for every way to split the parts of block b into T and O, both not empty (called after
+// rxSensReads() accepted the names: the blocks read come earlier).  False when two blocks have the same parts.
+static bool rxSensPairs(const std::vector<std::string> &suf, std::vector<int> &pair) {
+  std::vector<std::vector<std::string>> part(suf.size());
+  std::multimap<std::string, int> idx;
+  pair.clear();
+  if (!rxSensParts(suf, part, idx)) return false;
+  for (int b = 1; b < (int)suf.size(); b++) {
+    const int all = (1 << part[b].size()) - 1;
+    std::map<std::pair<int, int>, int> times;
+    for (int mask = 1; mask < all; mask++) {
+      const int T = rxSensPartBlock(idx, part[b], mask), O = rxSensPartBlock(idx, part[b], all - mask);
+      if (T < 0 || O < 0) return false;
+      if (T > 0 && O > 0) times[std::make_pair(T, O)]++;
+    }
+    for (const auto &m : times) pair.insert(pair.end(), {b, m.first.first, m.first.second, m.second});
+  }
+  return true;
+}
 // ros4: whole blocks of n, one suffix per block
 static void rxSensRos4(const std::vector<std::string> &state, const std::vector<std::string> &base, rxSensLay &L) {
   const int n = (int)base.size(), ns = (int)state.size();
@@ -10062,6 +10095,17 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
   off.push_back(ns);
   return true;
 }
+// rxLsodaLay.npair, and `pair` filled
+static int rxSensNpair(const std::vector<std::string> &suf, const int *dep, std::vector<int> &pair) {
+  return dep != NULL && rxSensPairs(suf, pair) ? (int)pair.size() / 4 : -1;
+}
+// rxLsodaLay.pos
+static std::vector<int> rxSensPos(const std::vector<int> &off, const std::vector<int> &row, int nb, int n) {
+  std::vector<int> pos((size_t)nb * n, -1);
+  for (int b = 0; b < nb; b++)
+    for (int s = off[b]; s < off[b + 1]; s++) pos[(size_t)b * n + row[s]] = s;
+  return pos;
+}
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
   L.depth = rxSensDepth(state);
@@ -10086,7 +10130,11 @@ static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) 
   int ncol = 0;
   rxLsodaSensDep(sufs, L.dep, L.col, ncol);
   const int *dep = L.dep.empty() ? NULL : L.dep.data();
-  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol};
+  L.pos = rxSensPos(off, row, nb, n);
+  // rx_as_ states are not named by parameter
+  const int npair = as ? -1 : rxSensNpair(sufs, dep, L.pair);
+  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol,
+             L.pair.data(), L.pos.data(), npair};
 }
 static void rxSensLayBuild(CharacterVector state, rxSensLay &L) {
   std::vector<std::string> st(state.size());
@@ -10107,6 +10155,9 @@ static void rxSensLayInstall(CharacterVector state) {
   rxLsodaDep = (int*)rxSensLayGlobal.lsoda.dep;
   rxLsodaCol = (int*)rxSensLayGlobal.lsoda.col;
   rxLsodaNcol = rxSensLayGlobal.lsoda.ncol;
+  rxLsodaPair = (int*)rxSensLayGlobal.lsoda.pair;
+  rxLsodaPos = (int*)rxSensLayGlobal.lsoda.pos;
+  rxLsodaNpair = rxSensLayGlobal.lsoda.npair;
 }
 // A peer model's layout (ind_solve_peer(): rx_peer_fns state / nState), built on its first solve
 // and kept for the life of the process; a cache keeps one per distinct state vector.  The solves
@@ -10162,6 +10213,17 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
   for (int b = 0; b < nb; b++) INTEGER(ret)[2 + b] = L.lsoda.col[b];
   for (int i = 0; i < nb * nb; i++) INTEGER(ret)[2 + nb + i] = L.lsoda.dep[i];
   return ret;
+}
+// The block system the names of these states give (sensBlock.h), for .rxJacPlainOnly(): the plain states n, the
+// first state of every block and the end (off), each state's plain state (row, from 0) and the couplings (pair, one
+// column each); NULL when they give none
+extern "C" SEXP _rxode2_rxSensBlockLay(SEXP st) {
+  rxSensLay L;
+  rxSensLayBuild(CharacterVector(st), L);
+  if (L.lsoda.npair < 0) return R_NilValue;
+  IntegerVector pair(L.pair.begin(), L.pair.end());
+  pair.attr("dim") = IntegerVector::create(4, L.lsoda.npair);
+  return List::create(_["n"] = L.lsoda.n, _["off"] = L.off, _["row"] = L.row, _["pair"] = pair);
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
 extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }

@@ -97,6 +97,18 @@
   a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
   faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
 
+- Fits with `ros4`, `ros43`, `ros6`, `radauiia5` and the other implicit methods are set up about as fast as with
+  `liblsoda` (#3134), and models with hundreds of sensitivity states now work.  The symbolic Jacobian of a model with
+  sensitivities has the lines of the model's own states only; every sensitivity block has that same diagonal block, so
+  one small factorization per step solves them all, and the couplings between the blocks come from differences of the
+  right-hand side.  A model with sensitivity states whose equations do not have this form, or
+  with a state in a comparison, `if`, `abs()`, `max()` or the like, keeps the whole Jacobian.
+  `rxModelVars()$trans["jac"]` is `"plain"` for a model with the lines of its own states only.  Models without sensitivities solve as before, bit for bit.
+- Shorter C compile of generated models: the subject-level constants function tests its lines' parameters in one loop over
+  a table instead of one written-out condition per line.  The values are the same.
+- `rxOptExpr()`: a model with a number of 15 significant digits that ends in 1 or 9 (`0.892198252055701`, common after a
+  constant such as `(WT/70)^0.75` is folded) is optimized by the C pass; it fell back to the much slower R pass.  The
+  optimized text is unchanged.
 - `rxode2EventSensThreadShape()` (C): one thread solves under its own event-sensitivity shape (saved with
   `rxode2EventSensShapeSave()`) while the other threads keep the installed one, so a package can solve two models with
   different dose-event sensitivities inside one parallel loop.  The shape carries its model's analytic Jacobian, so
@@ -814,6 +826,11 @@
   given; the wipe now stops at what the subject was allocated.  The solve
   reports the failure as it always did.
 
+- A table `etTrans()` translated for a model can be solved with an implicit method (`ros4`, `radauiia5`, ...):
+  the model with the Jacobian uses it as it is.  It was translated again, which lost the covariates that are
+  constant in each subject ("parameter(s) are required for solving"), or, when the parameters also held one,
+  used that value instead of the data's (nlmixr2est#2647).
+
 - `ssMethod = "anderson"` now reaches the steady state of higher-order sensitivity states of a slowly
   eliminated compartment: the orders are accelerated in turn instead of all at once, where round-off decided
   whether it gave up (with the "did not converge within 'maxSS' doses" warning).
@@ -830,6 +847,7 @@
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
 
+- The model with the symbolic Jacobian that the implicit and Rosenbrock methods (`ros4`, `radauiia5`, ...) solve is built in much less time and memory for large models: common subexpressions of the `df()/dy()` lines are written once, and the text used to derive them is no longer parsed and compiled.
 * Forward event sensitivities (`eventSens = "jump"`) are now right when `alag()`
   depends on a parameter only through `delay()` and `f()` reads the dose times;
   at the stop of a data duration whose `alag()` reads `delay()`; for an infusion

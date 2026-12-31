@@ -883,6 +883,14 @@ rxMemoryEstimate <- function(
   if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
     .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
   }
+  # the block system of a forward-sensitivity model, for every implicit method
+  .nSens <- if (is.null(model)) 0L else length(rxModelVars(model)$sens)
+  if (.nSens > 0L && .nSens < neq && (rxIsImplicit(stiff) || (!is.null(.ci) && rxIsImplicit(.ci$stiff2)))) {
+    .sizes <- c(
+      .sizes,
+      rxMemorySensBlkComponents_(as.integer(neq), as.integer(neq - .nSens), as.integer(cores))
+    )
+  }
   # spline/pchip covariate knot buffers (src/approx.cpp)
   .covInterp <- if (is.null(control)) NULL else control$covsInterpolation
   if (
@@ -998,6 +1006,7 @@ rxMemoryEstimate <- function(
     "indLinExpCache",
     "indLinWork",
     "ros4Work",
+    "sensBlkWork",
     "extraDosing",
     "gpuHostWork",
     "gpuHostState",
@@ -1122,6 +1131,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
     indLinWork = "indLinWork (per-thread indLin scratch)",
     ros4Work = "ros4Work (per-thread ros4 stepper scratch)",
+    sensBlkWork = "sensBlkWork (per-thread block system of the implicit methods)",
     indOwnAlloc = "indOwnAlloc (per-individual event/solve arrays)",
     gSampleCov = "gSampleCov (resampled covariate index)",
     gEtaPre = "gEtaPre (pre-generated eta draws)",

@@ -249,7 +249,9 @@ SEXP generateModelVars(void) {
   SET_STRING_ELT(tran,0,Rf_mkChar(_bufw.s));
 
   SET_STRING_ELT(trann,1,Rf_mkChar("jac"));
-  if (found_jac == 1 && good_jac == 1){
+  if (rxJacPlainGiven()) {
+    SET_STRING_ELT(tran,1,Rf_mkChar("plain")); // the plain states' part of a sensitivity model's
+  } else if (rxJacGiven()) {
     SET_STRING_ELT(tran,1,Rf_mkChar("fulluser")); // Full User Matrix
   } else {
     SET_STRING_ELT(tran,1,Rf_mkChar("fullint")); // Full Internal Matrix

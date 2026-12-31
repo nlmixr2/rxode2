@@ -3961,18 +3961,81 @@ rxSolveCacheEnv$.order <- character()
   line
 }
 
+#' Jacobian lines with their common subexpressions written once
+#'
+#' The derivatives come out of symengine with every intermediate variable
+#' substituted, so entries repeat long texts and the C compiler's time grows
+#' much faster than the model.  rxOptExpr() reads the entries as ordinary
+#' assignments; its temporaries are renamed so they cannot meet the model's
+#' (they stay `rx_expr_...`: with `nonmem = TRUE` those keep the solver's time).
+#'
+#' @param df `df()/dy()` lines
+#' @param code text of the model the lines are appended to
+#' @return the temporaries and the `df()/dy()` lines, in evaluation order
+#' @noRd
+.rxJacShare <- function(df, code) {
+  if (length(df) == 0L) {
+    return(df)
+  }
+  .lhs <- sub("=.*", "", df)
+  .base <- "rxJacShare"
+  while (grepl(.base, code, fixed = TRUE)) {
+    .base <- paste0(.base, "X")
+  }
+  .rhs <- sub("^[^=]*=", "", df)
+  # delay(state, ), tad(state) and the like parse only beside the state's d/dt(): plain names stand for them
+  .re <- paste0(
+    "(?<![A-Za-z0-9_.])(?:delay|",
+    paste(.rxToSEDualVarFunction, collapse = "|"),
+    ")(\\((?:[^()]|(?1))*\\))"
+  )
+  .m <- gregexpr(.re, .rhs, perl = TRUE)
+  .call <- unique(unlist(regmatches(.rhs, .m)))
+  regmatches(.rhs, .m) <- lapply(regmatches(.rhs, .m), function(x) {
+    paste0(.base, "Call", match(x, .call), recycle0 = TRUE)
+  })
+  .text <- paste0(.base, "Line", seq_along(df), "=", .rhs, collapse = "\n")
+  .opt <- tryCatch(strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]], error = function(e) NULL)
+  if (is.null(.opt)) {
+    return(df)
+  }
+  # only the temporaries rxOptExpr() wrote: the model can have such names too
+  .tmp <- unique(sub("^(rx_expr_[^~=]*)[~=].*", "\\1", grep("^rx_expr_[^~=]*[~=]", .opt, value = TRUE)))
+  .m <- gregexpr("(?<![A-Za-z0-9_.])rx_expr_[A-Za-z0-9_.]*", .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) {
+    ifelse(x %in% .tmp, sub("^rx_expr_", paste0("rx_expr_", .base, "_"), x), x)
+  })
+  .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
+  .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
+  .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
+  .m <- gregexpr(paste0("\\b", .base, "Call[0-9]+\\b"), .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) .call[as.integer(sub("^.*Call", "", x))])
+  # rxOptExpr() ends its lines with ";" only for some texts
+  paste0(sub(";$", "", .opt), ";")
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
 #' only the state-by-state entries, as every Rosenbrock/implicit method needs.
 #'
+#' For a forward-sensitivity model the solvers need only the rows and columns
+#' of the plain states (src/sensBlock.h): the other lines are left out, and the
+#' symbolic work and the compile no longer grow with the sensitivities.
+#'
 #' @param object rxode2 model
+#' @param full the lines of the sensitivity states too (device code)
 #' @return list with the model `code` and the compiled model `obj`
 #' @noRd
 #' @author Matthew L. Fidler
-.rxJacStateModel <- function(object) {
+.rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
+  if (.mvCur$trans[["jac"]] == "plain") {
+    # its lines are not the ones wanted, or the caller would not ask
+    .origText <- .rxJacDropLines(.origText)
+  }
+  .plain <- !full && .rxJacPlainOnly(object)
   # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
   # but a solve integrates them: differentiate them under plain names
   .sens <- .mvCur$sens
@@ -3983,21 +4046,35 @@ rxSolveCacheEnv$.order <- character()
   }
   .tmp <- paste0(.base, seq_along(.sens))
   .ord <- order(-nchar(.sens))
-  .jacText <- .origText
+  .jacText <- if (.plain) .rxJacDropSens(.origText) else .origText
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
-  .mv <- suppressMessages({
-    rxModelVars(rxode2::rxode2(.jacText, calcJac = TRUE))
-  })
+  # the df()/dy() lines straight from symengine: calcJac = TRUE would parse
+  # them unshared, which runs out of memory for large models
+  # quiet like rxode2() under suppressMessages(): the progress bar is printed from C
+  .silent <- .rxGetSilent()
+  on.exit(rxSetSilentErr(.silent), add = TRUE)
+  rxSetSilentErr(1L)
+  .mv <- suppressMessages(rxModelVars(.jacText))
+  .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
+  suppressMessages(.rxJacobian(.s, FALSE))
   .states <- .mvCur$state
-  .normCode <- strsplit(rxNorm(.mv), "\n")[[1]]
+  if (.plain) {
+    .states <- setdiff(.states, .sens)
+  }
+  .normCode <- .rxRestoreLiteralThetaEta(
+    c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
+    .mv$params
+  )
+  .normCode <- unlist(strsplit(.normCode, "\n"))
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
   .origCode <- strsplit(.origText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
+  .df <- character(0)
 
   for (.line in .normCode) {
     if (grepl("^df\\(", .line)) {
@@ -4010,14 +4087,14 @@ rxSolveCacheEnv$.order <- character()
               stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
             }
           }
-          if (!(.line %in% .origCode) && !(.line %in% .fc)) {
-            .fc <- c(.fc, .line)
+          if (!(.line %in% .origCode)) {
+            .df <- c(.df, .line)
           }
         }
       }
     }
   }
-  .fc <- paste(.fc, collapse = "\n")
+  .fc <- paste(c(.fc, .rxJacShare(unique(.df), .origText)), collapse = "\n")
   .obj <- rxode2(.fc)
   # the caller binds it at once (a background build would read as not loaded)
   .rxCompileAsyncJoinModel(.obj)
@@ -4073,6 +4150,9 @@ rxSolveCacheEnv$.order <- character()
 .rxJacSolveModelC <- function(object) {
   tryCatch(
     {
+      if (.rxJacReady(object)) {
+        return(NULL)
+      }
       .c <- .rxJacCached(object)
       if (identical(.c, NA_character_)) {
         return(NULL)
@@ -4091,6 +4171,30 @@ rxSolveCacheEnv$.order <- character()
     },
     error = function(e) NULL
   )
+}
+
+# A model derived from `from` with the same parameters and states (its Jacobian
+# or device model) has the same data columns: a table etTrans() translated for
+# `from` is marked as a table of `to`, so it is not translated again, which
+# would lose the constant covariates it holds apart from its columns.
+.rxEtTranRetarget <- function(x, from, to) {
+  .cls <- class(x)
+  .lst <- attr(.cls, ".rxode2.lst")
+  .a <- rxModelVars(from)
+  .b <- rxModelVars(to)
+  if (
+    !inherits(x, "rxEtTran") ||
+      !identical(unname(.lst$lib_name), unname(.a$trans["lib.name"])) ||
+      !identical(.a$params, .b$params) ||
+      !identical(.a$state, .b$state) ||
+      !identical(.a$stateProp, .b$stateProp)
+  ) {
+    return(x)
+  }
+  .lst$lib_name <- .b$trans["lib.name"]
+  attr(.cls, ".rxode2.lst") <- .lst
+  attr(x, "class") <- .cls
+  x
 }
 
 ## Is a cached Jacobian-augmented model entry still usable?  `NA_character_`
@@ -4696,6 +4800,8 @@ rxSolve.default <- function(
   if (isTRUE(.ctl$method %in% 110:114)) {
     .gpuModel <- .rxGpuSolveModel(object, .ctl$method)
     if (rxModelVars(.gpuModel)$md5["parsed_md5"] != .mvSolve$md5["parsed_md5"]) {
+      params <- .rxEtTranRetarget(params, object, .gpuModel)
+      .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .gpuModel)
       object <- .gpuModel
       force(params)
       force(inits)
@@ -4872,8 +4978,7 @@ rxSolve.default <- function(
     # dop853+ros4 dense composite (which switches to ros4 mid-solve) both need
     # the Jacobian; it is generated normally (delay() differentiates to zero).
     .mvCur <- rxModelVars(object)
-    .jacType <- .mvCur$trans["jac"]
-    if (.jacType != "fulluser") {
+    if (!.rxJacReady(object)) {
       .jacEnv <- new.env(parent = emptyenv())
       .jacEnv$errMsg <- NULL
       .jacCache <- .rxJacCached(object, .jacEnv)
@@ -4882,6 +4987,8 @@ rxSolve.default <- function(
         .jacMd5 <- .jacCache$md5
         if (.jacMd5 != .mvCur$md5["parsed_md5"]) {
           # Model changed (Jacobian equations were added); recurse with new model.
+          params <- .rxEtTranRetarget(params, object, .jacObject)
+          .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .jacObject)
           object <- .jacObject
           force(params)
           force(inits)
