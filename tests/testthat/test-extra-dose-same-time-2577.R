@@ -36,20 +36,23 @@ rxTest({
   test_that("its jump sensitivities match central differences (rxode2#2577)", {
     .p <- c("eta_f", "tka")
     .th <- c(tka = log(0.5), eta_f = 0.2)
+    # a difference of two solves: their steady states have to be the same to far below h (at the default ssRtol the
+    # two can stop a cycle apart, 6e-4 in the difference)
+    .solve <- function(m, th) rxSolve(m, .ev(1.5), th, ssAtol = 1e-12, ssRtol = 1e-12)
     for (.f in c("exp(eta_f)", "exp(eta_f + 0.004*podo0())")) {
       m <- rxode2(
         paste0("ka <- exp(tka)\nf(depot) <- ", .f, "\ndur(depot) <- exp(tka) + 1\n", .ode),
         calcSens = .p
       )
-      s <- rxSolve(m, .ev(1.5), .th)
+      s <- .solve(m, .th)
       h <- 1e-5
       for (.sp in .p) {
         .up <- .th
         .up[.sp] <- .up[.sp] + h
         .dn <- .th
         .dn[.sp] <- .dn[.sp] - h
-        sp <- rxSolve(m, .ev(1.5), .up)
-        sm <- rxSolve(m, .ev(1.5), .dn)
+        sp <- .solve(m, .up)
+        sm <- .solve(m, .dn)
         for (.st in c("depot", "central")) {
           expect_equal(
             s[[paste0("rx__sens_", .st, "_BY_", .sp, "__")]],
