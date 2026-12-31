@@ -764,7 +764,7 @@ rxSumProdModel <- function(model, expand = FALSE, sum = TRUE, prod = TRUE) {
       if (expand) {
         .l2 <- deparse1(.cur[[3]])
         .l2 <- rxToSE(.l2)
-        .l2 <- symengine::S(.l2)
+        .l2 <- .rxSEparse(.l2)
         .l2 <- rxFromSE(.l2)
         .l2 <- str2lang(.l2)
       } else {

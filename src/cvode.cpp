@@ -139,8 +139,9 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
   // step, order and history intact, with a stop time at the next record (or
   // extra dose) it may not cross.  cvLive says it may carry on from xp;
   // cvStop/cvStopRec cache that stop time and its record.  A covariate sampled
-  // from another subject, or a delay() history, always re-initialises.
-  const bool cvMayCarry = !rx->sample && !op->hasDelay;
+  // from another subject, a delay() history, or a d/dt() reading lag()/diff()/...
+  // (which steps at every record), always re-initialises.
+  const bool cvMayCarry = !rx->sample && !op->hasDelay && !rxModelHistRec;
   bool cvLive = false;
   double cvStop = 0.0;
   int cvStopRec = -1;
