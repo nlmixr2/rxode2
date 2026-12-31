@@ -10,19 +10,31 @@ struct rxAdjSsPeriod {
   int n = 0, nMu = 0;                 // the states, the parameter sums
   std::vector<double> M, B; std::vector<char> have;
   void clear() { have.clear(); }      // (another period)
-  // row k, made by reverse(nu, mu): the period transposed on the costate nu (a unit one here), its sums added to mu
-  template <class F> void row(int k, F reverse) {
+  // row k: the image of unit costate k and its parameter sums
+  void put(int k, const double *image, const double *sums) {
     if (have.empty()) {
       rxMemAssign(adjointSweep, have, (size_t)n, 0);
       rxMemAssign(adjointSweep, M, (size_t)n * n, 0.0); rxMemAssign(adjointSweep, B, (size_t)n * nMu, 0.0);
     }
-    if (have[k]) return;
+    std::copy(image, image + n, M.begin() + (size_t)k * n);
+    std::copy(sums, sums + nMu, B.begin() + (size_t)k * nMu);
+    have[k] = 1;
+  }
+  // row k, made by reverse(nu, mu): the period transposed on the costate nu (a unit one here), its sums added to mu
+  template <class F> void row(int k, F reverse) {
+    if (!have.empty() && have[k]) return;
     std::vector<double> nu((size_t)n, 0.0), mu((size_t)nMu, 0.0);
     nu[k] = 1.0;
     reverse(nu, mu);
-    std::copy(nu.begin(), nu.end(), M.begin() + (size_t)k * n);
-    std::copy(mu.begin(), mu.end(), B.begin() + (size_t)k * nMu);
-    have[k] = 1;
+    put(k, nu.data(), mu.data());
+  }
+  // to += z row k of M
+  void mul(int k, double z, double *to) const {
+    for (int i = 0; i < n; ++i) to[i] += z * M[(size_t)k * n + i];
+  }
+  // to[0 .. m - 1] += w times the sums lo .. lo + m - 1 of every row (w[k] != 0 only where the row is made)
+  void sums(const double *w, int lo, int m, double *to) const {
+    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < m; ++p) to[p] += w[k] * B[(size_t)k * nMu + lo + p];
   }
   // the series w = sum_j (M^T)^j nu, its sums w B into mu; settled(nu) after each period: 1 the costate is gone, -1 it
   // stays or decays too slowly, 0 neither yet.  The last answer is returned (0: not within maxPer periods)
@@ -36,12 +48,12 @@ struct rxAdjSsPeriod {
         if (nu[k] == 0.0) continue;
         row(k, reverse);
         w[k] += nu[k];
-        for (int i = 0; i < n; ++i) next[i] += nu[k] * M[(size_t)k * n + i];
+        mul(k, nu[k], next.data());
       }
       nu.swap(next);
       st = settled(nu);
     }
-    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < nMu; ++p) mu[p] += w[k] * B[(size_t)k * nMu + p];
+    sums(w.data(), 0, nMu, mu.data());
     return st;
   }
 };
