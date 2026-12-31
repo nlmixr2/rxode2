@@ -6456,6 +6456,21 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
 
 ### Sensitivities
 
+- The adjoint steady-state checks now read NONMEM-style upper-case `SS`,
+  `RATE`, `II` and `TIME` columns.  Before, data spelled that way skipped
+  them, so an unsupported steady-state case (for example with
+  `method = "abs"`) or `minSS = maxSS` returned wrong sensitivities instead
+  of an error.
+
+- The symbolic adjoint builders (`rxSolveAdjoint()`, `.rxAdjointSolveBuild()`,
+  `.rxAdjointGradBuild()`) now take a `data.frame` event table in either
+  column case.  Before, the dense forward solve dropped its observation times
+  (`NA` sensitivities and a wrong gradient), and upper-case columns also
+  dropped its doses from the `f()`, `alag()`, `rate()` and `dur()` duals and
+  skipped the refusal of a reset (`EVID` 3 or 4).  `.rxAdjointGradPop()`
+  likewise reads `id`, `time` and `dv` in any case; an upper-case table gave
+  an all-zero gradient.
+
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
   after a steady-state dose: the Jacobian columns nobody requested were
