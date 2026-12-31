@@ -668,14 +668,19 @@ static void writePkTime(int show_ode) {
   } else {
     sAppend(&sbOut, "  double _tPK = _rxPkTime(t, _cSub, _solveData);\n  (void)_tPK;\n");
   }
+  for (int i = 0; i < pkTimeCopies.n; ++i) {
+    sAppend(&sbOut, "  double _rxPk_%s = 0.0;\n  (void)_rxPk_%s;\n", pkTimeCopies.v[i], pkTimeCopies.v[i]);
+  }
 }
 
 static inline void appendModelLine(int i, const char *line) {
-  if (_pkLine != NULL && _pkLine[i]) {
+  int pk = _pkLine != NULL && _pkLine[i];
+  int start = 0, len = 0;
+  // a temporary keeps its line, and gets the record-time copy after it
+  if (!pk || pkTimeTemp(i, &start, &len)) sAppend(&sbOut, "  %s", line);
+  if (pk) {
     sAppendN(&sbOut, "  ", 2);
     pkTimeAppendLine(&sbOut, line);
-  } else {
-    sAppend(&sbOut, "  %s", line);
   }
 }
 
@@ -1294,6 +1299,27 @@ static void cgUseBegin(int show_ode) {
   if (!_cgKeepAll) _cgUse = use;
 }
 
+// A sensitivity state without an initial condition of its own, of a state that
+// inis() assigns (tb.if0: it has a TF0 line, unlike a numeric x(0)): its
+// initial condition is zero and has to be set wherever inis() sets the parent (a
+// steady-state search starts from a state that is not zeroed)
+static int isTangentOfInitState(int i) {
+  if ((tb.dprop[i] & prop0) != 0) return 0;
+  int j = sensBaseDe(tb.de.line[i]);
+  return j >= 0 && tb.if0[j];
+}
+
+// Write state i back from its local at the end of inis()
+static void inisWriteState(int i) {
+  if (isTangentOfInitState(i)) {
+    sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
+    return;
+  }
+  sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
+  doDot(&sbOut, tb.ss.line[tb.di[i]]);
+  sAppendN(&sbOut,  ");\n", 3);
+}
+
 // The states of a matExp() model: its compartments less a cmt() of an assigned
 // variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
 // the rate matrix and forcing vector.
@@ -1316,7 +1342,8 @@ static void cgMexpOffRows(int nCol) {
     if (base >= 0) sAppend(&sbOut, " || !_ON[__DDT%d__]", base);
     if (nCol) {
       sAppend(&sbOut, ") for (int _c = 0; _c < %d; _c++) _mat[_c * %d + __DDT%d__] = 0.0;\n", nCol, nCol, i);
-      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n", i, nCol, i, nCol);
+      sAppend(&sbOut, "  if (!_ON[__DDT%d__]) for (int _r = 0; _r < %d; _r++) _mat[__DDT%d__ * %d + _r] = 0.0;\n",
+              i, nCol, i, nCol);
     } else {
       sAppend(&sbOut, ") _matf[__DDT%d__] = 0.0;\n", i);
     }
@@ -1920,10 +1947,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // A cmt()-only compartment (idu == 0) has no state slot; writing it
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
-          buf=tb.ss.line[tb.di[i]];
-          sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
-          doDot(&sbOut, buf);
-          sAppendN(&sbOut,  ");\n", 3);
+          inisWriteState(i);
         }
       }
       sAppendN(&sbOut,  "}\n", 2);

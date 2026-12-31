@@ -73,6 +73,7 @@ lhs symbols?
   int *si;      /* ith of string vars */
   int *sin;      /* n values in each string var */
   int *idi;       /* should ith state variable be ignored 0/1 */
+  int *if0;       /* does inis() assign the ith state (a non-numeric x(0))? */
   int *isi;      /* should ith string variable be ignored 0/1 */
   int *idu;       /* Has the ith state been used in a derivative expression? */
   int *lag;  // Lag number (if present)
@@ -520,7 +521,13 @@ extern unsigned int found_jac, nmtime;
 // The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them has such a state
 // in it: the Jacobian of the plain states alone (jac_sens: some line has one)
 #define rxJacGiven() (found_jac == 1 && good_jac == 1)
-#define rxJacPlainGiven() (rxJacGiven() && tb.sensi > 0 && !jac_sens)
+#define rxJacPlainGiven() (rxJacGiven() && tb.sensi > 0 && !jac_sens && !rxAdjointLines())
+// an adjoint expansion (.rxAdjointExpand()): its sensitivity states have d/dt() = 0, so the lines of the plain states
+// are the whole Jacobian
+static inline int rxAdjointLines(void) {
+  for (int i = 0; i < NV; i++) if (!strcmp(tb.ss.line[i], "rx__adjFX_0_0__")) return 1;
+  return 0;
+}
 
 extern sbuf sbNrm;
 

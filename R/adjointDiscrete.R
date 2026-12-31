@@ -343,10 +343,10 @@
 
 ## Statements of the original model (`mv`) that the expansion does not rebuild
 ## from the symengine derivatives of the pruned load (`model`): `head` precedes
-## the ODEs (param() in the original order, numeric defaults), `ode` follows
-## them (initial conditions, past() histories), and `tail` follows the rx__adj*
-## lhs blocks so they keep starting at lhs index 0 (mtime(), output columns,
-## adaptive dosing, dvid(), extra compartments).
+## the ODEs (param() in the original order, numeric defaults), `mtime` stands
+## among them (`mtAt`), `ode` follows them (initial conditions, past()
+## histories), and `tail` follows the rx__adj* lhs blocks so they keep starting
+## at lhs index 0 (output columns, adaptive dosing, dvid(), extra compartments).
 .rxAdjointCarryLines <- function(model, mv, st) {
   .lhs0 <- model$..lhs0
   .isStr <- names(.lhs0) %in% names(mv$strAssign)
@@ -367,7 +367,14 @@
   for (.s in st[order(.iniPos)]) {
     .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!is.null(.iSE)) {
-      .ini <- c(.ini, sprintf("%s(0)=%s", .s, rxFromSE(.iSE)))
+      .rhs <- rxFromSE(.iSE)
+      # an expression that simplifies to a number has to stay an expression: inis() assigns it again (see
+      # .rxIniHide()).  One expression line among the lines of the state is enough for that
+      .lines <- .norm[startsWith(.norm, paste0(.s, "(0)="))]
+      if (.rxIsNumText(.rhs) && !all(.rxIsNumText(sub(";\\s*$", "", sub("^[^=]*=", "", .lines))))) {
+        .rhs <- paste0(.rhs, "+0")
+      }
+      .ini <- c(.ini, sprintf("%s(0)=%s", .s, .rhs))
     }
   }
   # an output of the original model whose last value is a substituted constant
@@ -379,12 +386,30 @@
   .decl <- .rxDirectiveLines(mv)
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
-  .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
+  # a model time keeps its place among the ODEs (`mtAt`: how many of them precede it), its value written in the
+  # parameters and covariates; its output column, if it has one, follows the derivative lines.  Below every ODE:
+  # with the outputs, so an equation reads the value of the previous record, as in the model itself
+  .lines <- gsub("[[:space:]]", "", .norm)
+  .last <- function(.pre) max(0L, which(startsWith(.lines, .pre)))
+  # (d/dt(x)~ hides the state)
+  .ddt <- vapply(st, function(.s) max(.last(sprintf("d/dt(%s)=", .s)), .last(sprintf("d/dt(%s)~", .s))), 0L)
+  .mtAt <- vapply(
+    sprintf("mtime(%s)", vapply(model$..mtimeOrd, function(.v) rxFromSE(.v), "")),
+    function(.v) sum(.ddt < .last(.v)),
+    0L
+  )
+  .mtime <- model$..mtimeLines
+  .mtOde <- .mtAt < length(st)
+  .mtOut <- .mtime
+  .mtOut[.mtOde] <- sub("^mtime[(]([^)]*)[)]=.*$", "\\1=\\1", .mtime[.mtOde])
+  .mtOut <- .mtOut[!.mtOde | !grepl("^mtime[(][^)]*[)]~", .mtime)]
   list(
     head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    mtime = sub("^(mtime[(][^)]*[)])=", "\\1~", .mtime[.mtOde]),
+    mtAt = unname(.mtAt[.mtOde]),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
-      .rxAdjointOutputLines(c(.mtime, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
+      .rxAdjointOutputLines(c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
       model$..restoreLines,
       .state[c("statef", "dvid")]
     )
@@ -482,6 +507,31 @@
     )
   }
   invisible(TRUE)
+}
+
+## The sweep does not solve linCmt(): an ODE state, dosing modifier or initial
+## condition that reads its output or compartments cannot be reversed (the
+## value would be read before it is set, and its derivatives taken as zero).
+## `lines` are the expansion's `lhs=rhs` lines of those.
+.rxAdjointAssertLinCmt <- function(mv, st, lines) {
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  .out <- sub("[=~].*$", "", grep("^[^=~]+[=~]linCmt[AB]?[(]", .norm, value = TRUE))
+  if (!length(.out)) {
+    return(invisible())
+  }
+  .rhs <- sub("^[^=]*=", "", lines)
+  .read <- unlist(lapply(.rhs, function(.r) all.vars(str2lang(.r))))
+  .bad <- intersect(.read, c(.out, setdiff(mv$state, st)))
+  if (length(.bad)) {
+    stop(
+      "discrete adjoint: the ODE system reads '",
+      paste(.bad, collapse = "', '"),
+      "' from linCmt(), which the adjoint sweep does not solve; ",
+      "write the linCmt() compartments as ODEs or use forward sensitivities",
+      call. = FALSE
+    )
+  }
+  invisible()
 }
 
 #' Build the adjoint-expansion model text for an in-engine discrete-adjoint solve
@@ -593,6 +643,7 @@
       }
     }
   }
+  .rxAdjointAssertLinCmt(rxode2::rxModelVars(object), .st, c(.odeLines, .fLines, .carry$ode))
   .rxAdjointAssertModifiers(.model, .st)
   .rxAdjointAssertPast(.model, .st, calcSens)
   .rxAdjointAssertMtime(rxode2::rxModelVars(object), calcSens)
@@ -692,7 +743,7 @@
       # differentiate w.r.t. it.
       .gName <- "rx__gdlyATMP__"
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
-      .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
+      .dj <- symengine::D(.rxSEparse(.modTxt), symengine::Symbol(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
       # one delay per (equation, state): the layout keeps one tau for each pair
       if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
@@ -1042,7 +1093,7 @@
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeLines,
+      c(.carry$mtime, .odeLines)[order(c(.carry$mtAt, seq_along(.odeLines) - 0.5))],
       .carry$ode,
       .fLines,
       .sensLines,
@@ -1105,7 +1156,7 @@
               envir = .model,
               inherits = FALSE
             )
-            if (is.character(.d)) symengine::S(.d) else .d
+            if (is.character(.d)) .rxSEparse(.d) else .d
           }),
           .ns,
           .ns + .np
@@ -1214,7 +1265,7 @@
       next
     }
     .mod <- deparse1(.rxSEresLang(substDelay(.full, .dc, as.name(.gName))))
-    .d <- symengine::D(symengine::S(.mod), symengine::S(.gName))
+    .d <- symengine::D(.rxSEparse(.mod), symengine::Symbol(.gName))
     .d <- rxode2::rxFromSE(.d)
     if (identical(.d, "0")) {
       next
@@ -1578,7 +1629,7 @@
   vapply(
     hvp,
     function(.p) {
-      .ps <- symengine::S(.rxSEres(.p))
+      .ps <- symengine::Symbol(.rxSEres(.p))
       any(vapply(
         .ex,
         function(.e) {
@@ -1592,11 +1643,11 @@
   )
 }
 
-# symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
+# .rxSEparse() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
 # for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
 # symengine one
 .rxSEfromRx <- function(x) {
-  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+  .rxSEparse(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
 }
 
 #' Second-order block of the VJP companion
@@ -1634,7 +1685,7 @@
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
-  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .sym <- lapply(.rxSEres(.vars), symengine::Symbol)
   .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
@@ -1742,7 +1793,7 @@
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
     .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
     .v1 <- c(st, calcSens)
-    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    .s1 <- lapply(.rxSEres(.v1), symengine::Symbol)
     for (k in seq_along(.g1)) {
       for (u in seq_along(.v1)) {
         .d1se <- symengine::D(.g1[[k]], .s1[[u]])
@@ -2139,12 +2190,13 @@
 #' emitted into the expansion automatically, inferred from `method`.  For a
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
-#' `"liblsodaadj"` does not support `delay()`.  Where
-#' the state sits at an equilibrium while its sensitivity does not (eg an
-#' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
-#' error control does not see the sensitivity either: `"liblsodaadj"` then
-#' runs at order 2, so its error falls only as `hmax^2`, and `"dop853s"` needs
-#' a finite `hmax`; `"ros4s"` and `"radauiia5s"` are not affected.
+#' `"liblsodaadj"` does not support `delay()`.  The one-step methods with an
+#' error test (`"ros4s"`, `"dop853s"`, ...) always have a sensitivity in it, so
+#' the error of the result follows `atol` and `rtol` also where the state sits
+#' at an equilibrium while its sensitivity does not (eg a dose with
+#' `f() = 0`, a state at its baseline).  `"liblsodaadj"` solves a subject with
+#' such a state a second time, with steps that a small displacement of the state
+#' controls.  With `delay()` or `linCmt()` the error test sees the states only.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.
@@ -2829,8 +2881,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     cover <- .one(cover)
   }
   # the engine only checks each cover's length: a transposed cover would pass
-  .st <- rxModelVars(object)$state
-  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  .st <- rxStateOde(object) # no linCmt() or carry states: they are not swept
+  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_"))
   .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
   if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
@@ -3036,21 +3088,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .ret$pair <- .pg$pair
   }
   .ret
-}
-
-#' Select the plain solvers' step control for the one-step 's' methods
-#'
-#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
-#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
-#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
-#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover
-#'   sets); `2` also drops dop853s' stability cap (tests only).  `FALSE` (default) keeps every driver and every sum
-#'   as it was (identical results); `NULL` only reports.
-#' @return the previous setting
-#' @keywords internal
-#' @noRd
-.rxOneStepCtl <- function(on = NULL) {
-  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
@@ -3270,11 +3307,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
-#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
-#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
-#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
-#'   predicted step is carried across intervals, not the plain solver's controller;
-#'   `"own"`: liblsoda's own steps)
+#'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's own;
+#'   `"fixed"`: a fixed-step method; `"controlled"`: the method's own error control with a
+#'   sensitivity in its error test and steps inside the stability region)
 #' @keywords internal
 #' @noRd
 .rxAdjointMethodMap <- function() {
@@ -3294,11 +3329,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     exact = TRUE,
     stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
     companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
-    steps = ifelse(
-      .p == "dop853",
-      "plain",
-      ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
-    ),
+    steps = ifelse(.p == "liblsoda", "plain", ifelse(.p %in% .fixed, "fixed", "controlled")),
     stringsAsFactors = FALSE
   )
 }

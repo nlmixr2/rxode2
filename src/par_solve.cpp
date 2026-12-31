@@ -29,6 +29,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "linCmtDiffConstant.h"
 #include "linCmtSensType.h"
+#include "linCmtAdj.h"
 
 #define SORT gfx::timsort
 
@@ -605,7 +606,11 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
    "are not supported for an infusion or a steady-state dose, or when another dose arrives between a lagged dose's record time and its arrival; "
    "use eventSens = \"fd\""},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
-  {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
+  {rxExtErrAdjRecord,
+   "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later "
+   "phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled "
+   "rate/duration/bioavailability or a steady-state dose), or a steady-state dose into a linCmt() "
+   "compartment; use another adjoint method or forward sensitivities"},
   {rxExtErrAdjSsLag, "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"},
 };
 
@@ -666,6 +671,8 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const unsigned int solveNo = ind->solveNo;
+  ind->solveNo = 0;   // a look at the rates, no step of the solve (rxode2IndSolveNo())
   const double *hint = rxDydtFullHint;
   int hintN = rxDydtFullHintN;
   rxDydtFullHint = yc.data();
@@ -673,6 +680,7 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   dydt(neq, t, yc.data(), out.data());
   rxDydtFullHint = hint;
   rxDydtFullHintN = hintN;
+  ind->solveNo = solveNo;
   ind->doSS = doSS;
 }
 
@@ -4491,11 +4499,13 @@ static inline void solveSSCycle(int *neq,
 //'
 //' - Only linCmt() is defined (no mixed ODE/solved)
 //' - The dose is to the depot or central compartment
+//' - The dose adds to the amount (not a replace or multiply record)
 static inline int canHandleSSLinear(rx_solving_options *op, rx_solving_options_ind *ind, int idx) {
   if (op->ssSolved == 1 && op->neq == op->numLinSens + op->numLin + op->numLinCarry) {
     int evid = getEvid(ind, idx);
     int wh, cmt, wh100, whI, wh0;
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI == EVIDF_REPLACE || whI == EVIDF_MULT) return 0;
     if (op->depotLin) {
       return (cmt == 0 || cmt == 1);
     } else {
@@ -4902,15 +4912,18 @@ extern "C" void handleSSbolus(int *neq,
   if (minSS < maxSS && canHandleSSLinear(op, ind, ind->ix[*i])) {
     std::vector<double> y0(yp, yp + neq[0]);
     double xp20 = *xp2, xout20 = *xout2;
-    handleSSbolusIterate(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx,
-                         istate, op, ind, u_inis, ctx, xout2, xp2, curIi,
-                         canBreak, adjustEvidBolusLag, minSS, minSS);
-    if (*canBreak) {
-      ind->ssTime = NA_REAL;
-      return;
+    // the linCmt() adjoint follows the closed form only: no iterate-first stop for it
+    if (!rxLcAdjActive()) {
+      handleSSbolusIterate(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx,
+                           istate, op, ind, u_inis, ctx, xout2, xp2, curIi,
+                           canBreak, adjustEvidBolusLag, minSS, minSS);
+      if (*canBreak) {
+        ind->ssTime = NA_REAL;
+        return;
+      }
+      std::copy(y0.begin(), y0.end(), yp);
+      *xp2 = xp20; *xout2 = xout20; *istate = 1;
     }
-    std::copy(y0.begin(), y0.end(), yp);
-    *xp2 = xp20; *xout2 = xout20; *istate = 1;
     if (handleSSbolusLinear(neq, BadDose, InfusionRate, dose, yp, xout, id, i,
                             nx, istate, op, ind, u_inis, ctx, xout2, xp2,
                             curIi, adjustEvidBolusLag)) {
@@ -5478,15 +5491,18 @@ extern "C" void solveSSinf(int *neq,
   if (minSS < maxSS && canHandleSSLinear(op, ind, ind->idose[*infBixds])) {
     std::vector<double> y0(yp, yp + neq[0]);
     double xp20 = *xp2, xout20 = *xout2;
-    solveSSinfIterate(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx, istate,
-                      op, ind, u_inis, ctx, xout2, xp2, infBixds, bi, infEixds,
-                      ei, curIi, dur, dur2, canBreak, ssStart, minSS, minSS);
-    if (*canBreak || _ssWin.moved) {
-      ind->ssTime = NA_REAL;
-      return;
+    // the linCmt() adjoint follows the closed form only: no iterate-first stop for it
+    if (!rxLcAdjActive()) {
+      solveSSinfIterate(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx, istate,
+                        op, ind, u_inis, ctx, xout2, xp2, infBixds, bi, infEixds,
+                        ei, curIi, dur, dur2, canBreak, ssStart, minSS, minSS);
+      if (*canBreak || _ssWin.moved) {
+        ind->ssTime = NA_REAL;
+        return;
+      }
+      std::copy(y0.begin(), y0.end(), yp);
+      *xp2 = xp20; *xout2 = xout20;
     }
-    std::copy(y0.begin(), y0.end(), yp);
-    *xp2 = xp20; *xout2 = xout20;
     if (solveSSinfLinear(neq, BadDose, InfusionRate, dose, yp, xout, id, i, nx, istate,
                          op, ind, u_inis, ctx, xout2, xp2, infBixds, bi, infEixds,
                          ei, curIi, dur, dur2, canBreak, ssStart) &&
@@ -6269,7 +6285,9 @@ struct esSS2Lag {
   const double *rate0;  // the infusion rates (all neq) at the record, with its own infusion
   double own;  // the record's own infusion rate in cmt
   const std::vector<double> *ownS;  // and its d(rate)/dp, empty for none
-  std::vector<double> dLag;
+  // the lag tables: dlag (ns x np); of the second-order rows, when there are any, d2lag (ns x np x np2) and dlag of the
+  // calcSens2 parameters (ns x np2)
+  std::vector<double> dLag, d2Lag, dLagQ;
 };
 
 // The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
@@ -6323,27 +6341,28 @@ static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<dou
   return 1;
 }
 
-// The lag tables of the second-order rows: d2lag (ns x np x np2) and dlag of the calcSens2 parameters (ns x np2);
-// 1 when a calcSens2 parameter moves the record
-static inline int esSS2LagTables2(esSS2Lag &s, std::vector<double> &d2Lag, std::vector<double> &dLagQ) {
+// Fills the lag tables; whether the lag moves the record
+static inline int esSS2LagTables(esSS2Lag &s) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  rxMemAssign(fixed, d2Lag, (size_t)ns * np * np2, 0.0);
-  rxMemAssign(fixed, dLagQ, (size_t)ns * np2, 0.0);
-  rxEsLag(d2LagEs, s.id, s.t, s.y[2], d2Lag.data());
-  if (dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], dLagQ.data());
-  for (int q = 0; q < np2; ++q) {
-    if (dLagQ[s.cmt * np2 + q] != 0.0) return 1;
-  }
-  return 0;
+  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) np2 = 0;
+  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
+  rxMemAssign(fixed, s.d2Lag, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, s.dLagQ, (size_t)ns * np2, 0.0);
+  rxEsLag(dLagEs, s.id, s.t, s.y[2], s.dLag.data());
+  if (np2 > 0) rxEsLag(d2LagEs, s.id, s.t, s.y[2], s.d2Lag.data());
+  if (np2 > 0 && dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], s.dLagQ.data());
+  return _esLagMoves(s.dLag.data() + s.cmt * np, np, s.dLagQ.data() + s.cmt * np2,
+                     s.d2Lag.data() + s.cmt * np * np2, np2);
 }
 
 // The second-order rows: d/dq of dlag_p*D, with D's sensitivity rows (R, all neq rows) for dD/dq and dD/dp, d2lag_pq*D
 // and the moving-time part dlag_p*dlag_q*T
 static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) return;
-  std::vector<double> d2Lag, dLagQ, R, T, f[3];
-  bool anyQ = esSS2LagTables2(s, d2Lag, dLagQ);
+  if (s.d2Lag.empty()) return;
+  std::vector<double> R, T, f[3];
+  const double *dLagQ = s.dLagQ.data() + s.cmt * np2;
+  bool anyQ = std::any_of(dLagQ, dLagQ + np2, [](double v) { return v != 0.0; });
   if (!esSS2LagD(s, true, f, R)) return;
   if (!anyQ) {
     rxMemAssign(fixed, T, ns, 0.0);
@@ -6355,7 +6374,7 @@ static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
   for (int p = 0; p < np; ++p) {
     double dlp = s.dLag[s.cmt * np + p];
     for (int q = 0; q < np2; ++q) {
-      double d2 = d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[s.cmt * np2 + q];
+      double d2 = s.d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[q];
       int qp = _esQToP(G, ns, np, np2, q);
       for (int k = 0; k < ns; ++k) {
         double v = d2 * D[k] + dlq * R[ns + p * ns + k] + dlp * dlq * T[k];
@@ -6374,12 +6393,8 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
                                const std::vector<double> &ownS) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
-  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}};
-  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
-  rxEsLag(dLagEs, id, t, yp, s.dLag.data());
-  if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
-    return;
-  }
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}, {}, {}};
+  if (!esSS2LagTables(s)) return;
   std::vector<double> D, f[3];
   if (!esSS2LagD(s, false, f, D)) return;
   esSS2LagFix2(s, D);  // reads the first-order rows before they change
@@ -8088,7 +8103,8 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
     // way).  So updateSolveFire()'s push state is not read.  It is
     // thread-local storage, which costs a __tls_get_addr() per record (see
     // _rxTidRaw() in rxData.cpp).
-    calc_lhs(neq[1], xout, getSolve(i), ind->lhs);
+    // An armed linCmt() costate sweep reads the outputs itself after the solve: nothing uses these.
+    if (!rxLcAdjActive() || _rxLhsStoreFn != NULL) calc_lhs(neq[1], xout, getSolve(i), ind->lhs);
   } else {
     updateSolveFire(ind, op, neq, xout, i);
   }
@@ -8329,6 +8345,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y);
+extern "C" int  lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -8381,6 +8398,7 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double tout, double tcrit, rx_solving_options_ind *ind) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
+  if (ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout)) return;
   lsoda(ctx, yp, t, tout);
   if (!ind->delayHistOn) return;
   if ((ctx->state == -4 || ctx->state == -5) && *t < tout) {
@@ -10031,6 +10049,8 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   int localBadSolve = 0;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
 
+  // linCmt costate sweep (rxode2LinCmtAdjArm()): the tape records while the subject solves
+  rxLcAdjBegin(ind);
   nx = ind->n_all_times;
   rc= ind->rc;
   double xp = ind->all_times[0];
@@ -10078,6 +10098,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
     }
     if (!localBadSolve) {
       ind->idx = i;
+      rxLcAdjBefore(ind);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -10085,6 +10106,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
+      rxLcAdjAfter(ind, xout, yp);
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // evid_() fires inside updateSolve(), shared by every method.
       updateSolve(ind, op, neq, xout, i, nx);
@@ -10098,6 +10120,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
+  rxLcAdjEnd(ind, solveid);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -13288,6 +13311,7 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
 #define IN_PAR_SOLVE
 #include "rkf78.cpp"
 #include "rk4.cpp"
+#include "rxAdjComp.h"
 #include "rk4s.cpp"
 #include "cvodes_adjoint.cpp"   // CVODES ASA adjoint-sensitivity driver
 #include "lsoda_adjoint.cpp"    // exact discrete-adjoint of liblsoda's multistep map
