@@ -27,7 +27,8 @@
   Where a ramp (`"linear"`, spline) starts, these solvers also stop in the middle
   of its first interval.  A change at the last data time is found too, as the
   solve goes past it to a lagged dose.
-- With `delay()`, the history is now kept up to a reset.
+- With `delay()`, the default solver and `dop853`, `dop5`, `bs` and `ros4` now keep
+  the history up to an `evid = 3` reset (#3262).
 
 ## Deprecations
 
