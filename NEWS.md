@@ -1305,7 +1305,8 @@
   `t > tlast(depot) + exp(tp)`, `tafd() > 2`) when a modeled `alag()` moves the dose or the threshold has a
   parameter.  Before, the jump was missing and the sensitivities were wrong without a message.  First and
   second order, for every dose of a regimen, steady state included; a third order, a threshold that reads a
-  state and `matExp()` models warn (#3251).
+  state and `matExp()` models warn (#3251).  In the cycles of a steady state a switch at an estimated time
+  (`t > exp(tp)`, `mtime()`) has its jump too.
 
 - The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
   also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,

@@ -3919,28 +3919,35 @@ typedef struct {
 static inline int _esMtDt(int id, double t, double *y, int neq, const double *v, double *out,
                           rx_solving_options_ind *ind);
 
-// d(dF)/dt along x' (= rPre) at a fixed dose history; dF = f(x; -) - f(x; +).
-// With a table of moving switches exactly, at the switches' positions at xout (one of them may be there too, and a
-// difference would step over it); else each history by a one-sided difference on its own side of the event: forward
-// for one with a dose at this time (tad() < 0 is not its side), else backward.
-static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
+// d/dt of the right-hand side along x' (= rPre) at the current dose history; ys, rS scratch.  With a table of
+// moving switches exactly, at the switches' positions at xout: one of them may be there too, and a difference would
+// step over it.  Else by a one-sided difference: forward for a history with a dose at this time (tad() < 0 is not
+// its side), backward for one without.
+static inline void _esTlFdt(_esTl *s, double *ys, double *rS, double *out) {
   static const double coef[3] = {-3.0, 4.0, -1.0};
+  if (_esMtDt(s->id, s->xout, s->yp, s->neq, s->rPre, out, s->ind)) return;
   double at = s->xout < 0 ? -s->xout : s->xout;
   double eps = 6e-6 * (at > 1.0 ? at : 1.0);
-  for (int side = 0; side < 2; side++) {
-    if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
-    double sg = rxDoseClockAt(s->ind, s->xout + s->ind->curShift) ? 1.0 : -1.0;
-    const int exact = _esMtDt(s->id, s->xout, s->yp, s->neq, s->rPre, rS, s->ind);
-    for (int k = 0; exact && k < s->ns; k++) dFt[k] += (side == 1 ? 1.0 : -1.0) * rS[k];
-    for (int j = exact ? 3 : 0; j < 3; j++) {
-      memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
-      for (int k = 0; k < s->ns; k++) ys[k] += sg * j * eps * s->rPre[k];
-      _esRhsFull(s->id, s->xout + sg * j * eps, ys, s->neq, rS, s->ind);
-      double w = (side == 1 ? 0.5 : -0.5) * sg * coef[j] / eps;
-      for (int k = 0; k < s->ns; k++) dFt[k] += w * rS[k];
-    }
-    if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+  double sg = rxDoseClockAt(s->ind, s->xout + s->ind->curShift) ? 1.0 : -1.0;
+  for (int k = 0; k < s->ns; k++) out[k] = 0.0;
+  for (int j = 0; j < 3; j++) {
+    memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+    for (int k = 0; k < s->ns; k++) ys[k] += sg * j * eps * s->rPre[k];
+    _esRhsFull(s->id, s->xout + sg * j * eps, ys, s->neq, rS, s->ind);
+    for (int k = 0; k < s->ns; k++) out[k] += 0.5 * sg * coef[j] / eps * rS[k];
   }
+}
+
+// d(dF)/dt along x' (= rPre), each history held; dF = f(x; -) - f(x; +).
+static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
+  std::vector<double> post, pre;
+  rxMemAssign(fixed, post, s->ns, 0.0);
+  rxMemAssign(fixed, pre, s->ns, 0.0);
+  _esTlFdt(s, ys, rS, post.data());
+  _esTlSwap(s->ind, s->c, &(s->h));
+  _esTlFdt(s, ys, rS, pre.data());
+  _esTlSwap(s->ind, s->c, &(s->h));
+  for (int k = 0; k < s->ns; k++) dFt[k] += pre[k] - post[k];
 }
 
 // One (p, q) block of _esTlJump2(): all states k at once.
@@ -6246,11 +6253,17 @@ static inline void _esMtTab(rx_solve *rx, rx_solving_options_ind *ind, int nMt, 
   for (int j = rx->nMtime; j < nMt; j++) tau[j] -= ind->curShift;
 }
 
-// The table of the dose-clock switches at t, with a leading slot as _esMtJump()'s; false when the model has none
+// The first switch without a record of its own.  In a steady-state cycle, which runs from 0 to ii, no mtime() has one
+// either: `t > p` switches there in every cycle.
+static inline int _esClockFrom(const rx_solve *rx, const rx_solving_options_ind *ind) {
+  return ind->doSS ? 0 : rx->nMtime;
+}
+
+// The table of the switches at t, with a leading slot as _esMtJump()'s; false when each has a record
 static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t,
                                double *yp, std::vector<double> &b, int *nMt) {
   *nMt = _esMtN(ind, neq, t, yp);
-  if (*nMt <= rx->nMtime) return false;
+  if (*nMt <= _esClockFrom(rx, ind)) return false;
   rxMemAssign(fixed, b, _esMtTabSize(rx, *nMt), 0.0);
   b[0] = ind->idx < 0 ? 1.0 : 0.0;
   _esMtTab(rx, ind, *nMt, t, yp, b.data() + 1);
@@ -6304,7 +6317,7 @@ static inline int _esMtMoves(const double *b, int k, int nMt) {
   return 0;
 }
 
-// In a steady-state cycle: the first time in [xp, xout) that a dose-clock switch has, past the
+// In a steady-state cycle: the first time in [xp, xout) that a switch has, past the
 // time `done` whose switches have jumped; xout when there is none
 static inline double _esClockNext(rx_solve *rx, rx_solving_options_ind *ind, int neq, double xp,
                                   double xout, double done, double *yp) {
@@ -6313,7 +6326,7 @@ static inline double _esClockNext(rx_solve *rx, rx_solving_options_ind *ind, int
   if (!_esClockTab(rx, ind, neq, xp, yp, b, &nMt)) return xout;
   const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
   double next = xout;
-  for (int k = rx->nMtime; k < nMt; k++) {
+  for (int k = _esClockFrom(rx, ind); k < nMt; k++) {
     if (!_esMtMoves(tab, k, nMt) || !(tau[k] < next) || isSameTime(tau[k], xout)) continue;
     if (tau[k] <= done || (tau[k] < xp && !isSameTime(tau[k], xp))) continue;
     next = tau[k];
@@ -6547,13 +6560,13 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   free(b0);
 }
 
-// The jumps of the dose-clock switches at t.  One that a later dose overtook has another time by now.
+// The jumps of the switches without a record at t.  One that a later dose overtook has another time by now.
 static inline void _esClockJump(rx_solve *rx, rx_solving_options_ind *ind, int id, int neq,
                                 double *yp, double t) {
   std::vector<double> b;
   int nMt;
   if (!_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
-  for (int k = rx->nMtime; k < nMt; k++) {
+  for (int k = _esClockFrom(rx, ind); k < nMt; k++) {
     if (_esClockSame(b[1 + _esMtTimeOff(nMt) + k], t)) _esMtJump(rx, ind, id, neq, yp, t, k);
   }
 }

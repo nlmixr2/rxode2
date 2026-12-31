@@ -4564,11 +4564,11 @@ static inline void solveSSCycle(int *neq,
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
   ind->tlast = ind->curShift;
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
-  // a switch at a fixed time after the dose (tad() > 1) that moves with a
-  // parameter: the cycle stops there for its jump.
+  // a switch that moves with a parameter (`tad() > 1` after a lagged dose, `t > p`): the
+  // cycle stops there for its jump.
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
   double done = R_NegInf;
-  const bool clock = _esMtN(ind, neq[0], xp, yp) > rx->nMtime;
+  const bool clock = _esMtN(ind, neq[0], xp, yp) > _esClockFrom(rx, ind);
   _esTlCycle slots(ind, cmt, neq[0], clock);
   while (clock) {
     double tau = _esClockNext(rx, ind, neq[0], xp, xout, done, yp);
