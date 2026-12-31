@@ -34,6 +34,25 @@ rxTest({
     }
   })
 
+  test_that("the dose functions run none of the weights when one is beside a solving linCmtB()", {
+    .m <- rxode2(paste(
+      c(
+        "alag(central)=exp(tl)*WT",
+        paste0("w1=", .lin(-37, -17, "exp(tl)*WT")),
+        paste0("cp=", .lin(-37, -18, "WT"), "*0+", .lin(-1, -1))
+      ),
+      collapse = "\n"
+    ))
+    .c <- rxC(.m)
+    if (length(.c) == 1L && file.exists(.c)) {
+      .c <- readLines(.c)
+    }
+    .c <- unlist(strsplit(.c, "\n"))
+    .i <- grep("__Lag\\(int", .c)[1L]
+    .b <- .c[.i + seq_len(which(.c[-seq_len(.i)] == "}")[1L])]
+    expect_false(any(grepl("linCmtB(", .b, fixed = TRUE)))
+  })
+
   test_that("rxode2lincmt finds the record a running infusion is read again at", {
     expect_identical(names(.rxode2ptrs())[158L], "rxode2LinCmtReread")
   })
