@@ -9,7 +9,7 @@
 \usage{
 .rxDelaySensJumpMap(model, calcSens)
 
-.rxDelaySensJumpEvents(jumpMap, st, events)
+.rxDelaySensJumpEvents(jumpMap, st, events, addlDropSs = TRUE)
 
 .rxDelaySensJump(model, calcSens, events)
 
@@ -30,6 +30,9 @@ sensitivity compartments).}
 
 \item{keyTxt}{normalized model text used as the cache key (pass \code{rxNorm(model)}
 if already computed, else it is derived).}
+
+\item{addlDropSs}{as in \code{\link[=rxSolve]{rxSolve()}}: the \code{addl} repeats of a steady-state
+dose are plain doses.}
 }
 \value{
 \code{.rxDelaySensJumpMap()}: list with \code{alagf}, \code{jumpMap}, and \code{st}, or
