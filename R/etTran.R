@@ -314,7 +314,7 @@ etTrans <- function(
       inData <- as.data.frame(inData, all = TRUE)
     }
   }
-  .Call(
+  .ret <- .Call(
     `_rxode2_etTrans`,
     inData,
     obj,
@@ -333,6 +333,9 @@ etTrans <- function(
     checkModeledRateDur,
     addlDropPastObs
   )
+  # (a solve gives this warning itself)
+  .rxReadFirstWarn(rxModelVars(obj), attr(class(.ret), "readFirst"))
+  .ret
 }
 
 # "sparse", "mixed" or "rich" from the mean and sd of observations per subject
@@ -548,7 +551,7 @@ rxSparseRich <- function(x, sparse = 4) {
   }
   .warned <- FALSE
   .ret <- withCallingHandlers(
-    etTrans(
+    .rxReadFirstQuiet(etTrans(
       inData,
       obj,
       addCmt,
@@ -565,7 +568,7 @@ rxSparseRich <- function(x, sparse = 4) {
       resetCancelsPending,
       checkModeledRateDur,
       addlDropPastObs
-    ),
+    )),
     warning = function(w) {
       .warned <<- TRUE
       NULL
