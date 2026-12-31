@@ -209,8 +209,8 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               // an observation continues the solve; any other event re-starts it
               istate = rxCvodeDelayInterval(cvode_ctx, op, ind, neq, xp, xout, yp,
                                             &dense_initialized);
-              if (!isPassObsEs(getEvid(ind, ind->ix[i]))) dense_initialized = false;
-            } else if (op->useDense && isPassObsEs(getEvid(ind, ind->ix[i]))) {
+              if (!rxPassObs(getEvid(ind, ind->ix[i]))) dense_initialized = false;
+            } else if (op->useDense && rxPassObs(getEvid(ind, ind->ix[i]))) {
               if (!dense_initialized) {
                 cvode_ctx_dense_reinit(cvode_ctx, yp, xp);
                 dense_initialized = true;
@@ -243,7 +243,9 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               }
               istate = ind->err ? -1 : 1;
             } else {
-              istate = cvode_ctx_integrate(cvode_ctx, yp, xp, xout);
+              // stop at xout: the right-hand side can change there (a dose, a
+              // covariate, or a lag()/diff() in d/dt())
+              istate = cvode_ctx_integrate_stop(cvode_ctx, yp, xp, xout, xout, 1);
               dense_initialized = false;
             }
           }
