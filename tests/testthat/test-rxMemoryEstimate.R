@@ -508,6 +508,24 @@ rxTest({
     # classed rate and evid columns
     expect_true(.rxMemHasModeledDose(data.frame(evid = 1, rate = rxRateDur(-1))))
     expect_true(.rxMemHasModeledDose(data.frame(evid = rxEvid(90101))))
+    # the modeled rate (9) and duration (8) flags are the only ones that count,
+    # whatever else the internal evid carries
+    for (.r in 0:9) {
+      expect_equal(
+        .rxMemHasModeledDose(data.frame(evid = c(0, 1, .r * 10000 + 101, NA))),
+        .r == 8 || .r == 9
+      )
+    }
+    # nothing to decode: no internal evid, no evid column, no numeric evid
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(0, 1, 2, 3, 4))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(NA_real_, NA_real_))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = numeric(0))))
+    expect_false(.rxMemHasModeledDose(data.frame(time = 1:3)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c("1", "2"))))
+    # a rate or duration column rules in only -1 and -2
+    expect_true(.rxMemHasModeledDose(data.frame(evid = 1, dur = -2)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, 5, NA))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, -10))))
     # one subject shares nothing in the first simulation
     .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
     expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
