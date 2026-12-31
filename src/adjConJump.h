@@ -163,7 +163,7 @@ template <class Rule, class E> struct lsAdjConJump {
     if (etas && timeInEquations(S.H))
       R.bad = "a contracted direction moves a dose where a right-hand side reads the time";
     inputs(post);
-    if (etas) third(y, post);
+    if (etas) third();
   }
   // whether the equation of a state that is on reads the time
   bool timeInEquations(const std::vector<double> &h) const {
@@ -195,19 +195,10 @@ template <class Rule, class E> struct lsAdjConJump {
       }
     });
   }
-  // the third derivatives of the rows of x along (F, ., .): the second ones, which are expressions, differentiated
-  // along F (central differences of order 6)
-  void third(const std::vector<double> &y, int post) {
-    double r = 1.0;
-    for (int s = 0; s < n; ++s) r = std::max(r, fabs(r1.v[s]) / (1.0 + fabs(Z.v[s])));
-    const double h = 4e-3 / r, w[4] = {0.0, 45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0};
+  // the third derivatives of the rows of x along (F, ., .), by their slots of the second ones
+  void third() {
     rxMemAssign(adjointSweep, H3, H.size(), 0.0);
-    std::vector<double> z(y), J1, H1;
-    for (int k = 1; k <= 3; ++k) for (double sg : {1.0, -1.0}) {
-      for (int s = 0; s < n; ++s) z[C.st[s]] = y[C.st[s]] + sg * k * h * r1.v[s];
-      eng.hess(t, z.data(), J1, H1, post != 0);
-      for (size_t e = 0; e < H3.size(); ++e) H3[e] += sg * w[k] / h * H1[e];
-    }
+    for (const lsAdjCon::Third &t : C.th) H3[t.k] += H[t.k3] * r1.v[t.x];
   }
   // sum_i D^i / i! x^(i) of the state Z, but for i = 0
   Num flow() {

@@ -259,6 +259,17 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const int v = (int)mod(7, c, H, 0.0).v;
     return eq ? v >= 1024 : (v & 1023) >= 8;
   }
+  // whether the modifier of this kind of c reads one of the directions [0, d1), by the model: it has a gradient row
+  bool inModel(int kind, int c, int d1) const {
+    for (int e = pr.eM[kind]; e < pr.eM[kind + 1]; ++e) {
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - kind * RXADJ_MSTEP;
+      if (j / (n + 3) != c || j % (n + 3) != n + 1) continue;
+      for (int d = 0; d < d1; ++d) if (pm(d) == q[1] - nb) return true;
+    }
+    return false;
+  }
+  // whether a contracted direction is in the f() or the alag() of c
+  bool contractedIn(int c) const { return inModel(0, c, pr.con) || inModel(1, c, pr.con); }
   // alag() of c as read for record i (own: for this one, if it was)
   template <class E> rxAdjJet lagOf(E &eng, int i, int c, int own = -1) {
     if (i < 0 || pr.eM[2] == pr.eM[1]) return rxAdjJet(n, 0.0);
@@ -273,12 +284,13 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, along which the dose history moves too
   rxAdjJet fRows(int c, const double *H, const rxAdjJet &L, bool land, double t) {
     rxAdjJet F = mod(0, c, H, 1.0);
+    // (the fourth derivatives of the time rows are not formed: by the model, not by what they are at this time)
+    if (rxAdjJet::weights() != NULL && land && readsTime(c, H, false) && inModel(1, c, nd) && contractedIn(c))
+      bad = contractedTime;
     if (L.flat() || !land) return F;
     if ((int)mod(7, c, H, 0.0).v & 2) bad = "an f() whose derivative in time is not written";
     if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
     const rxAdjJet r[3] = {mod(4, c, H, 0.0), mod(5, c, H, 0.0), mod(6, c, H, 0.0)};
-    if (rxAdjJet::weights() != NULL && readsTime(c, H, false) &&
-        (etas(F) || etas(L) || etas(r[0]) || etas(r[1]) || etas(r[2]))) bad = contractedTime;
     return along(F, r, L);
   }
   // F + r_1 D + r_2 D^2 / 2 + r_3 D^3 / 6, D = L - L(now)
@@ -290,7 +302,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return F;
   }
   // the times of the dose history h that a modifier reads and that do not move with L, by their lag jet
-  struct Clock { rxAdjJet L; std::vector<int> at; };
+  struct Clock { rxAdjJet L; std::vector<int> at; bool con; };   // (con: a contracted direction is in its lag)
   // h with those times moved by d
   static std::vector<double> moved(const std::vector<double> &h, const std::vector<int> &at, int nc, double d) {
     std::vector<double> g(h);
@@ -352,8 +364,9 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
         bad = "a dosing modifier that reads the time of the last or first dose, where two doses land that move apart";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
-      if (k == K.end()) { K.push_back({M, {}}); k = K.end() - 1; }
+      if (k == K.end()) { K.push_back({M, {}, false}); k = K.end() - 1; }
       k->at.push_back(q);
+      k->con = k->con || inModel(1, c, pr.con);
     }
     return K;
   }
@@ -394,7 +407,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       [&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
       K, 0, h, ref, t);
     if (rxAdjJet::weights() != NULL && !K.empty() &&
-        (etas(F) || std::any_of(K.begin(), K.end(), [&](const Clock &x) { return etas(x.L); }))) bad = contractedTime;
+        (contractedIn(c) || std::any_of(K.begin(), K.end(), [](const Clock &x) { return x.con; })))
+      bad = contractedTime;
     if (!F.finite()) bad = "an f() that has no derivative in the time of a dose just before it";
     return F;
   }

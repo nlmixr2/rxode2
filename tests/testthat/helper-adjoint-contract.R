@@ -199,7 +199,7 @@
   .n <- table(ev$id[ev$evid == 0])
   lapply(.n, function(.k) matrix(sin(1.3 * seq_len(.k * (if (is.null(M$G)) length(M$st) else 1L))), .k))
 }
-# the sweep: list(pair = per set the rows, ok, warn)
+# the sweep: list(pair = per set the rows, ok, warn, info)
 # (warn: what the solve says of its subjects)
 .conSweep <- function(M, ev, A = .conA(M, .conW[unique(ev$id)]), cores = 1L, tol = 1e-11, ...) {
   .cc <- .conSeed(M, ev)
@@ -228,15 +228,17 @@
     }))
     .pairs$seedCover <- TRUE
   }
-  .w <- t(vapply(.conW[.ids], function(.w) .w[c(1, 3, 4)], numeric(3)))
-  colnames(.w) <- c("w11", "w12", "w22")
+  # the weights as parameters w<k><l>, k <= l
+  .ut <- which(upper.tri(diag(.q), diag = TRUE), arr.ind = TRUE)
+  .w <- matrix(vapply(.conW[.ids], function(.w) as.matrix(.w)[.ut], numeric(nrow(.ut))), ncol = nrow(.ut), byrow = TRUE)
+  colnames(.w) <- sprintf("w%d%d", .ut[, 1], .ut[, 2])
   .warn <- utils::capture.output(
     .r <- do.call(
       .rxAdjointSeeded,
       c(
         list(
           M$m,
-          cbind(.conP[.ids, ], .w[, if (.q == 1L) 1L else 1:3, drop = FALSE]),
+          cbind(.conP[.ids, ], .w),
           ev,
           NULL,
           0L,
@@ -253,7 +255,7 @@
     )
   )
   .warn <- grep("^\\[", .warn, value = TRUE)
-  list(pair = .r$pairK[[1]], ok = .r$ok, warn = .warn)
+  list(pair = .r$pairK[[1]], ok = .r$ok, warn = .warn, info = .r$info)
 }
 # the same rows of the sets 1 .. q + 2 from the forward sensitivities
 .conRef <- function(M, ev, h = 1.5e-3) {

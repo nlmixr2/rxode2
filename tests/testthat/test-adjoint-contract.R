@@ -130,6 +130,20 @@ rxTest({
       # (their vectors are then swept one by one)
       expect_equal(.s$pair[1:3], .r$pair[1:3], tolerance = 1e-11)
     }
+    # an exactly singular matrix whose elimination leaves a rounding error as the last pivot
+    .N <- .conModel("f(central) = 1 + eka^4", eta = c("eka", "ecl", "th"), ref = FALSE)
+    .S <- matrix(c(2, 1, 3, 1, 1, 2, 3, 2, 5), 3)
+    .w <- .conW
+    on.exit(assign(".conW", .w, envir = environment(.conSweep)))
+    assign(".conW", rep(list(diag(3)), 3), envir = environment(.conSweep))
+    .s <- .conSweep(.N, .bol, A = matrix(.S, 9, 3))
+    expect_true(any(grepl("weights has no inverse", .s$warn)))
+    expect_true(all(is.na(.s$pair[[5]])))
+    # ... and one whose directions only differ in their units is not singular
+    .s <- .conSweep(.N, .bol, A = matrix(diag(c(1e10, 1, 1e-10)), 9, 3))
+    expect_identical(.s$warn, character(0))
+    expect_true(all(is.finite(.s$pair[[4]])))
+    assign(".conW", .w, envir = environment(.conSweep))
     # an entry whose first variable is past the table is no first derivative
     .N <- .M
     .i <- which(.N$jac$h2$r == ncol(.M$tan) + 2L)[1]
@@ -141,24 +155,49 @@ rxTest({
   })
 
   test_that("a contracted set: steps that are transposed as executed", {
-    # (a steep absorption, past the stability limit of the steps' formula)
+    # (an absorption so fast that the steps grow past the formula's stability limit, in the subjects 2 and 4)
     .M <- .conModel(
       f = c(
-        depot = "-exp(7 + tka + eka)*depot",
-        central = "exp(7 + tka + eka)*depot - exp(tcl + ecl - tv)*central*(1 + central/(50 + central))"
+        depot = "-exp(7.3 + tka + eka)*depot",
+        central = "exp(7.3 + tka + eka)*depot - exp(tcl + ecl - tv)*central"
       )
     )
-    .ev <- .conEv(time = c(0, 5.5), amt = c(320, 330), cmt = "depot")
-    .r <- .conSweep(.M, .ev, tol = 1e-10, check = FALSE)
-    expect_equal(.r$ok, rep(1L, 3L))
-    expect_lt(.conErr(.r, .conRef(.M, .ev)), 1e-6)
-    .r <- .conSweep(.M, .ev, tol = 1e-8, check = FALSE)
-    # a check without a gradient to look at verifies nothing: such a subject has no rows, never a wrong one
+    .ev <- do.call(
+      rbind,
+      lapply(1:4, function(.i) {
+        .t <- if (.i %% 2 == 0) 3 else 0
+        .o <- c(0.5, 1, 2, 3, 4, 6, 8, 10, 12, 16, 24)
+        data.frame(
+          id = .i,
+          time = c(.t, .t + 12, .o),
+          amt = c(320, 320, 0 * .o),
+          rate = 0,
+          ii = 0,
+          ss = 0,
+          cmt = c("depot", "depot", rep("central", length(.o))),
+          evid = c(1, 1, 0 * .o)
+        )
+      })
+    )
+    .ev <- .ev[order(.ev$id, .ev$time, .ev$evid == 0), ]
+    .w <- .conW
+    .p <- .conP
+    on.exit({
+      assign(".conW", .w, envir = environment(.conSweep))
+      assign(".conP", .p, envir = environment(.conSweep))
+    })
+    assign(".conW", c(.w, .w[1]), envir = environment(.conSweep))
+    assign(".conP", rbind(.p, .p[1, ]), envir = environment(.conSweep))
+    .r <- .conSweep(.M, .ev, tol = 1e-6, check = FALSE)
+    expect_equal(.r$info[, 3] > 0, c(FALSE, TRUE, FALSE, TRUE))
+    expect_true(all(is.finite(unlist(.r$pair[1:4]))))
+    # a check without a gradient to look at verifies nothing: those subjects have no rows, the others theirs
     .tan <- cbind(.M$tan[, 1:2], matrix(-1L, 2L, length(.M$state) - 2L))
-    .s <- .conSweep(.M, .ev, tol = 1e-8, check = list(tan = .tan, par = 0:1))
+    .s <- .conSweep(.M, .ev, tol = 1e-6, check = list(tan = .tan, par = 0:1))
     for (.k in 1:4) {
-      .f <- is.finite(.s$pair[[.k]])
-      expect_equal(.s$pair[[.k]][.f], .r$pair[[.k]][.f])
+      expect_equal(apply(is.finite(.s$pair[[.k]]), 1, all), c(TRUE, FALSE, TRUE, FALSE))
+      expect_true(all(is.na(.s$pair[[.k]][c(2, 4), ])))
+      expect_identical(.s$pair[[.k]][c(1, 3), ], .r$pair[[.k]][c(1, 3), ])
     }
   })
 
@@ -253,6 +292,76 @@ rxTest({
     expect_true(all(is.na(.r$pair[[3]])))
   })
 
+  test_that("a contracted set: a mixed fourth derivative of an f() that reads the time is refused by the model", {
+    # at .conP's first subject the dose lands at t = 1, where d2f/deka2 and every derivative that the rows have are 0,
+    # and d4 / dth2 deka2 is not
+    .refused <- function(M, ev) {
+      .r <- .conSweep(M, ev)
+      expect_true(any(grepl("with an f() that reads the time", .r$warn, fixed = TRUE)))
+      expect_true(all(is.na(.r$pair[[3]])))
+      expect_true(all(is.finite(unlist(.r$pair[1:2]))))
+    }
+    .dirs <- function(...) .conModel(c(...), f = .fc, eta = "eka", theta = c("th", "ecl"), ref = FALSE)
+    .M <- .dirs("alag(central) = 1 + (th - 0.1) + (ecl + 0.05)", "f(central) = 1 + (eka - 0.1)^2*(t - 1)^2")
+    .refused(.M, .conEv(time = 0, amt = 100, cmt = "central", n = 1L, obs = list(c(0.5, 2, 3))))
+    # ... also in the time of another dose, that a lag moves
+    .M <- .conModel(
+      c("alag(depot) = 0.5 + (th - 0.1)", "f(central) = 1 + (eka - 0.1)^2*(tad(depot) - 1)^2"),
+      f = c(depot = "-depot", central = "depot - exp(tcl - tv)*central"),
+      eta = "eka",
+      theta = "th",
+      ref = FALSE
+    )
+    .refused(
+      .M,
+      .conEv(time = c(0, 1.5), amt = 100, cmt = c("depot", "central"), n = 1L, obs = list(c(1, 2, 3)))
+    )
+  })
+
+  test_that("a contracted set: the time derivatives of the equations next to a pole", {
+    # x' = -x / (K + x) from 2 K has K log(x) + x = K log(2 K) + 2 K - t; a bolus of K lands at K (1 + log(2)) + eka,
+    # where x = K, and the pole at -K is 2 K / 3 of time away
+    .K <- 0.0011
+    .x <- function(e) {
+      .root <- function(v) {
+        .y <- .K
+        for (.i in 1:100) {
+          .y <- .y - (.K * log(.y) + .y - v) / (.K / .y + 1)
+        }
+        .y
+      }
+      .L <- .K * (1 + log(2)) + e
+      .b <- .root(.K * log(2 * .K) + 2 * .K - .L) + .K
+      .root(.K * log(.b) + .b - (0.004 - .L))
+    }
+    .d4 <- function(h) sum(c(1, -4, 6, -4, 1) * vapply(-2:2 * h, .x, 0)) / h^4
+    .truth <- (4 * .d4(4e-5) - .d4(8e-5)) / 3
+    .M <- .conModel(
+      sprintf("alag(central) = %.17g + (eka - 0.1)", .K * (1 + log(2))),
+      f = c(central = sprintf("-central/(%.17g + central)", .K)),
+      ini = c(central = sprintf("%.17g", 2 * .K)),
+      eta = "eka",
+      ref = FALSE
+    )
+    .ev <- .conEv(time = 0, amt = .K, cmt = "central", n = 1L, obs = list(0.004))
+    .r <- .conSweep(.M, .ev, tol = 1e-12)
+    expect_identical(.r$warn, character(0))
+    expect_equal(.r$pair[[3]][1, 1], .conW[[1]][1, 1] * .conSeed(.M, .ev)[[1]][1, 1] * .truth, tolerance = 1e-5)
+  })
+
+  test_that("a contracted set: f() = 0 with a modeled dur() is an infusion of rate 0, not a bolus", {
+    .M <- .conModel(c("f(central) = (eka - 0.1)^4", "dur(central) = 2"), f = .fc, eta = "eka", ref = FALSE)
+    .t <- c(1, 1.5, 3)
+    .ev <- .conEv(time = 0, amt = 100, rate = -2, cmt = "central", n = 1L, obs = list(.t))
+    # (no state is off 0 here, so no error estimate sets the steps)
+    .r <- .conSweep(.M, .ev, hmax = 1e-3)
+    .k <- exp(.conP$tcl[1] - .conP$tv[1])
+    # d4 of the rate f amt / dur is 24 amt / 2
+    .x <- 1200 / .k * (1 - exp(-.k * pmin(.t, 2))) * exp(-.k * pmax(.t - 2, 0))
+    expect_identical(.r$warn, character(0))
+    expect_equal(.r$pair[[3]][1, 1], .conW[[1]][1, 1] * sum(.conSeed(.M, .ev)[[1]][, 1] * .x), tolerance = 1e-8)
+  })
+
   test_that("a contracted set: a covariate in an equation counts as time where it moves", {
     .M <- .conModel(
       "alag(central) = exp(-1 + 0.4*eka)",
@@ -313,6 +422,10 @@ rxTest({
     .two <- .sweep(list(.cover, .cover[-length(.cover)]))
     expect_identical(.two$pairK[[1]], .r$pairK[[1]])
     expect_true(all(is.na(unlist(.two$pairK[[2]]))))
+    # ... and leaves the pass after it its rows
+    .two <- .sweep(list(.cover[-length(.cover)], .cover))
+    expect_true(all(is.na(unlist(.two$pairK[[1]]))))
+    expect_identical(.two$pairK[[2]], .r$pairK[[1]])
   })
 
   test_that("a contracted set: fourth derivatives that have no row numbers are refused", {

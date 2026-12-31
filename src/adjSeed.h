@@ -32,7 +32,8 @@ struct rk4sKern {
 // Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
 // jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that
 // jumps.  Kinds 12 .. 15, of a contracted second-order set (adjContract.h): the fourth derivatives of the kinds 0 .. 3,
-// row kind RXADJ_MSTEP + c h2Nh^2 + a h2Nh + b with the entries (u, r), a <= b <= u <= r
+// row kind RXADJ_MSTEP + c h2Nh^2 + a h2Nh + b with the entries (u, r), a <= b <= u <= r.  Kind 16, of the same set:
+// the third derivatives of the equations of x, rows 512 (state) + (state along which) with the entries (u, r)
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {

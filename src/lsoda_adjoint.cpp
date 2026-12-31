@@ -908,7 +908,9 @@ struct lsAdjSp {
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
     const int kind = j / RXADJ_MSTEP;
-    if (kind > 11) return kind > 15 || j % RXADJ_MSTEP >= (int64_t)nB * As.h2Nh * As.h2Nh || q[1] < nB || q[2] < q[1] ||
+    if (kind == 16) return j % RXADJ_MSTEP >= nB * 512 || j % 512 >= nB || q[1] < 0 || q[2] < q[1] ||
+      q[2] >= nB + As.h2Nh || q[3] < 0;
+    if (kind > 11) return kind > 16 || j % RXADJ_MSTEP >= (int64_t)nB * As.h2Nh * As.h2Nh || q[1] < nB || q[2] < q[1] ||
       q[2] >= nB + As.h2Nh || q[3] < 0;
     return j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < (kind == 9 ? 0 : nB) || q[2] < q[1] ||
       q[2] >= nB + As.h2Nh || q[3] < 0;
@@ -1202,7 +1204,7 @@ struct lsAdjPr {
   double weight(int k, int l) const { return (*conW)[(size_t)k * con + l]; }
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
-  int eM[17] = {0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW)
+  int eM[18] = {0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW)
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList;   // the directions with a tangent in variable v; the variables of d
@@ -1221,7 +1223,7 @@ struct lsAdjPr {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
     eM[0] = e4;
-    for (int k = 0; k < 16; ++k)
+    for (int k = 0; k < 17; ++k)
       for (eM[k + 1] = eM[k]; eM[k + 1] < (int)(A.h2.size() / 4) && h2[4 * eM[k + 1]] >= RXADJ_MROW && h2[4 * eM[k + 1]] < RXADJ_MROW + (k + 1) * RXADJ_MSTEP; ++eM[k + 1]) {}
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
@@ -3610,7 +3612,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         std::vector<int> mz, mzOff;   // the masked positions (mask == 0), by level
         int vN = 0; std::vector<int> vA; };   // the model-state vectors of sets 0 .. vN - 1 are combinations of the vectors vA (rxode2AdjXComb)
       lsAdjTlsT &Tx = lsAdjTls;
-      con.begin(nSet, lsPc.row != NULL, Tx.xcN, Tx.xcCoef, sp.sums, spBad);
+      // (a pass with other sets has no results; the passes after it have theirs)
+      const bool conBad = !con.begin(nSet, lsPc.row != NULL, Tx.xcN, Tx.xcCoef, sp.sums);
       if (!lsConWeigh(con, prj, eng, ssBuild)) {   // (refused with its reason: no zeros in place of a result)
         std::fill_n(g, (size_t)nSet * np, NA_REAL);
         if (pr.on && lsPc.row != NULL) std::fill_n(lsPc.row, (size_t)nSet * pr.npr, NA_REAL);
@@ -4847,9 +4850,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           for (size_t q = 0; q < nStep; ++q) { if (LSs[q].chord) ++nCh; nIt += LSs[q].nIt; }
           inf[0] = (double)nStep; inf[1] = (double)nCh; inf[2] = (double)(nExec - nExec0); inf[3] = (double)nIt;
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
-      if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
+      if (spBad || conBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
       if (prOn) lsConFinish(con, prj, prK, pr.npr);
-      if (prOn && spBad) for (int k = 0; k < nSet; ++k)
+      if (prOn && (spBad || conBad)) for (int k = 0; k < nSet; ++k)
         for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
     };

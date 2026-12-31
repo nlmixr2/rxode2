@@ -2125,7 +2125,7 @@
     if (.share) NA_character_ else rxode2::rxFromSE(.x)
   }
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
-  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
+  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars), .third = integer(0)) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
     # only a variable the expression reads has a nonzero first derivative
@@ -2150,6 +2150,18 @@
         .d2 <- symengine::D(.d1, .sym[[r]])
         if (.rxSEisZero(.d2)) {
           next
+        }
+        # ... and the third ones along the states `.third` (positions in `st`, the first is 0): the rows of
+        # src/adjContract.h lsAdjCon::th
+        for (.s in .third) {
+          .d3 <- symengine::D(.d2, .sym[[.s]])
+          if (!.rxSEisZero(.d3)) {
+            .ten[[length(.ten) + 1L]] <<- list(
+              c(.rxAdjModRow + 16L * .rxAdjModStep + .row * 512L + .s - 1L, u - 1L, r - 1L),
+              .tenText(.d3),
+              .d3
+            )
+          }
         }
         if (!is.na(.row) && .share) {
           # the expression itself: its text is written once for the whole table (.rxSeShare())
@@ -2190,7 +2202,13 @@
       if (!inherits(.f, "Basic")) {
         next
       }
-      .second(.f, "", .row = i - 1L, .us = if (.isSum[i]) c(match(contract$over, st), .hv) else .us)
+      .over <- match(contract$over, st)
+      # (only a record with a dosing modifier reads the third derivatives of an equation of x)
+      .third <- if (length(mods) && st[i] %in% contract$over) .over else integer(0)
+      if (length(.third) && max(.third) > 512L) {
+        stop("a contracted second-order set has no row numbers for more than 512 states", call. = FALSE)
+      }
+      .second(.f, "", .row = i - 1L, .us = if (.isSum[i]) c(.over, .hv) else .us, .third = .third)
       if (.isSum[i]) .first(.f, i - 1L)
     }
     .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))

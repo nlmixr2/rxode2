@@ -29,6 +29,8 @@ struct lsAdjCon {
   std::vector<Cell> cell;
   std::vector<int> cx, cp, cc;       // the cells of two model states, of one and a parameter, of two parameters
   std::vector<Ent> ex, es, eg;       // second derivatives of the rows of x, of S_l (row l n + i), of s
+  struct Third { int k, x, k3; };    // the second derivative in slot k of a row of x, along the state x: slot k3
+  std::vector<Third> th;
   std::vector<Ent> jg, hg, ig;       // first derivatives of s' (over base states; over the parameters), of s(0)
   std::vector<double> W, Wp;         // q x q; the same over the parameters (nh x nh)
   const char *none = NULL;           // why the contracted set has no pair row
@@ -82,9 +84,10 @@ struct lsAdjCon {
   // the entries by kind.  Those of S_l over another tangent repeat f'' (they are formed from M)
   void entries(const lsAdjSp &sp, const lsAdjX &xk) {
     std::vector<int> id((size_t)(n + nh) * (n + nh), -1);
-    cell.clear(); ex.clear(); es.clear(); eg.clear(); jg.clear(); hg.clear(); ig.clear();
+    cell.clear(); ex.clear(); es.clear(); eg.clear(); th.clear(); jg.clear(); hg.clear(); ig.clear();
     cx.clear(); cp.clear(); cc.clear();
     for (int i = 0; i < n; ++i) seconds(ex, st[i], i, id);
+    thirds();
     for (int l = 0; l < q; ++l) for (int i = 0; i < n; ++i) seconds(es, tanAt(l, i), l * n + i, id);
     for (int i = 0; i < n; ++i) {
       const int s = sumAt(i);
@@ -112,6 +115,22 @@ struct lsAdjCon {
       E.push_back({i, c, h[3]});
     }
   }
+  // the third derivatives of the rows of x (table rows of kind 16: 512 row + state), once per slot of the second
+  // ones: entries with one slot are one expression
+  void thirds() {
+    std::vector<char> seen;
+    for (const Ent &e : ex) {
+      if (e.k >= (int)seen.size()) seen.resize(e.k + 1, 0);
+      if (seen[e.k]) continue;
+      seen[e.k] = 1;
+      for (int t = pr->eM[16]; t < pr->eM[17]; ++t) {
+        const int *h = pr->h2 + 4 * t, j = h[0] - RXADJ_MROW - 16 * RXADJ_MSTEP;
+        if (j / 512 != st[e.i] || posOf(h[1]) != cell[e.c].u || posOf(h[2]) != cell[e.c].r) continue;
+        const int x = pos[j % 512];
+        if (x >= 0) th.push_back({e.k, x, h[3]});
+      }
+    }
+  }
   // the first derivatives over the parameters in the table's row `row`, among [e0, e1)
   void firsts(std::vector<Ent> &E, int e0, int e1, int row, int i) const {
     for (int e = e0; e < e1; ++e) {
@@ -123,11 +142,31 @@ struct lsAdjCon {
   static bool finite(const std::vector<double> &A) {
     return std::all_of(A.begin(), A.end(), [](double d) { return R_FINITE(d); });
   }
+  // the reciprocal condition (1-norm) of A with each row and column scaled by the square root of its largest entry,
+  // so that the units of the directions do not count.  Ai: A^-1
+  double rcond(const std::vector<double> &A, const std::vector<double> &Ai) const {
+    std::vector<double> d(q, 0.0);
+    for (int k = 0; k < q; ++k) {
+      for (int l = 0; l < q; ++l) d[k] = std::max(d[k], fabs(A[(size_t)k * q + l]));
+      d[k] = sqrt(d[k]);
+    }
+    double a = 0.0, ai = 0.0;
+    for (int l = 0; l < q; ++l) {
+      double s = 0.0, si = 0.0;
+      for (int k = 0; k < q; ++k) {
+        s += fabs(A[(size_t)k * q + l]) / (d[k] * d[l]);
+        si += fabs(Ai[(size_t)l * q + k]) * (d[k] * d[l]);
+      }
+      a = std::max(a, s); ai = std::max(ai, si);
+    }
+    return 1.0 / (a * ai);
+  }
   bool weights(const std::vector<double> &A) {
     std::fill(W.begin(), W.end(), 0.0); std::fill(Wp.begin(), Wp.end(), 0.0);
     if ((int)A.size() != q * q || !finite(A)) return false;
     std::vector<double> M(A), Mi((size_t)q * q, 0.0);
-    if (!lsAdjInv(M.data(), Mi.data(), q)) return false;
+    // (an elimination can leave a rounding error as the last pivot of a singular matrix; a zero row gives NaN)
+    if (!lsAdjInv(M.data(), Mi.data(), q) || !(rcond(A, Mi) > 16.0 * q * DBL_EPSILON)) return false;
     for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l)
       W[(size_t)k * q + l] = 0.25 * (Mi[(size_t)k * q + l] + Mi[(size_t)l * q + k]);
     if (!finite(W)) { std::fill(W.begin(), W.end(), 0.0); return false; }
@@ -137,22 +176,23 @@ struct lsAdjCon {
     return true;
   }
   // a pass of nSet sets begins, with the matrix A of rxode2AdjXComb(); rows: it has pair rows.  sums: the contracted
-  // states as the companion is to read them.  bad: they are not this one's sets
-  void begin(int nSet, bool rows, int nA, const std::vector<double> &A, std::vector<lsAdjSp::Sum> &sums, bool &bad) {
+  // states as the companion is to read them.  false: the pass's sets are not this one's
+  bool begin(int nSet, bool rows, int nA, const std::vector<double> &A, std::vector<lsAdjSp::Sum> &sums) {
     sums.clear(); none = NULL;
     std::fill(W.begin(), W.end(), 0.0); std::fill(Wp.begin(), Wp.end(), 0.0);
     on = rk4sAdj().pairCon > 0 && rows;
-    if (!on) return;
-    if (nSet != q + 2 + p) { on = false; bad = true; return; }
+    if (!on) return true;
+    if (nSet != q + 2 + p) return on = false;
     if (!weights(nA == q ? A : std::vector<double>())) {
       none = nA == q ? "the matrix of a contracted set's weights has no inverse" :
         "a contracted set without the matrix of its weights";
-      return;
+      return true;
     }
     for (int i = 0; i < n; ++i) if (sumAt(i) >= 0) for (int k = 0; k < q; ++k) for (int l = 0; l < q; ++l) {
       const int v = tanAt(l, i), d = v < 0 ? -1 : pr->tan[(size_t)k * pr->nB + v];
       sums.push_back({sumAt(i), d, W[(size_t)k * q + l]});
     }
+    return true;
   }
   // sc times the pair rows of the sets 0 .. nSet - 1 from the table's rows [ea, eb) (the equations, row0 = 0, or the
   // initial values), val(k, c): the vector of set k on the base state c
