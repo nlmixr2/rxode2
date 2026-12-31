@@ -852,6 +852,17 @@
   if (is.null(.cmt) || !is.character(.cmt)) {
     return(df)
   }
+  # whether a name converts depends on the name alone, and a data set names few
+  # compartments, so decide on the distinct ones: a model with named
+  # compartments leaves the column alone and never pays for a whole-column
+  # as.integer()
+  .u <- unique(.cmt)
+  .uNA <- is.na(.u)
+  .uSentinel <- !.uNA & (.u == "(default)" | .u == "(obs)")
+  .uNumericOk <- !.uNA & !.uSentinel & suppressWarnings(!is.na(as.integer(.u)))
+  if (!all(.uNA | .uSentinel | .uNumericOk)) {
+    return(df)
+  }
   .isNA <- is.na(.cmt)
   .isSentinel <- !.isNA & (.cmt == "(default)" | .cmt == "(obs)")
   .numericOk <- !.isNA & !.isSentinel & suppressWarnings(!is.na(as.integer(.cmt)))

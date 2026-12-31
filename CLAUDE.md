@@ -562,6 +562,24 @@ parameter-transform feature spanning the ini/theta/report handling. AR(1)
 SIMULATION, the lag/diff/lag0 fixes, opt-out asserts, and the symbolic-gradient
 AR estimation model are complete.
 
+### `etTrans()` `push_back` is ~6% of the translation -- do NOT pre-size and index
+
+A microbenchmark of the row loop's shape (13 vectors, 2.42M records) promises a
+large win: grown 0.330-0.378 s, `reserve()`d then `push_back` 0.222 s, pre-sized
+with `v[i] =` 0.063 s. It does not transfer. The output vectors already
+`.reserve(resSize)`, and gdb sampling of a real translation puts `push_back` at
+about 6% of `etTrans()`, not the ~20% the microbenchmark implies, because that
+benchmark grows cache-cold vectors with no other work between the pushes.
+Converting the ~114 `push_back` sites to indexed writes would buy roughly 4% of
+`etTrans()` while adding a record counter to every branch of the row loop, where
+an error silently misplaces a record. Measured and rejected twice; measure in
+situ before reopening it.
+
+What the translation actually spends its time on, once the per-record work for
+a feature that concerns few records is gone (#3233, #3235): R vector allocation
+and the GC it triggers (~24%), the row loop body (~29%), and nothing else above
+10%.
+
 ### `evid=4` (reset+dose) expanded through `addl` resets only once -- NOT A BUG
 
 `et(amt=100, time=2, evid=4, ii=12, addl=2)` resets the compartment on the
