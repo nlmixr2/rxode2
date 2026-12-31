@@ -305,6 +305,15 @@
 #' @noRd
 .rxTimeSlopes <- function(text, covs, off = 10L, rhs = 0L) {
   for (.i in seq_along(covs)) {
+    # (rx_tpM<i>_<n>_: whether the covariate moves in time, as f() (30) or a right-hand side (31) reads it)
+    for (.n in 0:1) {
+      text <- gsub(
+        sprintf("rx_tpM%d_%d_", .i, .n),
+        sprintf("rxCovSlope(%s,%d)", covs[.i], 30L + .n),
+        text,
+        fixed = TRUE
+      )
+    }
     for (.n in 0:4) {
       for (.w in c("V", "W")) {
         text <- gsub(
@@ -325,12 +334,14 @@
 #' @param mods the modifiers `f`, `lag`, `rate`, `dur`.
 #' @param rhs the right-hand sides.
 #' @param covs the parameters that may be covariates interpolated in time.
+#' @param over the states a contracted second-order set sums over (`NULL`: none).  The flags then also count the ways
+#'   an expression reads the time: 8 each for `f()`, 1024 each for the equation.
 #' @return `NULL` without a modifier, else the first to third time derivative of `f()`; its flags (1: it reads the
 #'   dose history, 2: a derivative cannot be written, 4: `rate()` or `dur()` reads the dose history); a number that
 #'   is 0 where it jumps (all these with an `alag()` only); for an equation its first and second time derivative; and
 #'   a number that is 0 where it jumps (or its derivative cannot be written, or it reads the dose history).
 #' @noRd
-.rxAdjTimeMods <- function(mods, rhs, covs) {
+.rxAdjTimeMods <- function(mods, rhs, covs, over = NULL) {
   .r <- lapply(1:8, function(.k) stats::setNames(vector("list", length(rhs)), names(rhs)))
   # (without an alag() a stop can move still, with the f(), rate() or dur() of its infusion: the equations' rows only)
   .lag <- any(vapply(mods[[2L]], inherits, NA, "Basic"))
@@ -364,7 +375,19 @@
     }
     .d
   }
+  # by the expression alone: 1 for the time itself, and one symbol per covariate (.rxTimeSlopes()) that may move it
+  .reads <- function(.e, .history, .n) {
+    if (!inherits(.e, "Basic")) {
+      return(symengine::S(0))
+    }
+    .r <- symengine::S(1L * !is.null(.rxTimePartials(.e, 1L, .history)$d))
+    for (.i in which(.rxSEres(covs) %in% .rxEventSensFreeSyms(.e))) {
+      .r <- .r + symengine::Symbol(sprintf("rx_tpM%d_%d_", .i, .n))
+    }
+    .r
+  }
   for (.s in names(rhs)) {
+    .flags <- symengine::S(0)
     if (.lag) {
       .hist <- any(vapply(mods[3:4], function(.m) .rxTimePartials(.m[[.s]])$history, NA))
       .p <- .rxTimePartials(mods[[1L]][[.s]], 3L, "moves", covs)
@@ -374,10 +397,17 @@
           .r[[.k]][[.s]] <- .p$d[[.k]]
         }
       }
-      if (.p$history || .no || .hist) {
-        .r[[4L]][[.s]] <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
+      .flags <- symengine::S(1L * .p$history + 2L * .no + 4L * .hist)
+      if (length(over)) {
+        .flags <- .flags + 8L * .reads(mods[[1L]][[.s]], "moves", 0L)
       }
       .r[[5L]][.s] <- list(.dist(.p))
+    }
+    if (.s %in% over) {
+      .flags <- .flags + 1024L * .reads(rhs[[.s]], "fixed", 1L)
+    }
+    if (!.rxSEisZero(.flags)) {
+      .r[[4L]][[.s]] <- .flags
     }
     .p <- .rxTimePartials(rhs[[.s]], 2L, "fixed", covs)
     if (.p$history || identical(.p$d, NA) || length(.p$covNo) > 0L) {

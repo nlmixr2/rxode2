@@ -5140,39 +5140,41 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   _lastT0 = clock();
 #endif
 
-  lst[0] = IntegerVector(idxOutput.size()-rmAmt);
+  // no_init: the fill loop below writes every row of each of these columns,
+  // so Rcpp's zero fill is overwritten in full
+  lst[0] = IntegerVector(no_init(idxOutput.size()-rmAmt));
   nme[0] = "ID";
 
-  lst[1] = NumericVector(idxOutput.size()-rmAmt);
+  lst[1] = NumericVector(no_init(idxOutput.size()-rmAmt));
   nme[1] = "TIME";
 
-  lst[2] = IntegerVector(idxOutput.size()-rmAmt);
+  lst[2] = IntegerVector(no_init(idxOutput.size()-rmAmt));
   nme[2] = "EVID";
 
-  lst[3] = NumericVector(idxOutput.size()-rmAmt);
+  lst[3] = NumericVector(no_init(idxOutput.size()-rmAmt));
   nme[3] = "AMT";
 
-  lst[4] = NumericVector(idxOutput.size()-rmAmt);
+  lst[4] = NumericVector(no_init(idxOutput.size()-rmAmt));
   nme[4] = "II";
 
-  lst[5] = NumericVector(idxOutput.size()-rmAmt);
+  lst[5] = NumericVector(no_init(idxOutput.size()-rmAmt));
   nme[5] = "DV";
 
   int cmtAdd = 0;
   if (baseSize == 7){
-    lst[6] = IntegerVector(idxOutput.size()-rmAmt);
+    lst[6] = IntegerVector(no_init(idxOutput.size()-rmAmt));
     nme[6] = "CMT";
     cmtAdd=1;
   }
 
   if (censAdd){
-    lst[baseSize] = IntegerVector(idxOutput.size()-rmAmt);
+    lst[baseSize] = IntegerVector(no_init(idxOutput.size()-rmAmt));
     nme[baseSize] = "CENS";
     baseSize++;
   }
 
   if (limitAdd){
-    lst[baseSize] = NumericVector(idxOutput.size()-rmAmt);
+    lst[baseSize] = NumericVector(no_init(idxOutput.size()-rmAmt));
     nme[baseSize] = "LIMIT";
     baseSize++;
   }
