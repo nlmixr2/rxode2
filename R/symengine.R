@@ -779,6 +779,7 @@ rxD <- function(name, derivatives) {
 ##  isLhs            currently translating the left-hand side of an assignment
 ##  lastAssignedDdt  state of the most recent d/dt(), for podo()/tlast0()
 ##  fromNumDer       unknown-derivative mode: 0 error, 1 forward, 2 central
+##  stepZeroD        the derivative of an estimated threshold is 0 as well
 ##  sumProdSum       rewrite + as a pairwise sum() (rxSumProdModel)
 ##  sumProdProd      rewrite * as a pairwise prod() (rxSumProdModel)
 .rxSEstate <- new.env(parent = emptyenv())
@@ -786,6 +787,7 @@ rxD <- function(name, derivatives) {
 .rxSEstate$isLhs <- FALSE
 .rxSEstate$lastAssignedDdt <- ""
 .rxSEstate$fromNumDer <- 0L
+.rxSEstate$stepZeroD <- FALSE
 ## rxSumProdModel() (R/dsl.R) rewrites +/* as pairwise sum()/prod() while a
 ## model is translated; same state, same environment
 .rxSEstate$sumProdSum <- FALSE
@@ -2803,7 +2805,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (identical(.bv, 0)) {
     return(paste0("((", .a, ")*", .cmp, "(", .a, ",0))"))
   }
-  .ret <- paste0("(((", .a, ")-(", .b, "))*", .cmp, "(", .a, ",", .b, ")+(", .b, "))")
+  ## a difference compared with 0: max()/min() are continuous, not an estimated
+  ## threshold (.rxSEstepZero())
+  .ret <- paste0("(((", .a, ")-(", .b, "))*", .cmp, "((", .a, ")-(", .b, "),0)+(", .b, "))")
   if (length(.xrest) == 0) {
     return(.ret)
   }
@@ -3625,12 +3629,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 
 ## symengine text without the derivatives of comparisons, which are 0 (.rxSEzeroD): dropped
 ## in C++ (src/seStepZero.cpp) before the translation, which would otherwise convert the
-## copies of the whole argument that they hold
+## copies of the whole argument that they hold.  Only an estimated threshold (`x <= THETA_3_`)
+## keeps the derivative of a smooth step there, without which it would never move.
 .rxSEstepZero <- function(x) {
-  if (!any(grepl("Derivative\\(rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)\\(", x, perl = TRUE))) {
+  if (!any(grepl("Derivative\\((rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)|ifelse)\\(", x, perl = TRUE))) {
     return(x)
   }
-  .Call(`_rxode2_seStepZero`, x)
+  .Call(`_rxode2_seStepZero`, x, !isTRUE(.rxSEstate$stepZeroD))
 }
 
 .rxUnXi <- function(x) {

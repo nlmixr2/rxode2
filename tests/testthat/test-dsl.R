@@ -441,11 +441,11 @@ rxTest({
     ## the Basic from assign()'s return value -- see CLAUDE.md.)
     .s <- rxS("rx_pred_ = max(a, b)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
-    expect_equal(rxFromSE(.d), "(a>b)")
+    expect_equal(rxFromSE(.d), "(a-b>0)")
 
     .s <- rxS("rx_pred_ = min(a, b)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
-    expect_equal(rxFromSE(.d), "(a<b)")
+    expect_equal(rxFromSE(.d), "(a-b<0)")
 
     .s <- rxS("rx_pred_ = abs(a)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
@@ -664,14 +664,20 @@ rxTest({
     expect_equal(rxToSE("max(a)"), "(a)")
     expect_equal(rxToSE("max(a,0)"), "((a)*rxGt(a,0))")
     expect_equal(rxToSE("max(0,a)"), "((a)*rxGt(a,0))")
-    expect_equal(rxToSE("max(a,b)"), "(((a)-(b))*rxGt(a,b)+(b))")
-    expect_equal(rxToSE("max(a,b,c)"), "((((((a)-(b))*rxGt(a,b)+(b)))-(c))*rxGt((((a)-(b))*rxGt(a,b)+(b)),c)+(c))")
+    expect_equal(rxToSE("max(a,b)"), "(((a)-(b))*rxGt((a)-(b),0)+(b))")
+    expect_equal(
+      rxToSE("max(a,b,c)"),
+      "((((((a)-(b))*rxGt((a)-(b),0)+(b)))-(c))*rxGt(((((a)-(b))*rxGt((a)-(b),0)+(b)))-(c),0)+(c))"
+    )
     expect_equal(rxToSE("max()"), "")
     expect_equal(rxToSE("min(a)"), "(a)")
     expect_equal(rxToSE("min(a,0)"), "((a)*rxLt(a,0))")
     expect_equal(rxToSE("min(0,a)"), "((a)*rxLt(a,0))")
-    expect_equal(rxToSE("min(a,b)"), "(((a)-(b))*rxLt(a,b)+(b))")
-    expect_equal(rxToSE("min(a,b,c)"), "((((((a)-(b))*rxLt(a,b)+(b)))-(c))*rxLt((((a)-(b))*rxLt(a,b)+(b)),c)+(c))")
+    expect_equal(rxToSE("min(a,b)"), "(((a)-(b))*rxLt((a)-(b),0)+(b))")
+    expect_equal(
+      rxToSE("min(a,b,c)"),
+      "((((((a)-(b))*rxLt((a)-(b),0)+(b)))-(c))*rxLt(((((a)-(b))*rxLt((a)-(b),0)+(b)))-(c),0)+(c))"
+    )
     expect_equal(rxToSE("min()"), "")
   })
 

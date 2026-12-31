@@ -1,13 +1,13 @@
 /*
- * seStepZero.cpp -- drop the derivatives of comparisons from symengine text
+ * seStepZero.cpp -- resolve the derivatives of comparisons in symengine text
  * before it is translated.
  *
  * A comparison or logical function is locally constant (.rxFromSEstepD(),
  * R/symengine.R), but to symengine it is an unknown function whose derivative is
  *   Subs(Derivative(rxLeq(_xi_1, 0), _xi_1), (_xi_1), (v))
  * with all of v in it.  Every term such a derivative multiplies is dropped
- * here, in one pass over the text; what the pass does not recognize leaves the
- * text as it was.
+ * here, in one pass over the text, except that of an estimated threshold
+ * (seThreshold.h); what the pass does not recognize leaves the text as it was.
  */
 #define STRICT_R_HEADERS
 #define R_NO_REMAP
@@ -17,6 +17,7 @@
 #include <cstring>
 #include <string>
 #include "rxProtect.h"
+#include "seThreshold.h"
 
 namespace {
 
@@ -24,6 +25,7 @@ class seStepText {
   const char *p;
   std::string out;
   bool ok = true;
+  bool smooth; /* keep the smooth step of an estimated threshold */
 
   bool eat(const char *s) {
     size_t n = std::strlen(s);
@@ -31,12 +33,7 @@ class seStepText {
     p += n;
     return true;
   }
-  void need(const char *s) {
-    if (!eat(s)) ok = false;
-  }
-  void blanks() {
-    while (*p == ' ') ++p;
-  }
+  void blanks() { while (*p == ' ') ++p; }
   /* a zero already written from `mark` on becomes "0" */
   void zeroAt(size_t mark) {
     out.erase(mark);
@@ -60,7 +57,7 @@ class seStepText {
       out += ", ";
       blanks();
     }
-    need(")");
+    if (!eat(")")) ok = false;
     out += ')';
     return zero && n == 1;
   }
@@ -77,34 +74,47 @@ class seStepText {
     return p != s;
   }
 
-  /* skip the derivative of a comparison, substituted or not; false, and nothing read,
-     at anything else */
-  bool stepD() {
-    static const char *const fn[] = {"Eq(", "Neq(", "Geq(", "Leq(", "Lt(",
-                                     "Gt(", "And(", "Or(", "Not("};
-    const char *s = p;
-    int depth = eat("Subs(") ? 3 : 2;
-    if (!eat("Derivative(rx")) {
-      p = s;
-      return false;
+  /* move past the start of a comparison's derivative, or (`step` false) of an ifelse()'s */
+  bool eatStepStart(bool &step) {
+    static const char *const fn[] = {"Eq(", "Neq(", "Geq(", "Leq(", "Lt(", "Gt(", "And(", "Or(", "Not("};
+    step = eat("Derivative(rx");
+    if (!step) return smooth && eat("Derivative(ifelse(");
+    for (const char *f : fn) {
+      if (eat(f)) return true;
     }
-    bool found = false;
-    for (const char *f : fn) found = found || eat(f);
-    if (!found) {
-      p = s;
-      return false;
-    }
+    return false;
+  }
+  /* move past the ')' that closes `depth` open ones */
+  void close(int depth) {
     for (; *p != '\0' && depth > 0; ++p) {
       if (*p == '(') ++depth;
       else if (*p == ')') --depth;
     }
-    return true;
+  }
+
+  /* read the derivative of a comparison, substituted or not; false, and nothing read,
+     at anything else.  `zero` tells if it is 0, otherwise it is written. */
+  bool stepD(bool &zero) {
+    const char *s = p;
+    bool step;
+    int depth = eat("Subs(") ? 3 : 2;
+    if (!eatStepStart(step)) {
+      p = s;
+      return false;
+    }
+    close(depth);
+    std::string d = smooth ? seThreshold::text(std::string(s, p - s)) : "";
+    out += d;
+    zero = d.empty();
+    if (zero && !step) p = s;
+    return step || !zero;
   }
 
   bool primary() {
     blanks();
     if (eat("(")) return list();
-    if (stepD()) return true;
+    bool zero;
+    if (stepD(zero)) return zero;
     if (!word()) ok = false;
     if (eat("(")) list();
     return false;
@@ -161,7 +171,7 @@ class seStepText {
   }
 
 public:
-  explicit seStepText(const char *txt) : p(txt) {
+  seStepText(const char *txt, bool keep) : p(txt), smooth(keep) {
     out.reserve(std::strlen(txt));
   }
   bool run() {
@@ -173,15 +183,15 @@ public:
 
 } // namespace
 
-extern "C" SEXP _rxode2_seStepZero(SEXP x) {
+extern "C" SEXP _rxode2_seStepZero(SEXP x, SEXP smooth) {
   rxProtect rx_protect;
   R_xlen_t n = Rf_xlength(x);
   SEXP ret = rx_protect.protect(Rf_allocVector(STRSXP, n));
   for (R_xlen_t i = 0; i < n; ++i) {
     SEXP cur = STRING_ELT(x, i);
     SET_STRING_ELT(ret, i, cur);
-    if (cur == NA_STRING || std::strstr(CHAR(cur), "Derivative(rx") == NULL) continue;
-    seStepText g(CHAR(cur));
+    if (cur == NA_STRING || std::strstr(CHAR(cur), "Derivative(") == NULL) continue;
+    seStepText g(CHAR(cur), Rf_asLogical(smooth) == TRUE);
     if (g.run()) {
       SET_STRING_ELT(ret, i, Rf_mkCharLenCE(g.text().data(), (int) g.text().size(), Rf_getCharCE(cur)));
     }

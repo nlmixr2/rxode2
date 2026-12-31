@@ -461,7 +461,8 @@
 )
 
 ## The comparisons and logical functions are locally constant, so their
-## derivatives are 0 (at every order: .rxSEzeroD, R/symengine.R)
+## derivatives are 0 (at every order: .rxSEzeroD, R/symengine.R).  An estimated
+## threshold never gets here: .rxSEstepZero() writes its smooth step.
 .rxD$rxEq <- .rxD$rxNeq <- .rxD$rxGeq <- .rxD$rxLeq <- .rxD$rxLt <- .rxD$rxGt <-
   .rxD$rxAnd <- .rxD$rxOr <- list(
     function(a, b) {

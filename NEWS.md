@@ -1657,11 +1657,13 @@
 
 ### Symbolic translation
 
-- The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0
-  everywhere.  It was a smoothed (`tanh`) step when the comparison was of a plain variable and already 0 when it was
-  of an expression, so `x <= p` and `2*x <= p` followed different rules.  Gradients of a model that compares with an
-  estimated threshold (`x <= p`), and of `max()`/`min()` near the switch, change.  These terms are dropped before the
-  symengine text is translated, which makes higher-order derivatives of a guarded expression faster to translate.
+- The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0,
+  except for an estimated threshold: data compared with an expression of population parameters alone (`x <= p`,
+  `x <= exp(p)`), also inside `&&`, `||`, `!` or `ifelse()`.  That keeps the derivative of a smoothed (`tanh`) step,
+  so a gradient-based fit can move the threshold.  Before, every comparison of a plain variable was smoothed and every
+  comparison of an expression was not.  The derivatives of `max()` and `min()` are now exact near the switch.  Terms
+  that are 0 are dropped before the symengine text is translated, which makes higher-order derivatives of a guarded
+  expression faster to translate.
 
 - `rxFromSE()` now remembers its translations of `linCmtB()` calls and their derivatives, as it already did for other
   text, so the sensitivity models of a `linCmt()` fit build faster.  Translating a second derivative of `linCmtB()` also

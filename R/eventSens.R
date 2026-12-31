@@ -1600,11 +1600,16 @@
 
 #' rxFromSE() text of a derivative of the right-hand side
 #'
+#' The derivative of every comparison is 0 here, also of an estimated threshold.
+#'
 #' @param x symengine expression.
 #' @return `rxFromSE` text; `"0"` when the expression is zero once those
 #'   derivatives are 0.
 #' @noRd
 .rxEventSensFromSE <- function(x) {
+  .old <- .rxSEstate$stepZeroD
+  .rxSEstate$stepZeroD <- TRUE
+  on.exit(.rxSEstate$stepZeroD <- .old)
   .x <- rxFromSE(x) # NSE: a plain variable
   if (.x == "0" || .x == "0.0") {
     return("0")
