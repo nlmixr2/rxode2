@@ -847,20 +847,26 @@
 #' @return df with cmt column possibly converted to integer
 #'
 #' @noRd
+# Whether every compartment name given is NA, a sentinel, or a number
+.etCmtNamesAreNumbers <- function(cmt) {
+  .isNA <- is.na(cmt)
+  .isSentinel <- !.isNA & (cmt == "(default)" | cmt == "(obs)")
+  all(.isNA | .isSentinel | suppressWarnings(!is.na(as.integer(cmt))))
+}
+
 .etFixCmtForSolve <- function(df) {
   .cmt <- df[["cmt"]]
   if (is.null(.cmt) || !is.character(.cmt)) {
     return(df)
   }
-  # whether a name converts depends on the name alone, and a data set names few
-  # compartments, so decide on the distinct ones: a model with named
-  # compartments leaves the column alone and never pays for a whole-column
-  # as.integer()
-  .u <- unique(.cmt)
-  .uNA <- is.na(.u)
-  .uSentinel <- !.uNA & (.u == "(default)" | .u == "(obs)")
-  .uNumericOk <- !.uNA & !.uSentinel & suppressWarnings(!is.na(as.integer(.u)))
-  if (!all(.uNA | .uSentinel | .uNumericOk)) {
+  # whether a name converts depends on the name alone, so one name that is not
+  # a number settles it.  A data set that names its compartments names one in
+  # its first records, so read a prefix before hashing the whole column, and
+  # the distinct names before converting every record.
+  if (length(.cmt) > 2048L && !.etCmtNamesAreNumbers(.cmt[seq_len(2048L)])) {
+    return(df)
+  }
+  if (!.etCmtNamesAreNumbers(unique(.cmt))) {
     return(df)
   }
   .isNA <- is.na(.cmt)

@@ -21,6 +21,14 @@
 
 ## Internal
 
+- `rxSolve()` stops reading a character `cmt` column twice over.  One name that
+  is not a number settles the question, so a prefix is read before the distinct
+  names and the distinct names before every record.
+
+- `rxMemoryEstimate()` summarizes a data set's observations and doses from its
+  id and `evid` columns rather than copying every column into a data.table.
+
+
 - `convertId_()` finds a repeated integer id with a hash rather than a
   red-black tree, so finding a data set's distinct ids costs one hash lookup
   per record.  The levels still follow the order the ids appear in.  The other

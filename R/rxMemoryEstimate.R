@@ -93,17 +93,22 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
       ndoses = unlist(.ndoses, use.names = FALSE)
     ))
   }
-  .dt <- data.table::as.data.table(dat)
-  .idCol <- grep("^id$", names(.dt), ignore.case = TRUE, value = TRUE)[1]
-
+  # only the id column and evid are summarized, so take those two rather than
+  # copying every column of the data into a data.table
+  .idCol <- grep("^id$", names(dat), ignore.case = TRUE, value = TRUE)[1]
+  .evid <- dat[["evid"]]
   if (is.na(.idCol)) {
     .ret <- rxMemSummary(
-      nobs = sum(.dt[["evid"]] == 0L, na.rm = TRUE),
-      ndoses = sum(.dt[["evid"]] != 0L, na.rm = TRUE)
+      nobs = sum(.evid == 0L, na.rm = TRUE),
+      ndoses = sum(.evid != 0L, na.rm = TRUE)
     )
   } else {
-    .agg <- .dt[, list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)), by = .idCol]
-    .ret <- rxMemSummary(id = .agg[[.idCol]], nobs = .agg$nobs, ndoses = .agg$ndoses)
+    .dt <- data.table::data.table(.rxMemSumId = dat[[.idCol]], evid = .evid)
+    .agg <- .dt[,
+      list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)),
+      by = ".rxMemSumId"
+    ]
+    .ret <- rxMemSummary(id = .agg[[".rxMemSumId"]], nobs = .agg$nobs, ndoses = .agg$ndoses)
   }
   .ret
 }
