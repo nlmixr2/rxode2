@@ -6,6 +6,8 @@
   now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
   failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
   loosened subject are unchanged.
+- `ss = 2` no longer counts the amount of a compartment turned off by
+  `evid = 2` twice (#3108).
 
 - `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
   longer step over a covariate that changes between records. A short change (an

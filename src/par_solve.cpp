@@ -694,6 +694,8 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
 // holds with rxSsAdvance has nothing to add: one the advance left unchanged,
 // that the dose does not enter, that does not move with rxSsAdvance = 1 before
 // or after the advance and does move with rxSsAdvance = 0 at one of them.
+// A compartment that is turned off is held at its initial value by the solve
+// too: there is nothing to add to it or to its event sensitivities.
 // Returns the amount to add to each state.
 static inline std::vector<double> ssSavedToAdd(const double *yp, const double *solveSave,
                                                int *neq, double t,
@@ -701,6 +703,7 @@ static inline std::vector<double> ssSavedToAdd(const double *yp, const double *s
   std::vector<double> add(solveSave, solveSave + neq[0]);
   bool any = false;
   for (int j = neq[0]; j--;) {
+    if (!ind->on[j]) add[j] = 0.0;
     if (yp[j] == solveSave[j] && j != ind->cmt) any = true;
   }
   if (!any) return add;
