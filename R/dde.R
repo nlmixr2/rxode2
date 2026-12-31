@@ -776,8 +776,14 @@
     return(e)
   }
   if (is.call(e)) {
-    for (.i in seq_along(e)[-1L]) {
+    .fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
+    ## the first argument of these is a compartment, not its value
+    .cmt <- .fn == "delay" || grepl("^(tad|tafd|tlast|tfirst|dosenum|podo|dose)0?$", .fn)
+    for (.i in seq_along(e)[if (.cmt) -(1:2) else -1L]) {
       e[[.i]] <- .rxDelayEarlier(e[[.i]], states, tau)
+    }
+    if (.fn == "delay" && length(e) == 3L) {
+      e[[3L]] <- call("+", call("(", e[[3L]]), call("(", tau))
     }
   }
   e
@@ -877,7 +883,7 @@
       }
       .g <- "rx__gdlyJTMP__"
       .dj <- symengine::D(
-        symengine::S(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
+        .rxSEparse(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
         symengine::S(.g)
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
@@ -1141,7 +1147,7 @@
   if (!is.na(.v)) {
     return(.v)
   }
-  .s <- tryCatch(as.character(symengine::S(txt)), error = function(e) NA_character_)
+  .s <- tryCatch(as.character(.rxSEparse(txt)), error = function(e) NA_character_)
   suppressWarnings(as.numeric(.s))
 }
 

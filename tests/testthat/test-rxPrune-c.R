@@ -246,4 +246,80 @@ test_that("pruning a pruned if/else again leaves its conditions alone (#2002)", 
   .p1 <- rxPrune(.m)
   expect_false(grepl("!=0", .p1, fixed = TRUE))
   expect_identical(rxPrune(rxode2(.p1)), .p1)
+
+  test_that("an if whose branch assigns a variable of its condition takes one branch (#3144)", {
+    .e <- et(amt = 1, cmt = "x", time = 1) |> et(c(0, 0.5, 2, 5))
+    .s <- function(m, p) {
+      .r <- rxSolve(m, c(p = p), .e, returnType = "data.frame", addDosing = FALSE)
+      .r[, c("time", "a", "b", "x")]
+    }
+    .models <- c(
+      "a <- p\nif (a < 2) {\n a <- 3\n b <- 1\n} else if (a < 4) {\n a <- 1\n b <- 2\n} else {\n b <- 3\n a <- 0.5\n}",
+      "a <- p\nb <- 0\nif (p > 0) {\n if (a < 2) {\n  a <- 3\n  b <- 1\n } else {\n  b <- 2\n }\n}",
+      "a <- p\nb <- 0\nif (a < 2) {\n if (p > 0) {\n  a <- 3\n }\n b <- 1\n} else {\n b <- 2\n}",
+      "a <- p - 1\nif (a) {\n a <- 0\n b <- 1\n} else {\n a <- 2\n b <- 2\n}",
+      "a <- p\nif (a < 2) {\n a <- 3\n f(x) <- a\n b <- 1\n} else {\n f(x) <- a / 2\n b <- 2\n}",
+      "a ~ p\nif (a < 2) {\n a ~ 3\n b ~ 1\n} else {\n b ~ 2\n}\na <- a\nb <- b"
+    )
+    for (.m in paste0(.models, "\nd/dt(x) <- -(a + b) * x / 10\nx(0) <- 1")) {
+      .u <- rxode2(.m)
+      .p <- rxode2(rxPrune(.m))
+      .sens <- rxode2(.m, calcSens = "p")
+      expect_equal(rxModelVars(.p)$lhs, rxModelVars(.u)$lhs, info = .m)
+      expect_identical(rxPrune(.m), .rxPruneR(.m), info = .m)
+      expect_identical(rxPrune(rxPrune(.m)), rxPrune(.m), info = .m)
+      for (.v in c(1, 3, 5)) {
+        expect_equal(.s(.p, .v), .s(.u, .v), tolerance = 1e-6, info = .m)
+        expect_equal(.s(.sens, .v), .s(.u, .v), tolerance = 1e-5, info = .m)
+      }
+    }
+    # mtime(), the model time is read by the condition
+    .m <- paste(
+      "m1 <- p\nif (m1 < 2) {\n mtime(m1) <- 3\n} else {\n mtime(m1) <- 4\n}",
+      "d/dt(x) <- -m1 * x / 10\nx(0) <- 1",
+      sep = "\n"
+    )
+    for (.v in c(1, 5)) {
+      .r <- lapply(c(.m, rxPrune(.m)), function(.z) {
+        rxSolve(rxode2(.z), c(p = .v), .e, returnType = "data.frame", addDosing = FALSE)
+      })
+      expect_equal(.r[[2]], .r[[1]], tolerance = 1e-6, info = .v)
+    }
+  })
+
+  test_that("only an if that reads its condition after assigning it gets a hidden value (#3144)", {
+    for (.m in c(
+      "if (a < 0) a <- 0",
+      "if (a < 2) {\n b <- 1\n a <- 3\n}",
+      "if (a < 2) {\n a <- 3\n}\nif (a < 2) {\n b <- 1\n} else {\n b <- 2\n}",
+      "if (WT > 70) {\n cl <- 2\n v <- 3\n} else {\n cl <- 1\n v <- 4\n}"
+    )) {
+      expect_false(grepl("rx_if", rxPrune(.m), fixed = TRUE), info = .m)
+    }
+    expect_match(rxPrune("if (a < 2) {\n a <- 3\n b <- 1\n}"), "rx_if1_~a<2", fixed = TRUE)
+    # nlmixr2est gives the block to .rxPrune() with an environment of its own
+    .env <- new.env(parent = emptyenv())
+    .env$.if <- NULL
+    .env$.def1 <- NULL
+    .block <- quote({
+      rx_if1_ <- 1
+      if (a < 2) {
+        a <- 3
+        b <- rx_if1_
+      } else {
+        b <- 2
+      }
+    })
+    expect_identical(
+      .rxPrune(.block, envir = .env, strAssign = list()),
+      paste(
+        "rx_if1_<-1",
+        "rx_if2_~a<2",
+        "a<-ifelse(((rx_if2_)!=0), 3, 0)",
+        "b<-ifelse(((rx_if2_)!=0), rx_if1_, 0)",
+        "b<-ifelse(((rx_if2_)!=0), b, 2)",
+        sep = "\n"
+      )
+    )
+  })
 })
