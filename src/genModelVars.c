@@ -25,8 +25,8 @@ SEXP generateModelVars(void) {
   calcNextra();
 
   rxProtectGuard;
-  SEXP lst   = rxP(Rf_allocVector(VECSXP, 36));
-  SEXP names = rxP(Rf_allocVector(STRSXP, 36));
+  SEXP lst   = rxP(Rf_allocVector(VECSXP, 37));
+  SEXP names = rxP(Rf_allocVector(STRSXP, 37));
 
   SEXP sNeedSort = rxP(Rf_allocVector(INTSXP,1));
   int *iNeedSort  = INTEGER(sNeedSort);
@@ -443,6 +443,9 @@ SEXP generateModelVars(void) {
 
   SET_STRING_ELT(names, 35, Rf_mkChar("transitDose"));
   SET_VECTOR_ELT(lst,   35, transitDoseSexp);
+
+  SET_STRING_ELT(names, 36, Rf_mkChar("readFirst"));
+  SET_VECTOR_ELT(lst,   36, calcReadFirst());
 
 
   Rf_setAttrib(tran,  R_NamesSymbol, trann);

@@ -139,9 +139,10 @@ NumericVector rxMemoryComponents_(
   double b_gpars       = (double)npars * nsub * nsim * sizeof(double);
   double b_gomega      = (double)(2 * neta + neta * neta) * sizeof(double);
   double b_gsigma      = (double)(2 * neps + neps * neps) * sizeof(double);
-  double b_gall_timesS = (nsim > 1)
-                           ? 2.0 * (nsim - 1) * nallTotal * sizeof(double)
-                           : 0.0;
+  /* rxOwnRecordsAlloc() (src/rxData.cpp): a block of records and a guard slot
+     per subject for each simulation after the first; rxMemoryEstimate()
+     replaces this when the data show the doses */
+  double b_gall_timesS = indOwnAlloc ? 0.0 : 2.0 * (nsim - 1) * (nallTotal + nsub) * sizeof(double);
   /* rx->ordId is the solve ORDER over individuals, not over events:
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
