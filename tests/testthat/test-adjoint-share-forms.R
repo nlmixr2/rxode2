@@ -34,7 +34,7 @@ rxTest({
 
   test_that(".rxSeShare keeps log1pexp() of a 1 written as a double", {
     # a model writes log(1.0 + exp(x)): the naive sum loses the value for a small exp(x)
-    .e <- symengine::S(rxToSE("log(1.0+exp(z))*b+log(1.0+x)"))
+    .e <- symengine::S("log(1.0+exp(z))*b+log(1.0+x)")
     .r <- .rxSeShare(list(.e), "rx_frm_t_")
     expect_match(.r$text, "log1pexp(z)", fixed = TRUE)
     expect_match(.r$text, "log1p(x)", fixed = TRUE)
