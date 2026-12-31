@@ -29,6 +29,7 @@ static int _scOn = 0;        // this model has subject-level units
 static int _scSize = 0;      // doubles per thread (the int header is in gon)
 static int _scNKey = 0;
 static int _scNCand = 0;
+static int _scStep = 0;      // first slot of the list of keys compared per call
 static int *_scKeyPar = NULL; // key j -> its _PP index
 static int *_scKeyOf = NULL;  // _PP index -> key j, -1 when not a key
 static int *_scK = NULL;      // unit -> candidate index, -1 when not one
@@ -46,7 +47,7 @@ static inline void scCgFree(void) {
   R_Free(_scVal);
   R_Free(_scSame);
   scInfoFree();
-  _scOn = _scSize = _scNKey = _scNCand = _scFetched = 0;
+  _scOn = _scSize = _scNKey = _scNCand = _scStep = _scFetched = 0;
   _scGroupBreak = -1;
 }
 
@@ -56,7 +57,8 @@ static inline void scCgSetup(void) {
   int nVal;
   scLayout(&_scNKey, &_scNCand, &nVal);
   if (_scNCand == 0) return;
-  _scSize = 2 * _scNKey + _scNCand + nVal + 1; // + the owner tag
+  _scStep = 2 * _scNKey + _scNCand + nVal;
+  _scSize = _scStep + _scNKey + 1; // + the owner tag
   int npar = 0;
   for (int k = 0; k < NV; ++k) {
     if (scInfo.parIdx[k] >= 0) npar++;
@@ -90,6 +92,31 @@ static inline void scCgSetup(void) {
   _scOn = 1;
 }
 
+// The per-call check of _rxScGet(): the keys compared per call are listed in the
+// block (_scStep), so the loop runs over the time-varying covariates only; a
+// change refills the units that read it, out of line.
+static inline void scCgWriteCheck(void) {
+  sAppend(&sbOut, " else if (_si[1] > 0) {\n"
+          "    const double *_pp = _ind->par_ptr;\n"
+          "    for (int _i = 0; _i < _si[1]; ++_i) {\n"
+          "      int _j = (int)_sc[%d + _i];\n"
+          "      if (memcmp(_sc + _j, _pp + _rxScKPar[_j], sizeof(double))) {\n"
+          "        _rxScRefill(_cSub, _sc, _si, _pp);\n        break;\n      }\n    }\n  }", _scStep);
+}
+
+static inline void scCgWriteRefill(void) {
+  sAppend(&sbOut, "static const int _rxScKPar[] = {");
+  for (int j = 0; j < _scNKey; ++j) sAppend(&sbOut, "%d,", _scKeyPar[j]);
+  sAppend(&sbOut, "0};\n"
+          "static __attribute__((noinline)) void _rxScRefill(int _cSub, double *_sc, int *_si, const double *_pp) {\n"
+          "  char _ch[%d];\n"
+          "  memset(_ch, 0, sizeof(_ch));\n"
+          "  for (int _i = 0; _i < _si[1]; ++_i) {\n"
+          "    int _j = (int)_sc[%d + _i];\n"
+          "    _ch[_j] = memcmp(_sc + _j, _pp + _rxScKPar[_j], sizeof(double)) != 0;\n  }\n"
+          "  _rxSubjConst(_cSub, _sc, _si, _ch);\n}\n", _scNKey + 1, _scStep);
+}
+
 // After the extraC.h include: the slot setter and the slice fetch.
 static inline void scCgHeader(const char *prefix) {
   if (!_scOn) {
@@ -105,8 +132,10 @@ static inline void scCgHeader(const char *prefix) {
           "void %ssubjConstEnable(int gen) {\n  _rxScGen = gen;\n}\n"
           "// the doubles of a block this model fills (a caller that calls the model's dydt() itself attaches one)\n"
           "int %ssubjConstSize(void) {\n  return %d;\n}\n"
-          "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch);\n"
-          "// the block's first double names the model that filled it (the address of\n"
+          "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch);\n",
+          prefix, prefix, _scSize);
+  scCgWriteRefill();
+  sAppend(&sbOut, "// the block's first double names the model that filled it (the address of\n"
           "// this model's _rxScGen), at the same place whatever the model's layout;\n"
           "// a block another model filled is neither read nor refilled while it is\n"
           "// current, whoever attached it.  The values follow the tag.\n"
@@ -131,17 +160,9 @@ static inline void scCgHeader(const char *prefix) {
           "    if (_tag[0] != _me || _si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
           "      _tag[0] = _me;\n      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
           "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  } else if (_tag[0] != _me) {\n    return NULL;\n  }",
-          prefix, prefix, _scSize, _scSize);
+          _scSize);
   if (_scNKey > 0) {
-    // a changed step covariate refills only the units that read it
-    sAppend(&sbOut, " else if (_si[1] > 0) {\n"
-            "    const double *_pp = _ind->par_ptr;\n"
-            "    char _ch[%d];\n    int _any = 0;\n", _scNKey);
-    for (int j = 0; j < _scNKey; ++j) {
-      sAppend(&sbOut, "    _ch[%d] = (_sc[%d] > 0.0 && memcmp(_sc + %d, _pp + %d, sizeof(double)));\n"
-              "    _any |= _ch[%d];\n", j, _scNKey + j, j, _scKeyPar[j], j);
-    }
-    sAppend(&sbOut, "    if (_any) _rxSubjConst(_cSub, _sc, _si, _ch);\n  }");
+    scCgWriteCheck();
   }
   sAppend(&sbOut, "\n  return _sc;\n}\n");
 }
@@ -285,12 +306,8 @@ static inline void scCgTabOpen(const char *name) {
   sAppend(&sbOut, "  static const int %s[] = {", name);
 }
 
-// The tables of _rxSubjConst(): each key's _PP index (_kPar), each candidate
-// unit's number of keys (_uN) and the units' keys one after another (_uKey).
+// The tables of _rxSubjConst(): each candidate unit's number of keys (_uN) and the units' keys one after another (_uKey).
 static inline void scCgWriteTabs(void) {
-  scCgTabOpen("_kPar");
-  for (int j = 0; j < _scNKey; ++j) sAppend(&sbOut, "%d,", _scKeyPar[j]);
-  sAppend(&sbOut, "0};\n");
   scCgTabOpen("_uN");
   for (int u = 0; u < scInfo.nUnit; ++u) {
     if (_scK[u] >= 0) sAppend(&sbOut, "%d,", scInfo.uLeafN[u]);
@@ -323,13 +340,13 @@ static inline void scCgWriteMarks(void) {
           "  const int *_pk = _solveData->subjConstParKind;\n"
           "  for (int _j = 0; _j < %d; ++_j) {\n"
           "    if (_ch == NULL) {\n"
-          "      int _kind = (_pk == NULL || _kPar[_j] >= _solveData->npars) ? 2 : _pk[_kPar[_j]];\n%s"
+           "      int _kind = (_pk == NULL || _rxScKPar[_j] >= _solveData->npars) ? 2 : _pk[_rxScKPar[_j]];\n%s"
           "      _sc[%d + _j] = (_kind == 1) ? 1.0 : (_kind == 2) ? -1.0 : 0.0;\n"
-          "      if (_kind == 1) _nKey++;\n    }\n"
+          "      if (_kind == 1) _sc[%d + _nKey++] = (double)_j;\n    }\n"
           "    // the key values: all of them on a full fill, the changed ones otherwise\n"
-          "    if (_ch == NULL || _ch[_j]) _sc[_j] = _PP[_kPar[_j]];\n  }\n",
+          "    if (_ch == NULL || _ch[_j]) _sc[_j] = _PP[_rxScKPar[_j]];\n  }\n",
           _scNCand, _scNKey,
-          scCovKeyEnabled() ? "" : "      if (_kind == 1) _kind = 2;\n", _scNKey);
+          scCovKeyEnabled() ? "" : "      if (_kind == 1) _kind = 2;\n", _scNKey, _scStep);
   sAppend(&sbOut, "  for (int _u = 0, _d = 0; _u < %d; ++_u) {\n"
           "    int _ok = 1, _new = (_ch == NULL);\n"
           "    for (int _e = _d + _uN[_u]; _d < _e; ++_d) {\n"

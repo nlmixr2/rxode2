@@ -650,9 +650,20 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
   std::vector<int> newCmt;
   newCmt.reserve(iCmt.size());
   int k = 0;
+  // R interns a character vector's strings, so equal names share a CHARSXP and
+  // each distinct compartment is read, copied and looked up only the once
+  std::unordered_map<SEXP, int> seen;
   for (int i = 0; i < iCmt.size(); i++){
-    newCmt.push_back(toCmtCharOne(as<std::string>(iCmt[i]), state, extraCmt, k, cmt1,
-                                  CharacterVector::is_na(iCmt[i]), inId, idLvl, i));
+    SEXP cur = STRING_ELT(SEXP(iCmt), i);
+    std::unordered_map<SEXP, int>::iterator it = seen.find(cur);
+    if (it != seen.end()) {
+      newCmt.push_back(it->second);
+      continue;
+    }
+    int cmtI = toCmtCharOne(as<std::string>(iCmt[i]), state, extraCmt, k, cmt1,
+                            CharacterVector::is_na(iCmt[i]), inId, idLvl, i);
+    seen.emplace(cur, cmtI);
+    newCmt.push_back(cmtI);
   }
   if (iCmt.size() > 0) cmtInfo = as<RObject>(toCmtNames(state, extraCmt));
   IntegerVector ret = wrap(newCmt);
@@ -1005,48 +1016,23 @@ LogicalVector cmtSupportsInfusion_(IntegerVector cmt, List mv) {
   return ret;
 }
 
+// A linCmt() compartment (cmt, numbered from 1) is turned off only with an rxode2lincmt that holds its amount;
+// another one would solve on as if it were on.
+static void etTransLinOff(int cmt, int numLin, int numLinSens, int numCmt, const char *id, int row) {
+  if (numLin <= 0 || cmt <= numCmt - numLin - numLinSens) return;
+  Function holds = as<Function>(Environment::namespace_env("rxode2")[".rxLinCmtHoldsOff"]);
+  if (!as<bool>(holds())) {
+    stop(_("compartment cannot be turned off (id: %s, row: %d)"), id, row);
+  }
+}
+
 /*
- * Determine if actual compartment can be turned off (linear cannot)
- *
- * @param cmt The compartment number provided with traditional NONMEM numbering
- *
- * @param numLin The number of linear compartments in the model
- *
- * @param numLinSens The number of linear sensitivity compartments in the model
- *
- * @param depotLin If the solved linear model has a depot compartment
- *
- * @param numCmt represents the number of compartments in the model
- *
- * @param numSens represents the number of sensitivity compartments in the model
- *
- * @return an integer that tells if this compartment supports infusion
- *
+ * Determine if actual compartment can be turned off: every compartment that takes a dose can, the linCmt() depot and
+ * central ones included (rxode2lincmt holds the amount of one that is off).  Arguments: cmtSupportsInfusion().
  */
 int cmtSupportsOff(int cmt, int numLin, int numLinSens, int depotLin, int numCmt,
                    int numSens) {
-  if (cmt == 0) return 0;
-  // For ODEs, all compartments support off
-  if (numLin == 0 && depotLin == 0) {
-    return 1;
-  }
-  // Negative values give same values as positive values
-  if (cmt < 0) {
-    // The same rules apply for negative compartments (called recursively)
-    return cmtSupportsInfusion(-cmt, numLin, numLinSens, depotLin, numCmt,
-                               numSens);
-  }
-  int numOff = 1 + depotLin;
-  int nODEsens = numSens - numLinSens;
-  int nODE = numCmt - numLin - numSens;
-
-  if (cmt <= nODE + nODEsens) {
-    // ODEs and ODE sensitivities can be turned off
-    return 1;
-  }
-  // All other compartments are linear compartments at this time, and
-  // cannot be turned off
-  return 0;
+  return cmtSupportsInfusion(cmt, numLin, numLinSens, depotLin, numCmt, numSens);
 }
 
 
@@ -2013,11 +1999,14 @@ static inline int etTransPromotedDoseRow(int idxIn, int cur) {
 // record, by input row and, when cmt is given, by input row and compartment.
 // Not the time knot (evid 8) carrying its covariates, which can sort before
 // it with tieOrder = "data" (#2619).
+// `wanted` marks the input rows some link names; the rest are never looked up,
+// so inserting them only costs a map node apiece
 static void etTransLinkInputRows(const std::vector<int>& outPre,
                                  const std::vector<int>& idxInput,
                                  const std::vector<char>& recImplied,
                                  const std::vector<int>& evid,
                                  const std::vector<int>& cmt,
+                                 const std::vector<char>& wanted,
                                  std::unordered_map<int, int>& inputRow,
                                  std::map<std::pair<int, int>, int>& inputRowCmt) {
   bool hasImplied = recImplied.size() == idxInput.size();
@@ -2025,6 +2014,7 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int q = outPre[r];
     if (idxInput[q] < 0 || (hasImplied && recImplied[q]) || evid[q] == 8) continue;
+    if ((size_t)idxInput[q] >= wanted.size() || !wanted[idxInput[q]]) continue;
     inputRow.emplace(idxInput[q], r);
     if (hasCmt) inputRowCmt.emplace(std::make_pair(idxInput[q], cmt[q]), r);
   }
@@ -2044,16 +2034,22 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& evid,
                                         const std::vector<int>& cmt) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
-  if (std::find_if(link.begin(), link.end(),
-                   [](int v) { return v >= 0; }) == link.end()) {
-    return IntegerVector(0);
+  // the input rows the links name, which are the only ones looked up below
+  int maxP = -1;
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] > maxP) maxP = link[i];
+  }
+  if (maxP < 0) return IntegerVector(0);
+  std::vector<char> wanted((size_t)maxP + 1, 0);
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] >= 0) wanted[link[i]] = 1;
   }
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
   bool hasCmt = cmt.size() == idxInput.size();
   std::unordered_map<int, int> inputRow;
   std::map<std::pair<int, int>, int> inputRowCmt;
-  etTransLinkInputRows(outPre, idxInput, recImplied, evid, cmt,
+  etTransLinkInputRows(outPre, idxInput, recImplied, evid, cmt, wanted,
                        inputRow, inputRowCmt);
   std::vector<int> ret;
   for (int r = 0; r < (int)outPre.size(); ++r) {
@@ -3540,7 +3536,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // after the row before it.
   std::vector<double> addlCap;
   std::vector<char> addlCapStrict;
-  if (resetCancelsPending && hasEvid && !evidIsMDV && addlCol != -1) {
+  // only a reset caps a repeat, so without a reset record there is nothing to
+  // cap: addlCap stays empty, which its reader takes as no cap -- the same as
+  // the R_PosInf every entry would otherwise hold
+  bool hasResetRow = false;
+  if (hasEvid && !evidIsMDV) {
+    for (int i = 0; i < inTime.size(); ++i) {
+      if (inEvid[i] == 3 || inEvid[i] == 4) {
+        hasResetRow = true;
+        break;
+      }
+    }
+  }
+  if (resetCancelsPending && hasEvid && !evidIsMDV && addlCol != -1 && hasResetRow) {
     int nIn = inTime.size();
     bool capDataOrder = (tieOrder == "data");
     addlCap.assign(nIn, R_PosInf);
@@ -3849,9 +3857,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         tmpCmt = cmt1;
       } else if (inCmt[i] < 0) {
         if (flg != 1) stop(_("steady state records cannot be on negative compartments (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
-        if (cmtSupportsOff(cmt, numLin, numLinSens, depotLin, numCmt, numSens)) {
+        if (cmtSupportsOff(-tmpCmt, numLin, numLinSens, depotLin, numCmt, numSens)) {
           flg = 30;
           tmpCmt = -tmpCmt;
+          etTransLinOff(tmpCmt, numLin, numLinSens, numCmt, CHAR(idLvl[cid-1]), i+1);
         } else {
           stop(_("compartment cannot be turned off (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
@@ -4437,7 +4446,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
         bool lagged = false;
-        if (wh0 != EVID0_OFF) {
+        if (wh0 == EVID0_OFF) {
+          etTransLinOff(wCmt + 1, numLin, numLinSens, numCmt, CHAR(idLvl[cid-1]), i+1);
+        } else {
           for (int jj = 0; jj < curAlag.size() && !lagged; ++jj) {
             lagged = (wCmt + 1 == curAlag[jj]);
           }

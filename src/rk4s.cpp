@@ -42,13 +42,22 @@ static thread_local void *rxAdjLhsCtx = NULL;
 // steps land on the delay breakpoints, so a stage's delayed time can fall exactly on a jump of the history.
 static thread_local rx_solving_options_ind *rk4sDsInd = NULL;
 static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
+// Side of the step [t0, t1] the stage time t is on: 1 at t0, -1 at t1, 0 inside.  A node summed from the A row can
+// miss 0 (f78s) or 1 (dop853s, k87s) by rounding; the node itself is kept, so only the side delay() reads uses this
+// tolerance.  It is limited to a fraction of the step, so that at large times an interior node (0.9995 in vern65s) is
+// not taken for an end.
+static inline int rk4sStageSide(double t, double t0, double t1) {
+  double h = fabs(t1 - t0);
+  double tol = std::min(1e-10 * h + 4 * DBL_EPSILON * fabs(t), 1e-4 * h);
+  if (fabs(t - t0) <= tol) return 1;
+  return (fabs(t - t1) <= tol) ? -1 : 0;
+}
 static inline double rk4sDelaySide(double t) {
   rx_solving_options_ind *ind = rk4sDsInd;
   if (ind == NULL || !ind->delayHistOn || rk4sDsT1 == rk4sDsT0) return 0.0;
   double d = 1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
-  if (t == rk4sDsT0) return (rk4sDsT1 > rk4sDsT0) ? d : -d;
-  if (t == rk4sDsT1) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
-  return 0.0;
+  int side = rk4sStageSide(t, rk4sDsT0, rk4sDsT1);
+  return (rk4sDsT1 > rk4sDsT0) ? side * d : -side * d;
 }
 struct rk4sDelayStep {
   rx_solving_options_ind *pi; double p0, p1;
@@ -9471,7 +9480,7 @@ struct rk4s_dde {
   void stage(size_t n, int i, const double *w, std::vector<double> &mu) {
     if (!exact) return;
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
-    int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
+    int side = rk4sStageSide(ts, rec->t0[n], rec->t0[n] + h);
     for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
   }
   // The frozen J of Rosenbrock step n (at its start) reads the history: with w the cotangent of stage i's
@@ -12259,6 +12268,19 @@ static inline void rk4sObsSnaps(bool adj, rx_solving_options_ind *ind, int rec, 
 }
 struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
 
+// A steady-state dose into a compartment past the ODE states is a linCmt() one:
+// handleSS() takes the ODE states to their steady state too, which is not recorded
+static inline void rk4sRefuseSsIntoLinCmt(bool adj, int wh0, int cmt, rx_solving_options *op,
+                                          rx_solving_options_ind *ind, int &localBadSolve) {
+  if (!adj || cmt < op->adjNbase) return;
+  if (wh0 != EVID0_SS && wh0 != EVID0_SS2 && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 && wh0 != EVID0_SSINF) return;
+  rxErrSetExt(ind, rxExtErrAdjRecord);
+  if (ind->rc[0] == 0) ind->rc[0] = -2021;
+  localBadSolve = 1;
+#pragma omp atomic write
+  op->badSolve = 1;
+}
+
 // a delay() model's reversal has no jump for the eta tangents
 static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
   return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
@@ -12526,6 +12548,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             rk4sCutModeledWindows(infusRec, rec.nStep(), xout);
             _ssIdx = ind->idx;
           }
+          rk4sRefuseSsIntoLinCmt(adj, _wh0, _cmtD, op, ind, localBadSolve);
           if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0 && op->adjDfOff >= 0 && _cmtD >= 0 && _cmtD < op->adjNbase)
             // the stop-only copy of a fixed-rate window (an eta in f()): a bolus at the stop, moving with it
             rk4sPushStopJump(doseRec, infusRec, -1, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());

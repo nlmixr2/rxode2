@@ -504,7 +504,7 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
 
 #' Symbolic derivative of one expression with respect to one symbol
 #'
-#' rxode2's own pattern, lifted from `.derivMore()` in `R/symengine.R`:
+#' Also the step of `.derivMore()` in `R/symengine.R`:
 #' `symengine::D()` differentiates and `rxFromSE()` only converts back.
 #'
 #' EVERY argument here must be a bare local variable.  `rxToSE()` and

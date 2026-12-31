@@ -1,6 +1,7 @@
 #ifndef __genModelVars_H__
 #define __genModelVars_H__
 #pragma once
+#include "linCmtDiffConstant.h"
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -47,7 +48,7 @@ static inline int calcRecLag(void) {
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,27));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,28));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -59,7 +60,8 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[9] = tb.simflg;
   INTEGER(sLinCmt)[10]= tb.thread;
   INTEGER(sLinCmt)[11]= tb.nLlik;
-  INTEGER(sLinCmt)[12] = tb.ndiff;
+  // 0 means every parameter: diffOrigin alone would turn all of them off
+  INTEGER(sLinCmt)[12] = (tb.ndiff & (diffHess - 1)) == 0 ? (tb.ndiff & ~diffOrigin) : tb.ndiff;
   // An expanded mix() has no mix() call left; its rx_mixsel_<k>_ selectors
   // carry the component count so the model still reads as a mixture (mixest
   // supplied per individual, mixnum reporting the count).
@@ -90,8 +92,10 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[25] = calcRecLag();
   // 1 when d/dt() reads the clock (not only delay()): a steady state then depends on when it is solved
   INTEGER(sLinCmt)[26] = pkTimeDdt(0);
+  // d/dt() reads lag()/diff()/... history, which steps at every record
+  INTEGER(sLinCmt)[27] = tb.histRec;
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 27));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 28));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -119,6 +123,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
   SET_STRING_ELT(sLinCmtN, 25, Rf_mkChar("recLag"));
   SET_STRING_ELT(sLinCmtN, 26, Rf_mkChar("clockDep"));
+  SET_STRING_ELT(sLinCmtN, 27, Rf_mkChar("histRec"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);
@@ -172,6 +177,27 @@ static inline void calcNparamsNlhsNslhs(void) {
   tb.sli=sli;
 }
 
+// Is `v` a compartment of linCmt(): an amount, its sensitivity to a parameter
+// (rx__sens_<amount>_BY_<parameter>) or a carry?
+static inline int isLinCmtStateName(const char *v) {
+  static const char *cmts[] = {"depot", "central", "peripheral1", "peripheral2"};
+  static const char *pars[] = {"p1", "v1", "p2", "p3", "p4", "p5", "ka"};
+  if (strncmp(v, "rx__carry_", 10) == 0) return 1;
+  const int sens = strncmp(v, "rx__sens_", 9) == 0;
+  if (sens) v += 9;
+  for (int c = 0; c < 4; c++) {
+    const size_t n = strlen(cmts[c]);
+    if (strncmp(v, cmts[c], n) != 0) continue;
+    if (!sens) return v[n] == 0;
+    if (strncmp(v + n, "_BY_", 4) != 0) return 0;
+    for (int k = 0; k < 7; k++) {
+      if (strcmp(v + n + 4, pars[k]) == 0) return 1;
+    }
+    return 0;
+  }
+  return 0;
+}
+
 static inline void calcNextra(void) {
   int offCmt=0,nExtra = 0;
   char *buf=NULL, buf2[200];
@@ -193,30 +219,7 @@ static inline void calcNextra(void) {
         trans_syntax_error_report_fn0(buf2);
       } else {
         char *b2=tb.ss.line[tb.di[i]];
-        if (strcmp(b2, "depot") == 0 ||
-            strcmp(b2, "central") == 0 ||
-            strcmp(b2, "peripheral1") == 0 ||
-            strcmp(b2, "peripheral2") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_central_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_peripheral1_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_v1") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p2") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p3") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_p4") == 0 ||
-            strcmp(b2, "rx__sens_peripheral2_BY_ka") == 0 ||
-            strcmp(b2, "rx__sens_depot_BY_ka") == 0 ||
-            strncmp(b2, "rx__carry_", 10) == 0) {
+        if (isLinCmtStateName(b2)) {
           continue;
         }
         // If there is only a linear compartment model AND this is a cmt() item, then

@@ -231,6 +231,10 @@ int rxModeledVaries(void) {
   return !cslModeledOfParams();
 }
 
+int rxDdtReadsHist(void) {
+  return cslDdtReadsHist();
+}
+
 // Device units computed by rxg_pre() (#1901): the subject-level units of
 // subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
 // stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
@@ -680,14 +684,19 @@ static void writePkTime(int show_ode) {
   } else {
     sAppend(&sbOut, "  double _tPK = _rxPkTime(t, _cSub, _solveData);\n  (void)_tPK;\n");
   }
+  for (int i = 0; i < pkTimeCopies.n; ++i) {
+    sAppend(&sbOut, "  double _rxPk_%s = 0.0;\n  (void)_rxPk_%s;\n", pkTimeCopies.v[i], pkTimeCopies.v[i]);
+  }
 }
 
 static inline void appendModelLine(int i, const char *line) {
-  if (_pkLine != NULL && _pkLine[i]) {
+  int pk = _pkLine != NULL && _pkLine[i];
+  int start = 0, len = 0;
+  // a temporary keeps its line, and gets the record-time copy after it
+  if (!pk || pkTimeTemp(i, &start, &len)) sAppend(&sbOut, "  %s", line);
+  if (pk) {
     sAppendN(&sbOut, "  ", 2);
     pkTimeAppendLine(&sbOut, line);
-  } else {
-    sAppend(&sbOut, "  %s", line);
   }
 }
 
@@ -1306,6 +1315,27 @@ static void cgUseBegin(int show_ode) {
   scCgUseOuts(show_ode, use);
   _cgRead = use;
   if (!_cgKeepAll) _cgUse = use;
+}
+
+// A sensitivity state without an initial condition of its own, of a state that
+// inis() assigns (tb.if0: it has a TF0 line, unlike a numeric x(0)): its
+// initial condition is zero and has to be set wherever inis() sets the parent (a
+// steady-state search starts from a state that is not zeroed)
+static int isTangentOfInitState(int i) {
+  if ((tb.dprop[i] & prop0) != 0) return 0;
+  int j = sensBaseDe(tb.de.line[i]);
+  return j >= 0 && tb.if0[j];
+}
+
+// Write state i back from its local at the end of inis()
+static void inisWriteState(int i) {
+  if (isTangentOfInitState(i)) {
+    sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=0.0;\n", i);
+    return;
+  }
+  cgIniState(i);
+  doDot(&sbOut, tb.ss.line[tb.di[i]]);
+  sAppendN(&sbOut,  ");\n", 3);
 }
 
 // The states of a matExp() model: its compartments less a cmt() of an assigned
@@ -1935,10 +1965,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // A cmt()-only compartment (idu == 0) has no state slot; writing it
           // overruns into the previous subject's states (same test as the read).
           if (tb.idu[i] == 0) continue;
-          buf=tb.ss.line[tb.di[i]];
-          cgIniState(i);
-          doDot(&sbOut, buf);
-          sAppendN(&sbOut,  ");\n", 3);
+          inisWriteState(i);
         }
       }
       sAppendN(&sbOut,  "}\n", 2);

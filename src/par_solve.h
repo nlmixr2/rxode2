@@ -277,8 +277,23 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ncmt) ind->pendingDosesN[0] = 0;
   }
 
+// Every solve of a subject starts here, whatever its method: its number (rxode2IndSolveNo(), never 0)
+static inline void rxSubjectSolveStart(int solveid, rx_solving_options_ind *ind) {
+  rxSolveDiagClear(solveid);
+  if (++ind->solveNo == 0) ind->solveNo = 1;
+}
+
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
+
+	// The calculated variables before the first record of a subject
+	static inline void rxLhsIni(rx_solving_options_ind *ind, rx_solving_options *op) {
+		for (int j = op->nlhs; j--;) {
+			// the default of a string is its first level
+			ind->lhs[j] = (op->lhs_str[j] == 1) ? 1.0 : NA_REAL;
+		}
+	}
+
 
   // Records, for the adjoint, the covariates the call of u_inis() just above read
   // (reset: the next set; else the first of a new solve).  par_solve.cpp
@@ -287,7 +302,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
     // a new solve of this subject: drop diagnostics left by an earlier failure
-    if (inLhs == 0) rxSolveDiagClear(solveid);
+    if (inLhs == 0) rxSubjectSolveStart(solveid, ind);
     ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
     ind->op = op;
     ind->rx = rx;
@@ -385,13 +400,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		}
 		ind->infDurOnN = 0;
 		ind->inLhs = inLhs;
-		for (int j = op->nlhs; j--;) {
-      if (op->lhs_str[j] == 1) {
-        ind->lhs[j] = 1.0; // default is first string defined
-      } else {
-        ind->lhs[j] = NA_REAL;
-      }
-    }
+		rxLhsIni(ind, op);
 		if ((inLhs == 0 && op->neq > 0) ||
 				(inLhs == 1 && op->neq == 0 && (rx->nIndSim > 0 || (rx->simflg & 1) != 0 ))) {
       if (u_inis != NULL) {
@@ -858,6 +867,12 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
   }
   // First set the last values of time and compartment values
   if (op->numLin > 0) {
+    // Every solve starts with solvedIdx = 0.  A first record later than the
+    // start (a lag moved it) is advanced to like any other row; left at 0,
+    // linCmt() would take row 0 as solved and lose its initial amounts.
+    if (!ind->doSS && ind->idx == 0 && ind->solvedIdx == 0 && !isSameTime(xout, xp)) {
+      ind->solvedIdx = -1;
+    }
     ind->linCmtAlast = yp + op->linOffset;
     ind->tprior = xp + ind->curShift; // Set the time to the time to solve to.
     ind->tout   = xout + ind->curShift;

@@ -6,6 +6,7 @@
 #include <errno.h>
 extern int needSort;
 int rxAlagReadsState(void);
+int rxDdtReadsHist(void);
 int rxFReadsState(void);
 int rxModeledVaries(void);
 void updateSyntaxCol(void);
@@ -76,6 +77,7 @@ lhs symbols?
   int *si;      /* ith of string vars */
   int *sin;      /* n values in each string var */
   int *idi;       /* should ith state variable be ignored 0/1 */
+  int *if0;       /* does inis() assign the ith state (a non-numeric x(0))? */
   int *isi;      /* should ith string variable be ignored 0/1 */
   int *idu;       /* Has the ith state been used in a derivative expression? */
   int *lag;  // Lag number (if present)
@@ -203,6 +205,7 @@ lhs symbols?
   int *spStack; // open blocks, innermost last
   int spStackN;
   int nCross; // crossTime()/crossValue() call sites (threshold crossings)
+  int histRec; // d/dt() reads lag()/diff()/lead()/first()/last(), which step at every record
   int doseHist; // reads a dose history that changes with every dose (tad(), tlast(), podo(), dosenum(), transit(), ...)
 } symtab;
 
@@ -518,10 +521,11 @@ extern int gBufLast;
 extern int gBufLastPrinted;
 
 extern int maxSumProdN, SumProdLD, foundF0, foundF, foundLag, foundRate, foundDur,
-  foundPast, good_jac, jac_sens, extraCmt, badMd5, maxUdf;
+  foundPast, good_jac, jac_sens, jac_sensRow, extraCmt, badMd5, maxUdf;
 extern unsigned int found_jac, nmtime;
-// The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them has such a state
-// in it: the Jacobian of the plain states alone (jac_sens: some line has one)
+// The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them is by such a state
+// (jac_sens: some line is): the block Jacobian (sensBlock.h), "coupled" with rows of sensitivity states
+// (jac_sensRow, marked rx__jacBlock__), else "plain".
 #define rxJacGiven() (found_jac == 1 && good_jac == 1)
 #define rxJacPlainGiven() (rxJacGiven() && tb.sensi > 0 && !jac_sens && !rxAdjointLines())
 // an adjoint expansion (.rxAdjointExpand()): its sensitivity states have d/dt() = 0, so the lines of the plain states
