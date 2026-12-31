@@ -59,6 +59,10 @@
 
 ## New features
 
+- `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
+  `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
+  gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.
+
 - `rxSolve()` warns once when a supplied value and an assignment of the same
   variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
   assigned twice, `WT` keeps its value from record to record, like the maximum
