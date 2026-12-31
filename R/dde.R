@@ -723,8 +723,14 @@
     return(e)
   }
   if (is.call(e)) {
-    for (.i in seq_along(e)[-1L]) {
+    .fn <- if (is.name(e[[1L]])) as.character(e[[1L]]) else ""
+    ## the first argument of these is a compartment, not its value
+    .cmt <- .fn == "delay" || grepl("^(tad|tafd|tlast|tfirst|dosenum|podo|dose)0?$", .fn)
+    for (.i in seq_along(e)[if (.cmt) -(1:2) else -1L]) {
       e[[.i]] <- .rxDelayEarlier(e[[.i]], states, tau)
+    }
+    if (.fn == "delay" && length(e) == 3L) {
+      e[[3L]] <- call("+", call("(", e[[3L]]), call("(", tau))
     }
   }
   e

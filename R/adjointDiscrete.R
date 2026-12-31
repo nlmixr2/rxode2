@@ -416,6 +416,119 @@
   )
 }
 
+## Whether a dosing modifier of one of `states` reads one of `pars`: asked of the model, as a derivative that
+## is 0 at the
+## current values (theta = 0, eta = 0) tells nothing.
+.rxAdjointInModifier <- function(model, states, pars, kinds = c("f", "lag", "rate", "dur")) {
+  for (.w in kinds) {
+    for (.s in unique(states)) {
+      for (.p in unique(pars)) {
+        if (.rxAdjointDStr(.rxAdjointGet(model, "rx_", .w, "_", .s, "_"), .p) != "0") {
+          return(TRUE)
+        }
+      }
+    }
+  }
+  FALSE
+}
+
+## Stop when `eta`, along which there are tangent states, is in a dosing modifier of one of `states`.
+.rxAdjointEtaInModifier <- function(model, states, eta, need, ...) {
+  if (.rxAdjointInModifier(model, states, eta, ...)) {
+    stop(sprintf("the tangent states of '%s', which is in a dosing modifier, %s", eta, need), call. = FALSE)
+  }
+}
+
+## An eta that moves a dose in time also moves the dose history (tad(), tlast(), podo(), ...) that the right-hand side
+## reads from then on.  The reverse of the tangents' jumps has no terms for that clock: its second derivatives with the
+## lag, and its change on both sides of every later dose.  (A lag without an eta is served.)
+.rxAdjointHistoryRhs <- function(model, states, etas) {
+  .re <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|podo|dose|dosenum)0?\\("
+  .rhs <- vapply(
+    states,
+    function(.s) {
+      .e <- .rxAdjointGet(model, "rx__d_dt_", .s, "__")
+      if (inherits(.e, "Basic")) rxode2::rxFromSE(.e) else ""
+    },
+    ""
+  )
+  if (any(grepl(.re, .rhs))) {
+    for (.k in etas) {
+      .rxAdjointEtaInModifier(
+        model,
+        states,
+        .k,
+        "have no adjoint yet when an ODE reads the dose history (tad(), tlast(), podo(), ...)",
+        kinds = "lag"
+      )
+    }
+  }
+}
+
+## The derivatives of the dosing modifiers the dose blocks hold: function(kind, state) gives NULL (no such
+## modifier) or a function(p) with the text of its derivative; kind "idur" is 1 / dur().
+## A tangent state dx_c/deta that the event jumps move (.rxEventSensTangents()) has no modifier of its own: its rows
+## are the mixed second derivatives of its state's modifier, which the reverse of a jump reads there.
+.rxAdjointModifierRows <- function(model, st, calcSens, mv, pairs = FALSE) {
+  .text <- mv$model[["normModel"]]
+  .tan <- .rxEventSensTangents(st, calcSens, .text)
+  .has <- function(.k) any(startsWith(ls(model), paste0("rx_", .k, "_")))
+  if (
+    !is.null(.tan) &&
+      !identical(utils::tail(calcSens, length(unique(.tan$param))), unique(.tan$param)) &&
+      any(vapply(c("f", "lag", "rate", "dur"), .has, NA))
+  ) {
+    # the engine finds an eta's column by its place (src/adjTanJump.h)
+    stop(
+      "the parameters of the tangent states 'rx_as_*' must be the last of 'calcSens', in the states' order",
+      call. = FALSE
+    )
+  }
+  # (a model with pair rows runs on the forward model's own second-order states: its tangents are not jumped here)
+  .all <- if (is.null(.tan) && !pairs) .rxEventSensTangents(st, .rxSensNameSE(union(mv$params, calcSens)), .text)
+  for (.k in unique(.all$param)) {
+    .rxAdjointEtaInModifier(model, .all$state, .k, "need it in 'calcSens'")
+  }
+  .ret <- function(kind, state) {
+    .i <- match(state, .tan$sens)
+    .c <- if (is.na(.i)) state else .tan$state[.i]
+    .e <- .rxAdjointGet(model, "rx_", if (kind == "idur") "dur" else kind, "_", .c, "_")
+    if (is.null(.e)) {
+      return(NULL)
+    }
+    .inv <- if (kind == "idur") -1 / (.e * .e)
+    .d <- function(.x, .p, .inv = NULL) {
+      .r <- symengine::D(.x, .rxSEres(.p))
+      if (is.null(.inv)) .r else .inv * .r
+    }
+    if (is.na(.i)) {
+      return(function(p) {
+        .r <- .d(.e, p, .inv)
+        rxode2::rxFromSE(.r)
+      })
+    }
+    .g <- .d(.e, .tan$param[.i], .inv)
+    function(p) {
+      .r <- .d(.g, p)
+      rxode2::rxFromSE(.r)
+    }
+  }
+  # (the event sensitivities move the tangents only when every state has one along each eta)
+  .full <- is.null(.tan) || nrow(.tan) == length(unique(.tan$param)) * (length(st) - nrow(.tan))
+  if (!.full && !pairs) {
+    for (.k in unique(.tan$param)) {
+      .rxAdjointEtaInModifier(model, setdiff(st, .tan$sens), .k, "need a tangent state of every state")
+    }
+  }
+  attr(.ret, "tangents") <- !is.null(.tan)
+  attr(.ret, "eta") <- .rxAdjointInModifier(model, .tan$state, .tan$param)
+  attr(.ret, "nModel") <- length(unique(.tan$state))
+  if (!is.null(.tan)) {
+    .rxAdjointHistoryRhs(model, unique(.tan$state), unique(.tan$param))
+  }
+  .ret
+}
+
 ## The adjoint jumps take f/alag/rate/dur as functions of the parameters only;
 ## refuse one that reads a state, which would need a d/dstate term.
 .rxAdjointAssertModifiers <- function(model, st) {
@@ -626,22 +739,31 @@
     rxode2::rxFromSE(.d)
   }
   # the right-hand sides are written once for all states, their common sub-expressions as temporaries
-  # (`rx_adjsh_<k>__`, ahead of the lines)
-  .odeSh <- .rxSeShare(
-    lapply(.st, function(i) {
-      .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
-      if (inherits(.d, "Basic")) {
-        .d
-      } else if (is.numeric(.d) && length(.d) == 1L) {
-        # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
-        symengine::S(.d)
-      } else {
-        symengine::S(0)
-      }
-    }),
-    "rx_adjsh_"
-  )
-  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeSh$text)
+  # (`rx_adjsh_<k>__`, ahead of the lines); a model time among the equations starts a new group, as the equations
+  # after it read its new value
+  .odeSe <- lapply(.st, function(i) {
+    .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
+    if (inherits(.d, "Basic")) {
+      .d
+    } else if (is.numeric(.d) && length(.d) == 1L) {
+      # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
+      symengine::S(.d)
+    } else {
+      symengine::S(0)
+    }
+  })
+  .odeAt <- vapply(seq_len(.ns), function(i) max(0L, .carry$mtAt[.carry$mtAt < i]), 0L)
+  .odeText <- character(.ns)
+  .odeDefs <- character(0)
+  .odeDefsAt <- numeric(0)
+  for (.a in unique(.odeAt)) {
+    .w <- which(.odeAt == .a)
+    .sh <- .rxSeShare(.odeSe[.w], if (.a == 0L) "rx_adjsh_" else sprintf("rx_adjsh_%d0", .a))
+    .odeText[.w] <- .sh$text
+    .odeDefs <- c(.odeDefs, .sh$defs)
+    .odeDefsAt <- c(.odeDefsAt, rep(.a + 0.25, length(.sh$defs)))
+  }
+  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeText)
   # Preserve modeled dosing modifiers (f/alag/rate/dur) so the forward primal
   # applies the same dosing as the real model.
   .fLines <- character(0)
@@ -844,11 +966,29 @@
   }
   # dF/dtheta of per-compartment bioavailability F, as lhs (rx__adjdF_k_p__), for
   # the adjoint contribution mu += amt*dF/dtheta*lambda[c].
+  .mod <- .rxAdjointModifierRows(.model, .st, calcSens, rxode2::rxModelVars(object), pairs = length(hvp) > 0L)
+  # tells the engine about the tangent states ("Plain": no f(), alag(), rate() or dur(); "Eta": an eta is in
+  # one of them)
+  .plain <- bitwAnd(as.integer(rxode2::rxModelVars(object)$needSort), 15L) == 0L
+  .tanKind <- if (.plain) {
+    "Plain"
+  } else if (attr(.mod, "eta")) {
+    "Eta"
+  }
+  .tanLine <- if (attr(.mod, "tangents")) paste0("rx__adjTan", .tanKind, "__=0")
+  # the rows of f(), alag() and rate()/dur(): a comparison has a derivative of 0, as in the forward event
+  # sensitivities (.rxEventSensFromSE())
+  .stepOld <- .rxSEstate$stepZeroD
+  on.exit(.rxSEstate$stepZeroD <- .stepOld, add = TRUE)
+  .rxSEstate$stepZeroD <- TRUE
   .dfLines <- character(0)
   for (k in seq_len(.ns)) {
-    .fSE <- .rxAdjointGet(.model, "rx_f_", .st[k], "_")
+    .fSE <- .mod("f", .st[k])
     for (p in seq_len(.np)) {
-      .dfLines <- c(.dfLines, sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, .rxAdjointDStr(.fSE, calcSens[p])))
+      .dfLines <- c(
+        .dfLines,
+        sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, if (is.null(.fSE)) "0" else .fSE(calcSens[p]))
+      )
     }
   }
   # a companion-only expansion without a modeled F has no use for the all-zero block (the stiff and
@@ -872,48 +1012,62 @@
   }
   if (.hasLagAdj) {
     for (k in seq_len(.ns)) {
-      .lSE <- .rxAdjointGet(.model, "rx_lag_", .st[k], "_")
+      .lSE <- .mod("lag", .st[k])
       for (p in seq_len(.np)) {
         .dlagLines <- c(
           .dlagLines,
-          sprintf("rx__adjDlag_%d_%d__=%s", k - 1L, p - 1L, .rxAdjointDStr(.lSE, calcSens[p]))
+          sprintf("rx__adjDlag_%d_%d__=%s", k - 1L, p - 1L, if (is.null(.lSE)) "0" else .lSE(calcSens[p]))
         )
       }
     }
   }
-  # dR/dtheta of a per-compartment modeled infusion, as lhs (rx__adjDrate_k_p__),
-  # for the infusion forcing quadrature and off-boundary transversality duals.  A
-  # rate() cmt emits d(rate)/dtheta; a dur() cmt emits d(1/dur)/dtheta (runtime
-  # multiplies by amt).  NB: rxFromSE is NSE, so assign the derivative to .d first.
-  .drateLines <- character(0)
-  .hasRateAdj <- FALSE
-  for (k in seq_len(.ns)) {
-    if (
-      !is.null(.rxAdjointGet(.model, "rx_rate_", .st[k], "_")) ||
-        !is.null(.rxAdjointGet(.model, "rx_dur_", .st[k], "_"))
-    ) {
-      .hasRateAdj <- TRUE
-    }
+  # the time terms of a dose that a lag moves (.rxAdjointTimeRows()), right after the dlag block
+  .timeLines <- if (.hasLagAdj && .np > 0L) {
+    .rxAdjointHistoryRate(.model, .st)
+    .tm <- .rxAdjointTimeRows(
+      .model,
+      .st,
+      calcSens,
+      .rxAdjointTimeCovs(object, calcSens),
+      if (isTRUE(attr(.mod, "eta"))) attr(.mod, "nModel") else 0L
+    )
+    sprintf("rx__adjTm_%d__=%s", seq_along(.tm) - 1L, .tm)
   }
+  .timeMark <- if (length(.timeLines)) sprintf("rx__adjTime_%d__=0", length(.timeLines))
+  # dR/dtheta of a per-compartment modeled infusion, as lhs (rx__adjDrate_k_p__),
+  # for the infusion forcing quadrature and off-boundary transversality duals: d(rate)/dtheta in the first .ns
+  # rows, d(1/dur)/dtheta in the next .ns (runtime multiplies by amt).  A dose reads the row of its own kind
+  # (rxAdjDrateRow(), src/adjRecCtx.h); a compartment with only one of the two has it in both.
+  .drateLines <- character(0)
+  .rateOf <- lapply(.st, function(.k) .mod("rate", .k))
+  .idurOf <- lapply(.st, function(.k) .mod("idur", .k))
+  .noRate <- vapply(.rateOf, is.null, NA)
+  .noDur <- vapply(.idurOf, is.null, NA)
+  .hasRateAdj <- !all(.noRate & .noDur)
   if (.hasRateAdj) {
-    for (k in seq_len(.ns)) {
-      .rSE <- .rxAdjointGet(.model, "rx_rate_", .st[k], "_")
-      .dSE <- .rxAdjointGet(.model, "rx_dur_", .st[k], "_")
+    # (an infusion copy of an adjoint tangent declares both: the dummy
+    # rate() = 1 / dur() = 1 marks it, the other is the real one)
+    .dummy <- function(.w) {
+      vapply(
+        .st,
+        function(.k) {
+          .e <- if (startsWith(.k, "rx_as_")) .rxAdjointGet(.model, "rx_", .w, "_", .k, "_")
+          !is.null(.e) && identical(rxode2::rxFromSE(.e), "1")
+        },
+        NA
+      )
+    }
+    .useDur <- .noRate | (!.noDur & .dummy("rate"))
+    .useRate <- .noDur | (!.noRate & !.useDur & .dummy("dur"))
+    .rateOf[.useDur] <- .idurOf[.useDur]
+    .idurOf[.useRate] <- .rateOf[.useRate]
+    .se <- c(.rateOf, .idurOf)
+    for (k in seq_along(.se)) {
       for (p in seq_len(.np)) {
-        # (an infusion copy of an adjoint tangent declares both: the dummy
-        # rate() = 1 / dur() = 1 marks it, the other is the real one)
-        .useRate <- !is.null(.rSE) && !(!is.null(.dSE) && identical(rxode2::rxFromSE(.rSE), "1"))
-        .expr <- if (.useRate) {
-          # rate(): d(rate)/dtheta
-          .rxAdjointDStr(.rSE, calcSens[p])
-        } else if (!is.null(.dSE)) {
-          # dur(): d(1/dur)/dtheta = -dur'/dur^2
-          .d <- -symengine::D(.dSE, .rxSEres(calcSens[p])) / (.dSE * .dSE)
-          rxode2::rxFromSE(.d)
-        } else {
-          "0"
-        }
-        .drateLines <- c(.drateLines, sprintf("rx__adjDrate_%d_%d__=%s", k - 1L, p - 1L, .expr))
+        .drateLines <- c(
+          .drateLines,
+          sprintf("rx__adjDrate_%d_%d__=%s", k - 1L, p - 1L, if (is.null(.se[[k]])) "0" else .se[[k]](calcSens[p]))
+        )
       }
     }
   }
@@ -962,6 +1116,7 @@
     }
   }
   .hasDx0Adj <- any(.dx0 != "0")
+  .rxSEstate$stepZeroD <- .stepOld
   .dx0Lines <- if (.hasDx0Adj) {
     sprintf(
       "rx__adjDx0_%d_%d__=%s",
@@ -1024,13 +1179,17 @@
   .dose <- NULL
   .spMask <- 0L
   if (.sp) {
-    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
-    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]) + (if (.spStiff) 16L else 0L))
+    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines, .timeLines)
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl[1:4]) > 0L]) + (if (.spStiff) 16L else 0L))
     .dose <- do.call(
       rbind,
       lapply(seq_along(.bl), function(.b) {
         .e <- sub("^[^=]*=", "", .bl[[.b]])
         .w <- which(!(.e %in% c("0", "0.0", "")))
+        # (the time rows are one table: its last entry gives the companion's buffer the table's full length)
+        if (.b == 5L && length(.e)) {
+          .w <- union(.w, length(.e))
+        }
         data.frame(
           row = rep(.rxAdjDoseRow + .b - 1L, length(.w)),
           u = (.w - 1L) %/% max(.np, 1L),
@@ -1039,7 +1198,7 @@
         )
       })
     )
-    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- character(0)
+    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- .timeLines <- character(0)
   }
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
@@ -1049,8 +1208,8 @@
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
-  .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
-  .drateLen <- if (.hasRateAdj) .ns * .np else 0L
+  .dlagLen <- if (.hasLagAdj) .ns * .np + length(.timeLines) else 0L
+  .drateLen <- if (.hasRateAdj) 2L * .ns * .np else 0L
   .vjpOn <- isTRUE(vjp) && !.hasDelayAdj
   if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 1 || hess > .ns)) {
     stop("'hess' must be TRUE/FALSE or a whole number of states in 1..", .ns, call. = FALSE)
@@ -1103,8 +1262,7 @@
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeSh$defs,
-      c(.carry$mtime, .odeLines)[order(c(.carry$mtAt, seq_along(.odeLines) - 0.5))],
+      c(.carry$mtime, .odeDefs, .odeLines)[order(c(.carry$mtAt, .odeDefsAt, seq_len(.ns) - 0.5))],
       .carry$ode,
       .fLines,
       .sensLines,
@@ -1125,8 +1283,11 @@
       .tauLines,
       .dtauLines,
       .dlagLines,
+      .timeLines,
       .drateLines,
-      .dx0Lines
+      .dx0Lines,
+      .timeMark,
+      .tanLine
     ),
     unique(c(rxode2::rxModelVars(object)$params, calcSens))
   )
@@ -2170,6 +2331,15 @@
   )
 }
 
+## Whether a parameter is in an alag() of an adjoint expansion: from its rows, or, when the Jacobian companion has them,
+## from the marker rx__adjVjp_<np>_<mask>__ (bit 1: the dlag block)
+.rxAdjointHasLagDual <- function(object) {
+  .lhs <- rxModelVars(object)$lhs
+  .mark <- grep("^rx__adjVjp_[0-9]+_[0-9]+__$", .lhs, value = TRUE)
+  .mask <- as.integer(sub("^rx__adjVjp_[0-9]+_([0-9]+)__$", "\\1", .mark))
+  any(bitwAnd(.mask, 2L) != 0L) || (any(.lhs == "rx__adjFX_0_0__") && "alag()" %in% .rxAdjointDoseDuals(object))
+}
+
 #' Compile the vector-Jacobian-product companion of an adjoint model
 #'
 #' @param object compiled adjoint-expanded model (the solve's model)
@@ -2258,10 +2428,11 @@
 
 # The expanded model is one long straight-line C function (megabytes for a model with several random
 # effects); gcc -O3 needs many minutes and GBs on it, -O1 a fraction, and it runs as fast.
-.rxAdjointCompile <- function(text) {
+.rxAdjointCompile <- function(text, tanJump = TRUE) {
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
-  rxode2::rxode2(text)
+  # only the .rxAdjointTanJumpMethods reverse the event jumps of tangent states (.rxEventSensTangents())
+  if (tanJump) rxode2::rxode2(text) else rxode2::rxode2(text, eventSens = "fd")
 }
 
 #' Build (and cache) the compiled adjoint-expansion model for rk4s
@@ -2288,6 +2459,9 @@
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
+
+## The methods whose seeded sweep reverses the event jumps of tangent states (src/adjTanJump.h).
+.rxAdjointTanJumpMethods <- c("liblsodaadj", "dop853s", "ros4s", "radauiia5s", "rk4s", "dop853s+ros4s")
 
 ## Stiff (Rosenbrock / implicit-RK) adjoint methods: those needing the analytic
 ## Jacobian, so the expansion must be built with stiff=TRUE.  The dop853s+ros4s
@@ -2383,6 +2557,13 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `tanJump` (the methods of `.rxAdjointTanJumpMethods`, seeded: tangent states `rx_as_<state>_<eta>` of a model
+#'   built with `eventSens = "jump"` are moved by the event sensitivities and need no
+#'   dosed copies), `tanJumpSs` (also at steady state, where copies are not
+#'   served: `etaDoseSs`, `etaRateDurSs`, `etaRateDurSs2`), `tanJumpRateDur` (also with `rate()` and
+#'   `dur()` on one compartment), `tanJumpMovingRate` (also a lagged replace or
+#'   multiply during an infusion whose rate a parameter moves, and an eta whose
+#'   derivatives are zero at the current parameters),
 #'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
 #'   only a direction the solve carries: a tangent a pruned layout drops is zero)
 #' @noRd
@@ -2394,9 +2575,9 @@
     lagAddl = TRUE,
     rateDurSs = TRUE,
     etaRateDur = TRUE,
-    etaDoseSs = TRUE,
+    etaDoseSs = FALSE,
     etaLagInf = TRUE,
-    etaRateDurSs = TRUE,
+    etaRateDurSs = FALSE,
     etaFixedRateF = TRUE,
     etaFRateDur = TRUE,
     lagSsInfOneStep = TRUE,
@@ -2405,10 +2586,14 @@
     tangentCopiesRadau = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
-    etaRateDurSs2 = TRUE,
+    etaRateDurSs2 = FALSE,
     ssInfusionThreads = TRUE,
     cmtOff = TRUE,
     rateDurSsStiff = TRUE,
+    tanJump = TRUE,
+    tanJumpRateDur = TRUE,
+    tanJumpMovingRate = TRUE,
+    tanJumpSs = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
     sweepLagPairs = TRUE
@@ -2500,11 +2685,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
-  .key <- .rxAdjointModelKey(object, paste0("adjSeed", if (.stiff) "S" else ""), calcSens)
+  .jump <- isTRUE(method %in% .rxAdjointTanJumpMethods)
+  .key <- .rxAdjointModelKey(
+    object,
+    paste0("adjSeed", if (.stiff) "S" else "", if (.jump) "J" else ""),
+    calcSens
+  )
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
-    .hit <- list(model = .rxReadFirstSet(.rxAdjointCompile(.ex$text), object), np = .ex$np)
+    # (tangent states jump at the doses only where the engine transposes that)
+    .m <- if (.jump) .rxAdjointCompile(.ex$text) else .rxAdjointCompile(.ex$text, tanJump = FALSE)
+    .hit <- list(model = .rxReadFirstSet(.m, object), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(
@@ -3597,4 +3789,26 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     reads = .flag("doseHist"),
     moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
   )
+}
+
+#' Do the equations of an adjoint model read the times or amounts of the doses?
+#'
+#' The lines of `alag()`, `f()` and their derivatives do not count: they are read
+#' once per dose, with the history the solve read them with, and have their own
+#' terms for a dose time that moves (`.rxAdjointTimeRows()`).
+#'
+#' @param object The expanded adjoint model.
+#' @return Logical scalar.
+#' @noRd
+.rxAdjointClockReads <- function(object) {
+  .l <- strsplit(rxNorm(object), "\n", fixed = TRUE)[[1]]
+  .l <- .l[!grepl("^(alag\\(|lag\\(|f\\(|rx__adjDlag_|rx__adjdF_|rx__adjTm_)", .l)]
+  # shared terms that only those lines use
+  .shared <- sub("^(\\.rxh[0-9]+__)~.*$|^.*$", "\\1", .l)
+  for (.i in rev(which(nzchar(.shared)))) {
+    if (!any(grepl(.shared[.i], .l[-.i], fixed = TRUE))) {
+      .l[.i] <- ""
+    }
+  }
+  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|tafd0?|tfirst0?|dose0?|podo0?)\\s*\\(", .l))
 }

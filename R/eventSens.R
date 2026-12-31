@@ -61,6 +61,35 @@
   data.frame(sens = sens, state = .state, param = .param, stringsAsFactors = FALSE)
 }
 
+#' Eta tangent states of an adjoint's forward model that jump like sensitivities
+#'
+#' The forward model of a seeded adjoint carries `dx/deta` as ordinary states
+#' named `rx_as_<state>_<eta>`.  Without dosing modifiers or split copies of
+#' their own they are first-order sensitivities, and the event jumps of
+#' `eventSens = "jump"` move them.
+#'
+#' @param states ODE state names
+#' @param params model parameter names
+#' @param text normalized model text
+#' @return data.frame `(sens, state, param)`, `NULL` when there are none
+#' @noRd
+.rxEventSensTangents <- function(states, params, text) {
+  .as <- states[startsWith(states, "rx_as_")]
+  if (length(.as) == 0L || grepl("(^|\n)\\s*(split[A-Za-z]+\\(|(f|alag|lag|rate|dur)\\(\\s*rx_as_)", text)) {
+    return(NULL)
+  }
+  # names with "_" read as the C side reads them (sensBaseDe()): the longest state that fits
+  .st <- setdiff(states, c(.as, states[startsWith(states, "rx__sens_")]))
+  .st <- .st[order(nchar(.st), decreasing = TRUE)]
+  .core <- substring(.as, 7L)
+  .state <- vapply(.core, function(.n) .st[startsWith(.n, paste0(.st, "_"))][1L], character(1), USE.NAMES = FALSE)
+  .param <- substring(.core, nchar(.state) + 2L)
+  if (anyNA(.state) || !all(.param %in% params)) {
+    return(NULL)
+  }
+  data.frame(sens = .as, state = .state, param = .param, stringsAsFactors = FALSE)
+}
+
 #' Split a second-order sensitivity state name into (state, p, q)
 #'
 #' Second-order sensitivity compartments are named
@@ -159,12 +188,13 @@
 .rxEventSensMap <- function(obj) {
   .mv <- rxModelVars(obj)
   .sens <- .mv$sens
-  if (is.null(.sens) || length(.sens) == 0L) {
+  .states <- .mv$normal.state
+  .tan <- if (length(.sens) == 0L) .rxEventSensTangents(.states, .mv$params, .mv$model[["normModel"]])
+  if (length(.sens) == 0L && is.null(.tan)) {
     return(NULL)
   }
-  .states <- .mv$normal.state
   .ord <- .mv$stateOrd
-  .split <- .rxEventSensSplit(.sens, .states)
+  .split <- if (is.null(.tan)) .rxEventSensSplit(.sens, .states) else .tan
   .split <- .split[!is.na(.split$state), , drop = FALSE]
   if (nrow(.split) == 0L) {
     return(NULL)
@@ -712,6 +742,61 @@
     return("fd")
   }
   requested
+}
+
+#' The record resets of an `eventSens = "fd"` model
+#'
+#' Finite differences stand for the dose-parameter jumps, but a replace, multiply or turn-off record also acts on the
+#' sensitivity compartments of its state (0, times alpha, back to the initial value), which differences of the dose
+#' parameters do not give.
+#'
+#' @param obj parsed model
+#' @return `list(off, cmt)` (0-based sensitivity compartments `cmt[off[k] + 1]`... of ODE state `k`), or `NULL` when
+#'   the model has no ODE sensitivities or its ODE states are not the leading compartments
+#' @noRd
+.rxEventSensReset <- function(obj) {
+  .mv <- rxModelVars(obj)
+  .lin <- .rxLinCmt(.mv)
+  .sens <- setdiff(.mv$sens, .lin)
+  .states <- setdiff(.mv$state, c(.mv$sens, .lin))
+  .ns <- length(.states)
+  if (length(.sens) == 0L || .ns == 0L || !identical(.mv$state[seq_len(.ns)], .states)) {
+    return(NULL)
+  }
+  .long <- .states[order(nchar(.states), decreasing = TRUE)]
+  .k <- vapply(
+    .sens,
+    function(.s) match(.long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))][1], .states),
+    integer(1),
+    USE.NAMES = FALSE
+  )
+  if (anyNA(.k)) {
+    return(NULL)
+  }
+  .cmt <- match(.sens, .mv$state) - 1L
+  list(off = c(0L, cumsum(tabulate(.k, nbins = .ns))), cmt = as.integer(.cmt[order(.k, .cmt)]))
+}
+
+#' Install (or turn off) the runtime for a model without jump sensitivities
+#'
+#' @param object model, with `eventSensReset` for an `eventSens = "fd"` sensitivity model
+#' @param load `TRUE` also binds the runtime to this model, as [rxEventSensLoadModel()] does
+#' @return `TRUE` when the record resets were installed
+#' @noRd
+.rxEventSensInstallReset <- function(object, load = FALSE) {
+  .r <- tryCatch(object$eventSensReset, error = function(e) NULL)
+  if (is.null(.r)) {
+    return(FALSE)
+  }
+  .trans <- rxModelVars(object)$trans
+  .Call(`_rxode2_eventSensSetPruned`, .trans[3], as.integer(.r$off), as.integer(.r$cmt), NULL)
+  .dims <- list(2L, length(.r$off) - 1L, 0L, 0L, 0L, 0L)
+  if (load) {
+    do.call(.Call, c(list(`_rxode2_eventSensLoadFull`, .trans), .dims))
+  } else {
+    do.call(.Call, c(list(`_rxode2_eventSensSetDims`), .dims))
+  }
+  TRUE
 }
 
 #' Downgrade to `fd` when the jump map cannot be built for this model
@@ -3763,6 +3848,9 @@
   .info <- tryCatch(object$eventSensInfo, error = function(e) NULL)
   if (is.null(.info) || identical(.info$mode, "fd")) {
     .rxEventSensSetCov3(object, NULL)
+    if (.rxEventSensInstallReset(object)) {
+      return(invisible())
+    }
     return(invisible(.Call(`_rxode2_eventSensDeactivate`)))
   }
   .rxEventSensSetCov3(object, .info)
@@ -3852,14 +3940,15 @@
 #' function-pointer table, for callers that need the swap from C++.
 #'
 #' @param model A built jump-sensitivity model (carrying `eventSensInfo`).
-#' @return invisibly `TRUE` when the jumps were activated, `FALSE` otherwise
-#'   (fd model / no sensitivities).
+#' @return invisibly `TRUE` when the runtime was bound to `model`: its jumps, or
+#'   for an fd model the resets of its sensitivities at replace, multiply and
+#'   turn-off records; `FALSE` otherwise (no sensitivities).
 #' @export
 #' @keywords internal
 rxEventSensLoadModel <- function(model) {
   .info <- tryCatch(model$eventSensInfo, error = function(e) NULL)
   if (is.null(.info) || identical(.info$mode, "fd")) {
-    return(invisible(FALSE))
+    return(invisible(.rxEventSensInstallReset(model, load = TRUE)))
   }
   .trans <- rxModelVars(model)$trans
   # registered first: the load looks the layout up by the model prefix
