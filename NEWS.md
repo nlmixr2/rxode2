@@ -29,6 +29,11 @@
 - `etTrans()` no longer zero-fills its event columns (`ID`, `TIME`, `EVID`,
   `AMT`, `II`, `DV`, `CMT`, `CENS` and `LIMIT`) before its fill loop writes
   every row of each of them.
+- `rxSolve()` decides whether a character `cmt` column holds compartment
+  numbers from the distinct names rather than every record.  A model with
+  named compartments ran `as.integer()` over the whole column, discarded the
+  result and left the column alone, at least twice per solve.
+
 
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
@@ -2426,6 +2431,9 @@
   modeled lag moves that dose time in its first- and second-order lag
   sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
   now stop with an error instead of leaving that term out (#2537).
+- `liblsodaadj` now also reads the stop terms of a tangent copy (an eta in `f()`
+  of an infusion) at the window's dose, so a modeled `rate()` that depends on time
+  no longer gives a wrong gradient there (#2510).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
