@@ -1,5 +1,10 @@
 # rxode2 (development version)
 
+- The shared-expression writer of the sensitivity equations keeps
+  `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
+  the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
+  for a large one.
+
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
