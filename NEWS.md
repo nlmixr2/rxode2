@@ -986,6 +986,24 @@
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
 
+- With `rxControl(nonmem = TRUE)`, `rxOptExpr()` could change the solution of a model that reads `time` in a
+  `d/dt()` line: the expression it moved into a temporary was read with the record time.  A temporary now gives
+  each line that reads it that line's own time (#3132).
+
+- A steady-state dose applies initial conditions that are expressions (such
+  as `x(0) = exp(tb)`) again; the sensitivities of those states are now
+  restarted with them.  Before, a sensitivity whose initial condition is zero
+  kept the value of the preceding doses, so forward sensitivities (and the
+  FOCEi gradients built on them) after a later `ss = 1` or `ss = 2` dose could
+  be wrong without a message when the steady state depends on where its search
+  starts (for example a conserved receptor total).  A numeric `x(0)` is not
+  applied again, and neither are its sensitivities.
+  `rxOptExpr()`, the sensitivity models (`calcSens`) and the adjoint expansion
+  keep an `x(0)` expression that folds to a number (`0*tb`) an expression.
+  The sensitivities of an `x(0)` that reads another state (`b(0) <- 2*a`) now
+  follow that state, also in `rxSensMatExp()` models and the continuous
+  adjoint; before, they were zero at the start.  `rxSensMatExp()` gives the
+  sensitivities of an `x(0)` that reads a parameter their initial conditions.
 - Third-order event sensitivities: with a right-hand side that reads the time, the `f()` of an infusion with a data rate
   gave a third-order sensitivity of 0 in the parameters that move its stop.  It now takes the time derivatives, and a
   modeled `alag()`, `rate()` or `dur()` is no longer refused for such a right-hand side (#3137), nor an `alag()` that
