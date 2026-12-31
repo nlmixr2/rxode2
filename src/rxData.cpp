@@ -897,8 +897,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(36);
-  CharacterVector retN(36);
+  List ret(37);
+  CharacterVector retN(37);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -1023,6 +1023,9 @@ List rxModelVars_blank() {
 
   ret[35] = IntegerVector::create(0); // transitDose
   retN[35] = "transitDose";
+
+  ret[36] = CharacterVector::create(); // readFirst
+  retN[36] = "readFirst";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -5726,6 +5729,35 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
+CharacterVector rxReadFirstGet(List mv);
+
+// Warn for the data columns (etTrans() lists them), parameters and simulated
+// effects that the model reads before it assigns them
+static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat, const RObject &ev1) {
+  CharacterVector readFirst = rxReadFirstGet(rxSolveDat->mv);
+  if (readFirst.size() == 0) return;
+  CharacterVector in;
+  auto add = [&](const CharacterVector &names) {
+    for (int j = 0; j < names.size(); ++j) {
+      std::string v = as<std::string>(names[j]);
+      if (std::find(readFirst.begin(), readFirst.end(), v) != readFirst.end()) in.push_back(v);
+    }
+  };
+  SEXP data = Rf_getAttrib(Rf_getAttrib(ev1, R_ClassSymbol), Rf_install("readFirst"));
+  if (!Rf_isNull(data)) add(data);
+  if (!rxSolveDat->fromIni) add(rxSolveDat->nmP); // not the model's own default values
+  add(rxSolveDat->omegaN);
+  add(rxSolveDat->sigmaN);
+  if (in.size() == 0) return;
+  Function warn = getRxFn(".rxReadFirstWarn");
+  try {
+    warn(rxSolveDat->mv, in);
+  } catch (...) { // options(warn = 2)
+    rxSolveFree();
+    throw;
+  }
+}
+
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -5847,6 +5879,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     rxSolveFree();
     stop(errStr);
   }
+  rxSolve_readFirstWarn(rxSolveDat, ev1);
 }
 
 static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat);

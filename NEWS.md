@@ -35,6 +35,15 @@
 
 ## New features
 
+- `rxSolve()` warns once when a supplied value and an assignment of the same
+  variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
+  assigned twice, `WT` keeps its value from record to record, like the maximum
+  in `if (cp > peak) peak <- cp`, so a `WT` in the data, `params`, `iCov` or
+  `omega`, or the assignment, was ignored without a message (#3212).  A
+  sensitivity, Jacobian or adjoint model could also apply `WT <- WT/70` twice
+  (#3210).  Assign to a new variable instead.  No result changes;
+  `rxModelVars()$readFirst` lists these variables.
+
 - `rxSolve()` keeps the translation of an event table and reuses it when the
   table, the model and the flags of the translation repeat, instead of
   translating on every call.  A repeated solve of the same table is a few
@@ -830,6 +839,17 @@
   with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
   moving into other compartments, which made the solution wrong.
+
+- A variable read by `lag()` keeps its definition when its name is one symengine reserves (`E`, `I`, `e`, `Catalan`,
+  `EulerGamma`, `GoldenRatio`); the fit stopped with "parameter(s) are required" (#3069).
+
+- A model variable named like a dose history value (`tad`, `dosenum`, `podo`, ...) is read as that variable in the
+  sensitivity model.  A `tad` variable was silently replaced by the time after dose; the others stopped the load.
+
+- `rxode2(model, calcSens = )`, `calcJac = ` and `calcSens = FALSE` keep the model's `locf()`, `linear()`, `nocb()`,
+  `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
+  the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
+  `pchip()`; they keep those too.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
