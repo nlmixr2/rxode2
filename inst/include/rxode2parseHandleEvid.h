@@ -1346,7 +1346,7 @@ struct rxDoseClockScope {
     }
     const rx_solving_options *o = ind->op != NULL ? ind->op : &op_global;
     int nc = o->neq + o->extraCmt;
-    was.assign(ind->tlastS, ind->tlastS + nc);
+    rxMemAssign(fixed, was, ind->tlastS, ind->tlastS + nc);
     was.insert(was.end(), ind->tfirstS, ind->tfirstS + nc);
     rxDoseClockSide(ind, nc, t + ind->curShift);
   }
