@@ -10,6 +10,12 @@
 
 ## Internal
 
+- `etTrans()` builds the row-link attributes from the rows that need them.  A
+  single infusion anywhere in the data made every record 2.3 times more
+  expensive to translate: `etTransRowLinkAttr()` keyed a hash map and a
+  `std::map` by every output record, twice, where only the records a link names
+  are ever looked up.  Those are now the only records inserted.
+
 - `etTrans()` orders its translated records itself rather than through
   `data.table` in R.  A record carries its subject's level of the `id` factor,
   so the first key is a counting sort over the levels and each subject's block
