@@ -10,6 +10,14 @@
 
 ## Internal
 
+- `rxSolve()` tests for a modeled dose without decoding every record.  The
+  memory estimate has to know whether the data carries a modeled rate or
+  duration before it can size the arenas; it asked by decoding the `evid` of
+  every record, which built a record-length temporary per operation and hashed
+  one of them.  Only a hand-encoded internal evid can carry the flag, so the
+  decode now runs on those records alone, and ordinary data stops at the first
+  pass.
+
 - `etTrans()` orders its translated records itself rather than through
   `data.table` in R.  A record carries its subject's level of the `id` factor,
   so the first key is a counting sort over the levels and each subject's block

@@ -316,13 +316,23 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   }
   for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
     # unclass(): an rxRateDur or rxEvid column matches as text
-    if (any(unclass(dat[[.col]]) %in% c(-1, -2))) {
+    .x <- unclass(dat[[.col]])
+    if (any(.x == -1 | .x == -2, na.rm = TRUE)) {
       return(TRUE)
     }
   }
   .evid <- unclass(dat[["evid"]])
-  is.numeric(.evid) &&
-    any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
+  if (!is.numeric(.evid)) {
+    return(FALSE)
+  }
+  # only a hand-encoded internal evid carries a modeled rate or duration, and
+  # ordinary data has none, so test for one before decoding: the decode builds
+  # a record-length temporary per operation and hashes one of them for %in%
+  if (!any(.evid >= 100, na.rm = TRUE)) {
+    return(FALSE)
+  }
+  .rateI <- (.evid[!is.na(.evid) & .evid >= 100] %/% 10000) %% 10
+  any(.rateI == 8 | .rateI == 9)
 }
 
 #' Whether a model splits a bolus into a modeled infusion
