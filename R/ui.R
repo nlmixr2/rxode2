@@ -507,12 +507,17 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
     # the frames calling ini(), innermost first
     .parents <- sys.parents()
     .callers <- list()
-    .p <- .parents[sys.nframe()]
-    while (.p > 0L) {
+    .cur <- sys.nframe()
+    repeat {
+      # a frame can be its own parent (a function called through a pipe,
+      # rlang::eval_tidy(), a late promise); step down the stack then, so the
+      # walk always ends
+      .p <- min(.parents[.cur], .cur - 1L)
+      if (.p <= 0L) {
+        break
+      }
       .callers[[length(.callers) + 1L]] <- sys.frame(.p)
-      # a function called through a pipe can list itself as its parent: step to
-      # the frame below so the walk ends
-      .p <- min(.parents[.p], .p - 1L)
+      .cur <- .p
     }
     if (length(.callers) > 0L) {
       .rxIniOnExit(.callers, .token)
