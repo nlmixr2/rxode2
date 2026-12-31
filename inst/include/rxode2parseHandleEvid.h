@@ -6298,7 +6298,8 @@ static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int ne
   return true;
 }
 
-// Whether the right-hand side reads a covariate that varies between records (`reads`: the flags of the dMt table): its dc/dt is not in f_t
+// Whether the right-hand side reads a covariate that varies between records (`reads`: the flags of the dMt
+// table): its dc/dt is not in f_t
 static inline int _esMtReadsSlope(const rx_solving_options *op, const double *reads, int npar) {
   for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
     const int pj = op->par_cov[c] - 1;
