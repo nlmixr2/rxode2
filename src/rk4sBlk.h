@@ -635,7 +635,8 @@ static inline bool rk4sRosAdd(const rk4sSpPat &P, int a, int b, int c, int k, rk
 // The lists of the companion's entries T; false when some block's own entries are not block 0's
 static inline bool rk4sRosTenLay(const rk4sSpPat &P, const rk4sSpTen &T, int nBase, rk4sRosTen &H) {
   const int n = P.n;
-  H = rk4sRosTen(); H.cross.resize((size_t)P.nb); H.par.resize((size_t)P.nb);
+  H = rk4sRosTen();
+  rxMemResize(adjointSweep, H.cross, (size_t)P.nb); rxMemResize(adjointSweep, H.par, (size_t)P.nb);
   std::vector<int> nOwn((size_t)P.nb, 0);
   for (size_t t = 0; t < T.jpQ.size(); ++t) {
     const int ab = T.jpQ[t] / P.np, a = P.pos[ab / nBase];

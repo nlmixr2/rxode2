@@ -127,11 +127,11 @@ rxTest({
   }
   # the inner solve: plain liblsoda at the same point with the gradient's seeds registered, keeping its record; each
   # subject is solved through ind_solve(), as est does (rxSolve()'s own loop, par_liblsoda(), keeps nothing)
-  .inner <- function(S, cores = 1L, method = "liblsoda", tol = 1e-9) {
+  .inner <- function(S, cores = 1L, method = "liblsoda", tol = 1e-9, ...) {
     .off <- as.integer(cumsum(c(0L, vapply(S$cov, length, 0L)))[seq_along(S$cov)])
     .Call(`_rxode2_rxAdjSeedFixedSet`, .flat(S$cov), .off, as.integer(S$x$np), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2"))
-    rxSolve(S$m, S$p, S$ev, method = method, atol = tol, rtol = tol, cores = cores, .setupOnly = 1L)
+    rxSolve(S$m, S$p, S$ev, method = method, atol = tol, rtol = tol, cores = cores, ..., .setupOnly = 1L)
     on.exit(rxSolveFree(), add = TRUE)
     .plain <- if (method == "liblsoda") -1L else unname(odeMethodToInt(NULL)[method])
     adjKeepIndSolve(rxModelVars(S$m)$trans, length(S$ids), .so, cores, .plain)
@@ -173,19 +173,20 @@ rxTest({
     .ctl(0L, .n)
     .ctl(1L, 0L, .lay)
     .ctl(10L, kb)
-    .inner(S, cores = cores, method = method, tol = tol)
+    # (one maximal step for both solves: rxSolve() chooses it by the method)
+    .inner(S, cores = cores, method = method, tol = tol, hmax = 100)
     .ask <- function(what) vapply(seq_len(.n) - 1L, function(i) .ctl(what, i), 0L)
     .kept <- .ask(5L)
     for (.i in seq_len(.n) - 1L) {
       .ctl(3L, .i, 1L)
     }
-    .g <- .grad(S, cores = cores, method = paste0(method, "s"), tol = tol)
+    .g <- .grad(S, cores = cores, method = paste0(method, "s"), tol = tol, hmax = 100)
     .done <- .ask(7L)
     list(
       kept = .kept,
       replayed = .done,
       g = .g$grad,
-      again = .grad(S, cores = cores, method = paste0(method, "s"), tol = tol)$grad
+      again = .grad(S, cores = cores, method = paste0(method, "s"), tol = tol, hmax = 100)$grad
     )
   }
   for (.meth in c("dop853", "ros4")) {
@@ -195,24 +196,26 @@ rxTest({
       for (.nm in names(.models)) {
         .S <- .setup(.models[[.nm]], 3L, stiff = .rxAdjointMethodStiff(.adj), jac = TRUE)
         .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
-        .ref <- .grad(.S, method = .adj)
+        .ref <- .grad(.S, method = .adj, hmax = 100)
         expect_identical(.ref$ok, rep(1L, 3L), info = .nm)
         .r <- .replayed(.S, .meth)
         expect_identical(.r$kept, rep(.k, 3L), info = .nm)
         # (other steps than the reversal's own: equal to the accuracy of the solves, each checked at a tighter tolerance)
-        .exact <- .grad(.S, method = .adj, tol = 1e-12)$grad
+        .exact <- .grad(.S, method = .adj, tol = 1e-12, hmax = 100)$grad
         .err <- function(g) max(abs(unlist(g) - unlist(.exact))) / max(abs(unlist(.exact)))
         expect_lt(.err(.r$g), if (.meth == "ros4") 1e-5 else 1e-6, label = paste(.nm, "replayed"))
         # a record is replayed once
         expect_identical(.r$again, .ref$grad, info = .nm)
         # 1 and 2 threads
         expect_identical(.replayed(.S, .meth, cores = 2L)$g, .r$g, info = .nm)
-        if (.nm == "slow") {
-          # (all steps were taken from the record; ros4's may leave the bound of the sensitivity's error on the way)
-          if (.meth == "dop853") {
-            expect_identical(.r$replayed, rep(1L, 3L))
-          }
+        # (all steps come from the record.  rxSolve() gives a plain ros4 solve a model of its own, with the Jacobian: another
+        # model's record is not taken.  nlmixr2est solves one model on both sides and tests it.)
+        if (.nm == "slow" && .meth == "dop853") {
+          expect_identical(.r$replayed, rep(1L, 3L))
           expect_false(identical(.r$g, .ref$grad))
+        }
+        if (.meth == "ros4") {
+          expect_identical(.r$g, .ref$grad, info = .nm)
         }
       }
     })
@@ -222,7 +225,7 @@ rxTest({
       # 3 KB for three subjects: less than one solve's steps
       .r <- .replayed(.S, .meth, kb = 3L)
       expect_identical(.r$kept, rep(0L, 3L))
-      expect_identical(.r$g, .grad(.S, method = paste0(.meth, "s"))$grad)
+      expect_identical(.r$g, .grad(.S, method = paste0(.meth, "s"), hmax = 100)$grad)
     })
   }
   test_that("a record made at other covariate values, or interpolated otherwise, is not replayed", {
