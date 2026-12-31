@@ -8802,9 +8802,14 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
   ctx->opt->tcrit = tcrit;
   // Restarted at a covariate jump: the step lsoda picks from the tolerances is
   // too large there and the errors add up over many jumps.  It starts with a
-  // small part of the step it last took instead (0: lsoda picks)
-  ctx->opt->h0 = jumped && ctx->state == 1 ?
-    copysign(0.03 * fabs(ctx->common->hu), tout - *t) : 0.0;
+  // small part of its last step instead: of the one before it was cut to end at
+  // the jump, as a step cut short says nothing about the error (0: lsoda picks)
+  ctx->opt->h0 = 0.0;
+  if (jumped && ctx->state == 1) {
+    const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
+    ctx->opt->h0 = copysign(min2(0.03 * last, 0.5 * fabs(tout - *t)), tout - *t);
+  }
+  if (ctx->state == 1) ctx->common->hfree = 0.0;
   jumped = false;
   if (ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout)) return;
   lsoda(ctx, yp, t, tout);
