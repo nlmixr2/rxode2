@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `ss = 2` no longer counts the amount of a compartment turned off by
+  `evid = 2` twice (#3108).
+
 - `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
   longer step over a covariate that changes between records. A short change (an
   infusion rate given as a covariate, a dialysis flag, a weight followed closely
