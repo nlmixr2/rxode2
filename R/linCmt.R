@@ -35,3 +35,11 @@
   checkmate::assertNumeric(k31, lower = 0, len = 1, any.missing = FALSE)
   rxode2lincmt::solComp3(k10, k12, k21, k13, k31)
 }
+
+#' Does the installed rxode2lincmt hold the amount of a turned-off linCmt() compartment?
+#' @return logical
+#' @noRd
+.rxLinCmtHoldsOff <- function() {
+  .ns <- asNamespace("rxode2lincmt")
+  exists(".linCmtCapabilities", envir = .ns, inherits = FALSE) && "compOff" %in% .ns$.linCmtCapabilities()
+}

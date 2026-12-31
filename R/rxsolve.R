@@ -1031,7 +1031,8 @@
 #'   than its record's (an additional dosing item or a dose moved by
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
-#'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
+#'   dose (`TRUE`, as NONMEM does); the stop record of a repeated infusion
+#'   has none, like the stop of a dose written as a row.  By default `FALSE`, or `TRUE` with
 #'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
 #'   `alag()` reads the dose record it repeats, which schedules the repeat
 #'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the
@@ -3961,18 +3962,87 @@ rxSolveCacheEnv$.order <- character()
   line
 }
 
+#' Jacobian lines with their common subexpressions written once
+#'
+#' The derivatives come out of symengine with every intermediate variable
+#' substituted, so entries repeat long texts and the C compiler's time grows
+#' much faster than the model.  rxOptExpr() reads the entries as ordinary
+#' assignments; its temporaries are renamed so they cannot meet the model's
+#' (they stay `rx_expr_...`: with `nonmem = TRUE` those keep the solver's time).
+#'
+#' @param df `df()/dy()` lines
+#' @param code text of the model the lines are appended to
+#' @return the temporaries and the `df()/dy()` lines, in evaluation order
+#' @noRd
+.rxJacShare <- function(df, code) {
+  if (length(df) == 0L) {
+    return(df)
+  }
+  .lhs <- sub("=.*", "", df)
+  .base <- "rxJacShare"
+  while (grepl(.base, code, fixed = TRUE)) {
+    .base <- paste0(.base, "X")
+  }
+  .rhs <- sub("^[^=]*=", "", df)
+  # delay(state, ), tad(state) and the like parse only beside the state's d/dt(): plain names stand for them
+  .re <- paste0(
+    "(?<![A-Za-z0-9_.])(?:delay|",
+    paste(.rxToSEDualVarFunction, collapse = "|"),
+    ")(\\((?:[^()]|(?1))*\\))"
+  )
+  .m <- gregexpr(.re, .rhs, perl = TRUE)
+  .call <- unique(unlist(regmatches(.rhs, .m)))
+  regmatches(.rhs, .m) <- lapply(regmatches(.rhs, .m), function(x) {
+    paste0(.base, "Call", match(x, .call), recycle0 = TRUE)
+  })
+  .text <- paste0(.base, "Line", seq_along(df), "=", .rhs, collapse = "\n")
+  .opt <- tryCatch(strsplit(suppressMessages(rxOptExpr(.text, "Jacobian")), "\n")[[1]], error = function(e) NULL)
+  if (is.null(.opt)) {
+    return(df)
+  }
+  # only the temporaries rxOptExpr() wrote: the model can have such names too
+  .tmp <- unique(sub("^(rx_expr_[^~=]*)[~=].*", "\\1", grep("^rx_expr_[^~=]*[~=]", .opt, value = TRUE)))
+  .m <- gregexpr("(?<![A-Za-z0-9_.])rx_expr_[A-Za-z0-9_.]*", .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) {
+    ifelse(x %in% .tmp, sub("^rx_expr_", paste0("rx_expr_", .base, "_"), x), x)
+  })
+  .w <- grepl(paste0("^", .base, "Line[0-9]+="), .opt)
+  .i <- as.integer(sub(paste0("^", .base, "Line([0-9]+)=.*"), "\\1", .opt[.w]))
+  .opt[.w] <- paste0(.lhs[.i], "=", sub("^[^=]*=", "", .opt[.w]))
+  .m <- gregexpr(paste0("\\b", .base, "Call[0-9]+\\b"), .opt, perl = TRUE)
+  regmatches(.opt, .m) <- lapply(regmatches(.opt, .m), function(x) .call[as.integer(sub("^.*Call", "", x))])
+  # rxOptExpr() ends its lines with ";" only for some texts
+  paste0(sub(";$", "", .opt), ";")
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
 #' only the state-by-state entries, as every Rosenbrock/implicit method needs.
 #'
+#' For a forward-sensitivity model the solvers need only the columns of the
+#' plain states (src/sensBlock.h): the rows of the plain states are the
+#' diagonal block of every sensitivity block, the rows of the sensitivity
+#' states its couplings to the plain ones.
+#'
 #' @param object rxode2 model
+#' @param full the lines of the sensitivity states too (device code)
 #' @return list with the model `code` and the compiled model `obj`
 #' @noRd
 #' @author Matthew L. Fidler
-.rxJacStateModel <- function(object) {
+.rxJacStateModel <- function(object, full = FALSE) {
   .mvCur <- rxModelVars(object)
   .origText <- rxNorm(.mvCur)
+  .plain <- !full && .rxJacPlainOnly(object)
+  # "plain": the model's own df()/dy() lines of the plain states.  A block model
+  # keeps them and gets the couplings only.
+  .own <- .plain && .mvCur$trans[["jac"]] == "plain"
+  .keptText <- .origText
+  if (.mvCur$trans[["jac"]] %in% c("plain", "coupled")) {
+    # its lines are not the ones wanted, or the caller would not ask
+    .origText <- .rxJacDropLines(.origText)
+    if (!.own) .keptText <- .origText
+  }
   # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
   # but a solve integrates them: differentiate them under plain names
   .sens <- .mvCur$sens
@@ -3987,37 +4057,61 @@ rxSolveCacheEnv$.order <- character()
   for (.i in .ord) {
     .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
   }
-  .mv <- suppressMessages({
-    rxModelVars(rxode2::rxode2(.jacText, calcJac = TRUE))
-  })
+  # the df()/dy() lines straight from symengine: calcJac = TRUE would parse
+  # them unshared, which runs out of memory for large models
+  # quiet like rxode2() under suppressMessages(): the progress bar is printed from C
+  .silent <- .rxGetSilent()
+  on.exit(rxSetSilentErr(.silent), add = TRUE)
+  rxSetSilentErr(1L)
+  .mv <- suppressMessages(rxModelVars(.jacText))
+  .s <- suppressMessages(.rxLoadPrune(.mv, FALSE, pkTime = TRUE))
   .states <- .mvCur$state
-  .normCode <- strsplit(rxNorm(.mv), "\n")[[1]]
+  .by <- if (.plain) setdiff(.states, .sens) else .states
+  suppressMessages(.rxJacobian(.s, FALSE, by = if (.plain) .by, sens = if (.plain) .tmp))
+  .normCode <- .rxRestoreLiteralThetaEta(
+    c(paste0(grep("^rx_time_pk~", .s$..lhs0, value = TRUE), ";", recycle0 = TRUE), .s$..jacobian),
+    .mv$params
+  )
+  .normCode <- unlist(strsplit(.normCode, "\n"))
   for (.i in rev(seq_along(.sens))) {
     .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
   }
-  .origCode <- strsplit(.origText, "\n")[[1]]
+  .origCode <- strsplit(.keptText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
+  .df <- character(0)
 
   for (.line in .normCode) {
     if (grepl("^df\\(", .line)) {
       .parts <- regmatches(.line, regexec("^df\\(([^)]+)\\)/dy\\(([^)]+)\\)", .line))[[1]]
       if (length(.parts) == 3) {
-        if (.parts[2] %in% .states && .parts[3] %in% .states) {
+        # (a zero in a sensitivity state's row is what the block system starts from)
+        if (
+          .parts[2] %in%
+            .states &&
+            .parts[3] %in% .by &&
+            !(.plain && .parts[2] %in% .sens && endsWith(.line, "=0")) &&
+            !(.own && !(.parts[2] %in% .sens))
+        ) {
           if (grepl("linCmtB(", .line, fixed = TRUE)) {
             .line <- .rxJacLinCmtReads(.line)
             if (is.null(.line)) {
               stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
             }
           }
-          if (!(.line %in% .origCode) && !(.line %in% .fc)) {
-            .fc <- c(.fc, .line)
+          if (!(.line %in% .origCode)) {
+            .df <- c(.df, .line)
           }
         }
       }
     }
   }
-  .fc <- paste(.fc, collapse = "\n")
+  if (.plain && !any(startsWith(.df, "df(rx__sens_"))) {
+    # couplings that are all zero still make the block Jacobian
+    .df <- c(.df, paste0("df(", .sens[1], ")/dy(", .by[1], ")=0"))
+  }
+  # the mark of a block Jacobian with couplings (genModelVars.c)
+  .fc <- paste(c(.fc, if (.plain) "rx__jacBlock__~1;", .rxJacShare(unique(.df), .keptText)), collapse = "\n")
   .obj <- rxode2(.fc)
   # the caller binds it at once (a background build would read as not loaded)
   .rxCompileAsyncJoinModel(.obj)
@@ -4073,6 +4167,9 @@ rxSolveCacheEnv$.order <- character()
 .rxJacSolveModelC <- function(object) {
   tryCatch(
     {
+      if (.rxJacReady(object)) {
+        return(NULL)
+      }
       .c <- .rxJacCached(object)
       if (identical(.c, NA_character_)) {
         return(NULL)
@@ -4091,6 +4188,30 @@ rxSolveCacheEnv$.order <- character()
     },
     error = function(e) NULL
   )
+}
+
+# A model derived from `from` with the same parameters and states (its Jacobian
+# or device model) has the same data columns: a table etTrans() translated for
+# `from` is marked as a table of `to`, so it is not translated again, which
+# would lose the constant covariates it holds apart from its columns.
+.rxEtTranRetarget <- function(x, from, to) {
+  .cls <- class(x)
+  .lst <- attr(.cls, ".rxode2.lst")
+  .a <- rxModelVars(from)
+  .b <- rxModelVars(to)
+  if (
+    !inherits(x, "rxEtTran") ||
+      !identical(unname(.lst$lib_name), unname(.a$trans["lib.name"])) ||
+      !identical(.a$params, .b$params) ||
+      !identical(.a$state, .b$state) ||
+      !identical(.a$stateProp, .b$stateProp)
+  ) {
+    return(x)
+  }
+  .lst$lib_name <- .b$trans["lib.name"]
+  attr(.cls, ".rxode2.lst") <- .lst
+  attr(x, "class") <- .cls
+  x
 }
 
 ## Is a cached Jacobian-augmented model entry still usable?  `NA_character_`
@@ -4359,7 +4480,7 @@ rxSolve.default <- function(
       }
       if (is.null(.converted)) {
         .mexpCode <- rxToIndLin(object, calcSens = .calcSens)
-        .converted <- rxode2(.mexpCode)
+        .converted <- .rxReadFirstSet(rxode2(.mexpCode), object)
         if (.useCache && is.environment(.modelEnv)) {
           assign(".rxIndLinModel", .converted, envir = .modelEnv)
         }
@@ -4500,15 +4621,13 @@ rxSolve.default <- function(
       )
     }
   }
-  # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
-  # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
-  # parameter gets wrong sensitivities.
+  # The one-step methods have no term for the dose times that the equations read (tad(), tlast(), podo(), ...) and an
+  # alag() moves.  An alag() that reads the dose history itself is served.
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
-      any(.mvSolve$lhs == "rx__adjFX_0_0__") &&
-      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
-      "alag()" %in% .rxAdjointDoseDuals(object)
+      .rxAdjointClockReads(object) &&
+      .rxAdjointHasLagDual(object)
   ) {
     stop(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
@@ -4561,85 +4680,20 @@ rxSolve.default <- function(
           call. = FALSE
         )
       }
-      # Which ss cases carry the steady-state initial-condition sensitivity
-      # (dY_ss/dp) depends on the adjoint driver.  The rk4s framework (explicit
-      # AND the composite/AutoSwitch fill) covers, for both ss==1 and ss==2:
-      # bolus, fixed-rate infusion at any duration (periodic dur<ii and large-
-      # duration dur>ii via a two-phase monodromy; full-interval dur==ii via a
-      # -J^{-1} df/dp linear solve), continuous infusion (rate, amt 0), and
-      # interior ss==1 resets / multiple ss==2 superposition events.
-      # Still guarded (fall back to forward sensitivities): modeled-rate/dur
-      # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
-      # and the abs / cvodesadj drivers (no ss IC term at all).
+      # The engines of the discrete adjoint reverse one interval of any regimen, an ss = 3 dose (ss = 1 from the current
+      # state) and a constant infusion included; ss = 2 needs an interval.  The abs / cvodesadj drivers have no
+      # steady-state term
+      .evDf$ss[which(.evDf$ss == 3)] <- 1
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
-      .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
-      .durv <- ifelse(.r > 0, .amv / .r, Inf)
-      .cont <- .evDf$ss == 1 & .r > 0 & .amv == 0 # continuous SSINF
-      .stiffCodes <- c(213L, 231L, 232L, 233L, 234L, 235L, 236L, 237L, 238L)
-      .rk4sFw <- !(.ctl$method %in% c(202L, 208L, 221L, .stiffCodes))
-      .rk4sStiff <- .ctl$method %in% .stiffCodes
-      .noComposite <- is.null(.ctl$stiff2) || .ctl$stiff2 == 0L
-      if (.rk4sFw) {
-        # ss==1 bolus, continuous infusion, and any fixed-rate infusion with a
-        # dosing interval -- periodic (dur<ii), full-interval (dur==ii) and
-        # large-duration (dur>ii, overlapping) all reach a periodic/constant
-        # steady state handled by the two-phase monodromy / linear-solve IC term.
-        # ss==2 (superposition) is handled on the non-composite explicit path for
-        # BOLUS doses and ANY fixed-rate infusion with a dosing interval: periodic
-        # (dur<ii) and large-duration (dur>ii) via a two-phase monodromy, and
-        # full-interval (dur==ii) / continuous (amt==0) via a -J^{-1} df/dp linear
-        # solve at the added regimen's constant steady state.
-        # All ss IC terms (monodromy / continuous linear solve / ss2 / interior
-        # ss1) are carried by the explicit backward fill AND the composite
-        # (AutoSwitch) fill (via the shared rk4sSsIc, recorded with the composite's
-        # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
-        # with a dosing interval, and ss=2 superposition.
-        # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the explicit and composite fills
-        # carry the extra dR/dp forcing + transversality B terms.
-        # A modeled ss=2 infusion records its own period with the same terms (#2330).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else if (.ctl$method == 202L) {
-        # liblsodaadj: one ss==1 event per subject (all durations), at the window
-        # start or later.  Bolus and any fixed-rate infusion with an interval reach
-        # a periodic/constant steady state; the multistep driver re-records ONE ss
-        # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
-        # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # (superposition: the costate goes on through the state and picks up the added
-        # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
-        # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
-        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
-        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
-        # refused by the engine)
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else if (.rk4sStiff) {
-        # pure stiff (Rosenbrock / implicit RK)
-        # The stiff backward fills (radau/ros) carry the same ss IC terms as the
-        # composite via the shared rk4sSsIc (ss period recorded with a fixed
-        # explicit tableau, dop853): bolus, any fixed-rate infusion with an
-        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # A modeled rate()/dur() ss = 1 or ss = 2 (moving boundary, dR/dp) is carried the same way.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
-      } else {
-        # abs / cvodesadj: none
-        .supported <- rep(FALSE, nrow(.evDf))
-      }
-      # Several ss==1 events in one subject are handled by the rk4s family (each
-      # from its own regimen); liblsodaadj carries one per subject.
+      .supported <- !(.ctl$method %in% c(208L, 221L)) & (.evDf$ss == 1 | (.evDf$ss == 2 & (.r == 0 | .iiv > 0)))
       .idCol <- which(tolower(names(.evDf)) == "id")[1]
       .ssId <- if (is.na(.idCol)) rep(1L, nrow(.evDf)) else .evDf[[.idCol]]
-      .ss1 <- which(.evDf$ss == 1 & .evDf$evid != 0)
-      .multiSs1 <- any(vapply(split(.evDf$time[.ss1], .ssId[.ss1]), function(.t) length(unique(.t)) > 1L, logical(1)))
       # a subject with every record at one time takes no step, so the backward
       # fill never reaches the steady state of its ss dose
       .oneTime <- tapply(.evDf$time, .ssId, function(x) length(unique(x)) == 1L)
       .ssOneTime <- any(.evDf$ss != 0 & .oneTime[as.character(.ssId)], na.rm = TRUE)
-      .badSs <- (.multiSs1 && !(.rk4sFw || .rk4sStiff)) || .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
+      .badSs <- .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
       if (.badSs) {
         stop(
           "adjoint sensitivities do not yet support this steady-state (ss) ",
@@ -4696,6 +4750,8 @@ rxSolve.default <- function(
   if (isTRUE(.ctl$method %in% 110:114)) {
     .gpuModel <- .rxGpuSolveModel(object, .ctl$method)
     if (rxModelVars(.gpuModel)$md5["parsed_md5"] != .mvSolve$md5["parsed_md5"]) {
+      params <- .rxEtTranRetarget(params, object, .gpuModel)
+      .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .gpuModel)
       object <- .gpuModel
       force(params)
       force(inits)
@@ -4872,8 +4928,7 @@ rxSolve.default <- function(
     # dop853+ros4 dense composite (which switches to ros4 mid-solve) both need
     # the Jacobian; it is generated normally (delay() differentiates to zero).
     .mvCur <- rxModelVars(object)
-    .jacType <- .mvCur$trans["jac"]
-    if (.jacType != "fulluser") {
+    if (!.rxJacReady(object)) {
       .jacEnv <- new.env(parent = emptyenv())
       .jacEnv$errMsg <- NULL
       .jacCache <- .rxJacCached(object, .jacEnv)
@@ -4882,6 +4937,8 @@ rxSolve.default <- function(
         .jacMd5 <- .jacCache$md5
         if (.jacMd5 != .mvCur$md5["parsed_md5"]) {
           # Model changed (Jacobian equations were added); recurse with new model.
+          params <- .rxEtTranRetarget(params, object, .jacObject)
+          .eventsUnmirrored <- .rxEtTranRetarget(.eventsUnmirrored, object, .jacObject)
           object <- .jacObject
           force(params)
           force(inits)
@@ -8861,3 +8918,7 @@ rxUiDeparse.rxControl <- function(object, var) {
 .rxDop853PairsMin <- function(n) {
   .Call(`_rxode2_dop853PairsMin`, as.integer(n))
 }
+
+# sortInd() sorts each subject's records by its own times, so a caller that solves a subject again (nlmixr2est) can
+# keep the record order with the states it saves, also after a solve that saw an NA alag()
+.rxSortsAfterNaAlag <- TRUE
