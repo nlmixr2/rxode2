@@ -21,6 +21,17 @@
 
 ## Internal
 
+- `etTrans()` reads a character `cmt` column once per compartment rather than
+  once per record.  Each record built a `std::string` of its compartment name
+  and compared it against a freshly built string per model state; R interns a
+  character vector's strings, so the name is now resolved once per distinct
+  compartment.
+
+- `etTrans()` runs the reset pre-pass of `resetCancelsPending` only when the
+  data holds a reset record.  Only a reset caps an `addl` repeat, so data with
+  an `addl` column and no `evid` 3 or 4 no longer builds the five
+  record-length vectors and four hash containers that pass needs.
+
 - `etTrans()` builds the row-link attributes from the rows that need them.  A
   single infusion anywhere in the data made every record 2.3 times more
   expensive to translate: `etTransRowLinkAttr()` keyed a hash map and a
