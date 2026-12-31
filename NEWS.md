@@ -820,6 +820,23 @@
 
 ## Bug fixes
 
+- Solving a subject with many fixed rate or duration infusions no longer costs
+  the square of their number (#3115).  The start and stop of an infusion are
+  paired up front, per subject, so each is one read where the scans walked
+  every dose of the subject for every infusion record; `etTrans()`'s own
+  pairing of the infusions those scans would pair wrongly (#1348) stands.  One
+  subject with 4000 data-table infusions solves in 0.007 s rather than 0.184 s,
+  and the time now grows with the number of infusions rather than its square.
+  Modeled rate and duration infusions (`rate = -1`, `rate = -2`), and any model
+  that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...), keep the
+  scans.
+
+- `rxSolve(addDosing = TRUE, subsetNonmem = FALSE)` now reports `amt` and
+  `rate` of `0` for the stop record of two overlapping same-rate infusions
+  (the pairing of #1348), where it reported the negated rate before.  That is
+  what it already reported for the same record in data whose infusions
+  `etTrans()` does not pair, so the two agree now.
+
 - A model that pushes its own doses (`evid_()`, `bolus()`, `infuse()`, ...) no
   longer corrupts the heap when one of its subjects fails to solve (#3213).
   A push grows the subject's record count during the solve, and wiping the
