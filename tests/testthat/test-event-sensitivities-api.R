@@ -68,8 +68,8 @@ rxTest({
     var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
-    # hold an external pointer with a NULL address here)
-    .rxReserved <- c(140:142, 149:150)
+    # hold an external pointer with a NULL address here); 153, 155 and 156 are found by name, not read by index
+    .rxReserved <- c(140:142, 153, 155:156)
     expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
     .stem <- function(x) {
@@ -174,9 +174,12 @@ rxTest({
     expect_equal(unname(d[["active"]]), 1L)
     expect_equal(unname(d[["nState"]]), 2L) # depot + central
     expect_equal(unname(d[["nParam"]]), 2L) # eta_ka + eta_lag
-    # an fd model must not activate the jumps
+    # an fd model must not activate the jumps, only the record resets (active 2)
     mfd <- rxode2(.mod1, calcSens = c("eta_ka", "eta_lag"), eventSens = "fd")
-    expect_false(rxEventSensLoadModel(mfd))
+    expect_true(rxEventSensLoadModel(mfd))
+    d <- .rxGetEventSensDims()
+    expect_equal(unname(d[["active"]]), 2L)
+    expect_equal(unname(d[["nParam"]]), 0L)
   })
 
   test_that("toggling active preserves the rest of the shape", {
