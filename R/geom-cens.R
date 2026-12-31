@@ -93,14 +93,31 @@ GeomPolygonCens <- ggplot2::ggproto(
   )
 )
 
+# ggplot2 only transforms y aesthetics; put `limit` on the scale of `y`
+.transformCensLimit <- function(data, layout) {
+  if (!("limit" %in% names(data))) {
+    return(data)
+  }
+  for (.panel in unique(data$PANEL)) {
+    .scale <- layout$get_scales(.panel)$y
+    if (!.scale$is_discrete()) {
+      .w <- which(data$PANEL == .panel)
+      data$limit[.w] <- .scale$transform(data$limit[.w])
+    }
+  }
+  data
+}
+
 StatCens <- ggplot2::ggproto(
   "StatCens",
   ggplot2::Stat,
   setup_params = function(data, params) {
     .setupCensParams(data, params)
   },
-  setup_data = function(data, params) {
-    .setupGroupCensBox(data, params)
+  # not in setup_data(), which does not have the panel scales
+  compute_layer = function(self, data, params, layout) {
+    data <- .setupGroupCensBox(.transformCensLimit(data, layout), params)
+    ggplot2::ggproto_parent(ggplot2::Stat, self)$compute_layer(data, params, layout)
   },
   compute_panel = function(data, scales, width) {
     .createCensBox(data)
@@ -129,7 +146,8 @@ StatCens <- ggplot2::ggproto(
 #'  - `cens` (with optional `limit`) gives the censoring indicator
 #'    (`-1` right censored, `0` not censored, `1` left censored) and, when
 #'    `limit` is also supplied, the associated limit value. Internally
-#'    converted to `lower`/`upper`.
+#'    converted to `lower`/`upper`.  `limit` is given on the data scale and
+#'    follows the transformation of the `y` axis.
 #'
 #' Will add boxes representing the areas of the fit that were censored.
 #'
