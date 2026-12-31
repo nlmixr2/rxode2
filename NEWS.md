@@ -316,7 +316,8 @@
   Slot 156, `rxode2IndSolveNo()`, numbers a subject's solves, so nothing kept from one is read in the next.
 - `f()`, `alag()`, `rate()` and `dur()` of a `linCmt()` model also run the `linCmtB()` calls that hand rxode2lincmt the
   derivatives of these parameters (`which1 = -37`, `which2 < 0`), so the derivatives have the covariates the parameter was
-  read with.  Slot 157, `rxode2LinCmtReread()`, tells where a running modeled infusion is read again, and
+  read with.  Slot 157, `rxode2LinCmtReread()`, tells where a running modeled infusion is read again and
+  whether the stop of a fixed rate is timed by its start, and
   `rxode2LinCmtDoseRec()` gives the `f()` of an infusion as the solve read it, at its data record
   (nlmixr2/rxode2lincmt#86).
 
