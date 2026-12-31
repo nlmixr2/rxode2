@@ -10,6 +10,8 @@
 #define diffP5 64
 // Not a parameter: the model reads linCmtB() Hessians (which1 -20/-21)
 #define diffHess 128
+// Not a parameter: the model has a read that needs the per-origin rows (which1 -3, -9 .. -14)
+#define diffOrigin 256
 
 #define linCmtCentral 1
 #define linCmtPeripheral1 2
