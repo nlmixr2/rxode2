@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <algorithm>
 #include <stdexcept>
+#include "sensBlock.h"
 
 struct zero_copy_state {
     double* data_;
@@ -167,6 +168,20 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
   // cgJacOffRows), and the finite difference sees the zero rhs
 }
 
+// The block system of a solve of neqOde states with the Jacobian `jac` (rxJacFor(), which gives the installed
+// model's only); false: solve it dense.  A Jacobian of the plain states is one of a sensitivity model only through
+// this function: `jac` becomes NULL (differences) where it is not the whole one and there is no block system.
+extern "C" int rxJacIsPlain(void);
+extern "C" void rxLsodaLayInst(rxLsodaLay *L);
+static inline bool rxSensBlkSetup(rxSensBlk &blk, t_calc_jac &jac, int neqOde) {
+  if (jac == NULL || !rxJacIsPlain()) return false;
+  rxLsodaLay L;
+  rxLsodaLayInst(&L);
+  if (blk.setup(L, neqOde)) return true;
+  if (neqOde != L.n) jac = NULL;
+  return false;
+}
+
 struct rxode2_system_jac_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
@@ -174,6 +189,7 @@ struct rxode2_system_jac_second {
   int *neq;
   int neqOde;
   int nRowPd;
+  rxSensBlk *blk = NULL;  // the model's block system, or NULL
 
   // neqOde_in is the number of ODE states, the size of the stepper's state and
   // Jacobian; neq_in[0] also counts linCmt() states, which those leave out.
@@ -186,6 +202,11 @@ struct rxode2_system_jac_second {
 
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
+    if (blk != NULL) {
+      blk->eval(calc_jac, dydt, neq, t, const_cast<double*>(&x[0]), ind, true);
+      blk->expand(&jacobi.data()[0]);
+      return;
+    }
     rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
   }
 };
@@ -200,6 +221,8 @@ struct rxode2_system_ros4_second {
   // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
   int blkN;
   int blkMax;
+  // the model's block system; NULL: the whole Jacobian from calc_jac or differences
+  rxSensBlk *blk = NULL;
   
   // whether d/dt() can depend on t over the interval being integrated
   // (implicit_nonautonomous()); rxRosenbrock4 evaluates df/dt only then
