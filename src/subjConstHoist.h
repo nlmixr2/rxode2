@@ -346,13 +346,19 @@ static inline unsigned int scHoistSlot(const char *s, int len, int born) {
   return h;
 }
 
-// the part of unit u with this text, -1 when it has none
-static inline int scHoistFind(int u, const char *s, int len) {
+// the first reference of unit u, or where it would be
+static inline int scHoistRef0(int u) {
   int lo = 0, hi = scHoist.nRef;
   while (lo < hi) {
     int mid = (lo + hi) / 2;
     if (scHoist.refUnit[mid] < u) lo = mid + 1; else hi = mid;
   }
+  return lo;
+}
+
+// the part of unit u with this text, -1 when it has none
+static inline int scHoistFind(int u, const char *s, int len) {
+  int lo = scHoistRef0(u);
   for (; lo < scHoist.nRef && scHoist.refUnit[lo] == u; ++lo) {
     scHItemT *x = &scHoist.it[scHoist.refIt[lo]];
     if (x->len == len && !strncmp(scHoist.txt.s + x->a, s, len)) return scHoist.refIt[lo];
@@ -361,11 +367,7 @@ static inline int scHoistFind(int u, const char *s, int len) {
 }
 
 static inline int scHoistAny(int u) {
-  int lo = 0, hi = scHoist.nRef;
-  while (lo < hi) {
-    int mid = (lo + hi) / 2;
-    if (scHoist.refUnit[mid] < u) lo = mid + 1; else hi = mid;
-  }
+  int lo = scHoistRef0(u);
   return lo < scHoist.nRef && scHoist.refUnit[lo] == u;
 }
 
