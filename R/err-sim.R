@@ -251,9 +251,14 @@ rxGetDistributionSimulationLines <- function(line) {
       bquote(.(.nf) <- lag0(.(.seen), 1)),
       bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
       bquote(.(.new) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
-      bquote(.(.t) <- .(.t) + rx__isObs__ * (time - .(.t))),
-      bquote(.(.seen) <- .(.seen) + rx__isObs__ * (1 - .(.seen))),
-      bquote(.(.res) <- .(.res) + rx__isObs__ * (.(.new) - .(.res))),
+      # not `rx__isObs__ * `: a non-finite residual of another record would stay
+      bquote(
+        if (rx__isObs__ == 1) {
+          .(.t) <- time
+          .(.seen) <- 1
+          .(.res) <- .(.new)
+        }
+      ),
       bquote(sim <- rxTBSi(rx_pred_ + .(.new), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
     )
   )
