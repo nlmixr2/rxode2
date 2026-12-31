@@ -97,6 +97,7 @@ Suggests:
     devtools,
     patchwork,
     nlmixr2data,
+    nlmixr2est,
     lifecycle,
     kableExtra,
     pmxTools,

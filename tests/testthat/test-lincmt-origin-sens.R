@@ -71,10 +71,11 @@ rxTest({
     }
   })
 
-  test_that("linCmtB(-9) answers a mixed-route regimen that -3 must refuse", {
+  test_that("linCmtB(-9) answers a mixed-route regimen, and -3 is NA or exact there", {
     # A lagged oral depot alongside an unlagged IV bolus into central: two
-    # different delays, so -3 reports NA rather than the biased single-delay
-    # answer.  -9 asks only about the depot's own delay.
+    # different delays, so -3 of an rxode2lincmt without the dose record reports
+    # NA rather than the biased single-delay answer.  -9 asks only about the
+    # depot's own delay.
     .m <- .rxOriginModel(2L, 1L, 0L)
     .e <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |>
       et(amt = 50, cmt = "central", time = 1) |>

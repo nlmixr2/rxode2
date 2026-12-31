@@ -11,7 +11,8 @@ rxS(
   envir = parent.frame(),
   pkTime = FALSE,
   timeSwitch = FALSE,
-  linCmtLag = FALSE
+  linCmtLag = FALSE,
+  bindLagged = isTRUE(pkTime)
 )
 }
 \arguments{
@@ -48,6 +49,11 @@ subject.  Only the lag is covered: a parameter that is also in \code{rate()} or
 \code{dur()} of a \code{linCmt()} dose gets the lag's part of its derivative.
 \code{FALSE} (the default) leaves the delay out; it is right for a
 caller that adds the derivative of the delay itself.}
+
+\item{bindLagged}{When \code{TRUE}, a variable read by \code{lag()}, \code{lead()} or
+\code{diff()} is bound to its defining expression (so a derivative through it
+is not lost) instead of a bare symbol.  For loads that differentiate the
+model; defaults to \code{pkTime}, which those loads set.}
 }
 \value{
 rxode2/symengine environment
