@@ -1760,8 +1760,8 @@ static double rxCovMoves(rx_solve *rx, rx_solving_options_ind *ind, int p) {
 // 0:
 // whether it is smooth at tt (1 or 0); order 11, 12: its first and second derivative and 10: order 0, as a dose's f()
 // reads
-// it (a dose that keeps the covariates of its record does not see them move); order 30, 31: 1 when it moves in time at all
-// (rxCovMoves()), as f() and as a right-hand side read it
+// it (a dose that keeps the covariates of its record does not see them move); order 30, 31: 1 when it moves in time at
+// all (rxCovMoves()), as f() and as a right-hand side read it
 static double rxCovSlopeAdj(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order) {
   if (order >= 30) return order == 30 && rx->addlKeepsCov ? 0.0 : rxCovMoves(rx, &(rx->subjects[id]), p);
   if (order >= 10 && rx->addlKeepsCov) return order == 10 ? 1.0 : 0.0;

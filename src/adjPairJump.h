@@ -302,7 +302,13 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     return F;
   }
   // the times of the dose history h that a modifier reads and that do not move with L, by their lag jet
-  struct Clock { rxAdjJet L; std::vector<int> at; bool con; };   // (con: a contracted direction is in its lag)
+  struct Clock { rxAdjJet L; std::vector<int> at; };
+  // whether a contracted direction is in a lag of the doses of those times
+  bool contractedIn(const std::vector<Clock> &K) const {
+    const int nc = lsAdjNc(jl.ind, jl.op);
+    for (const Clock &x : K) for (int q : x.at) if (inModel(1, (q - 4) % nc, pr.con)) return true;
+    return false;
+  }
   // h with those times moved by d
   static std::vector<double> moved(const std::vector<double> &h, const std::vector<int> &at, int nc, double d) {
     std::vector<double> g(h);
@@ -364,9 +370,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
         bad = "a dosing modifier that reads the time of the last or first dose, where two doses land that move apart";
       if (M.same(L)) continue;
       auto k = std::find_if(K.begin(), K.end(), [&](const Clock &x) { return x.L.same(M); });
-      if (k == K.end()) { K.push_back({M, {}, false}); k = K.end() - 1; }
+      if (k == K.end()) { K.push_back({M, {}}); k = K.end() - 1; }
       k->at.push_back(q);
-      k->con = k->con || inModel(1, c, pr.con);
     }
     return K;
   }
@@ -406,9 +411,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const rxAdjJet F = clocked(
       [&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
       K, 0, h, ref, t);
-    if (rxAdjJet::weights() != NULL && !K.empty() &&
-        (contractedIn(c) || std::any_of(K.begin(), K.end(), [](const Clock &x) { return x.con; })))
-      bad = contractedTime;
+    if (rxAdjJet::weights() != NULL && !K.empty() && (contractedIn(c) || contractedIn(K))) bad = contractedTime;
     if (!F.finite()) bad = "an f() that has no derivative in the time of a dose just before it";
     return F;
   }

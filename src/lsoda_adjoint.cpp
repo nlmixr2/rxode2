@@ -904,12 +904,16 @@ struct lsAdjSp {
   std::vector<int> onv, rowPtr, rowMid, diagK;   // rowMid: the first entry of a row on a parameter (the entries on states come first)   // diagK: the entry dF_c/dy_c (-1: zero)
   std::vector<Ent> rw;
   std::vector<double> buf, out, ir;
+  // a third derivative's row (lsAdjCon::thirds()) out of range
+  bool badThirdRow(const rk4sAdjSt &As, const int *q) const {
+    const int j = (q[0] - RXADJ_MROW) % RXADJ_MSTEP;
+    return j >= nB * 512 || j % 512 >= nB || q[1] < 0 || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+  }
   // a dosing modifier's row (lsAdjPr reads them) out of range
   bool badModRow(const rk4sAdjSt &As, const int *q) const {
     const int j = q[0] - RXADJ_MROW;
     const int kind = j / RXADJ_MSTEP;
-    if (kind == 16) return j % RXADJ_MSTEP >= nB * 512 || j % 512 >= nB || q[1] < 0 || q[2] < q[1] ||
-      q[2] >= nB + As.h2Nh || q[3] < 0;
+    if (kind == 16) return badThirdRow(As, q);
     if (kind > 11) return kind > 16 || j % RXADJ_MSTEP >= (int64_t)nB * As.h2Nh * As.h2Nh || q[1] < nB || q[2] < q[1] ||
       q[2] >= nB + As.h2Nh || q[3] < 0;
     return j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < (kind == 9 ? 0 : nB) || q[2] < q[1] ||
@@ -2351,6 +2355,12 @@ static void lsAdjIniRead(int id, double *y) {
 
 extern int lsAdjUnver_global;
 // (probe.found on return: nothing reversed yet, the subject is to be solved again with `probe` in T.probe)
+// bad: a subject or a pass without results: its n gradient entries and its pair rows
+static void lsAdjNoResults(bool bad, double *g, size_t n, const std::vector<double *> &rows, int npr) {
+  if (!bad) return;
+  std::fill_n(g, n, NA_REAL);
+  for (double *row : rows) std::fill_n(row, npr, NA_REAL);
+}
 // the check compares gradients on the unit seeds: the parameters it names are of the layout
 static bool lsChkUsable(int nBase, int np) {
   return _rxAdjChkNE > 0 && _rxAdjChkNB == nBase &&
@@ -4850,10 +4860,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           for (size_t q = 0; q < nStep; ++q) { if (LSs[q].chord) ++nCh; nIt += LSs[q].nIt; }
           inf[0] = (double)nStep; inf[1] = (double)nCh; inf[2] = (double)(nExec - nExec0); inf[3] = (double)nIt;
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
-      if (spBad || conBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
       if (prOn) lsConFinish(con, prj, prK, pr.npr);
-      if (prOn && (spBad || conBad)) for (int k = 0; k < nSet; ++k)
-        for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
+      lsAdjNoResults(spBad || conBad, g, (size_t)nSet * np, prK, pr.npr);
       prK.clear();
     };
     // The a-posteriori check (run when `check` is given to .rxAdjointSeeded()).  A subject with steps transposed as executed (past the formula's
