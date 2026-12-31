@@ -70,6 +70,9 @@
 
 ## New features
 
+- `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
+  `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
+  gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.
 - A power with a positive base and a fractional exponent, such as `cp^gamma` or
   `(WT/70)^0.75`, calls the C library's `pow()` directly in a generated model
   instead of going through R's `R_pow()`.  Results are bitwise the same.  The
