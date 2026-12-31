@@ -1956,6 +1956,22 @@ static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector
   return true;
 }
 
+// Whether a linear or spline covariate changes within (t0, t1).  The solver
+// keeps its step over a kink and reads the right-hand side at the step ends
+// only, which a ramp that starts there need not change: it stops in the middle
+// of that interval too (how = 0, nothing to restart)
+static inline bool rxCovRamps(double t0, double t1, const std::vector<int> &vary,
+                              rx_solve *rx, rx_solving_options_ind *ind) {
+  const double h = t1 - t0;
+  for (int k : vary) {
+    const int f = rxCovInterp(rx->op, k);
+    if (f != 0 && !rxIsSplineInterp(f)) continue;
+    const double v = rxCovInside(t0 + 0.5 * h, k, rx, ind);
+    if (rxCovInside(t0 + 0.25 * h, k, rx, ind) != v || rxCovInside(t0 + 0.75 * h, k, rx, ind) != v) return true;
+  }
+  return false;
+}
+
 // has, rec: rxCovRecTimes(), and where no record has moved the rest is kept;
 // times: the distinct times, with a resampled covariate's donor's; jumps:
 // those where a covariate the solve reads changes course, with how
@@ -1994,20 +2010,9 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> 
     if (!turn) continue;
     jumps.push_back(times[j]);
     how.push_back((char)turn);
-    // The solver keeps its step over a kink and reads the right-hand side at the
-    // step ends only, which a ramp that starts here need not change: it stops in
-    // the middle of that interval too (how = 0, nothing to restart)
-    if (j + 1 == times.size()) continue;
-    const double h = times[j + 1] - times[j], mid = times[j] + 0.5 * h;
-    for (int k : vary) {
-      const int f = rxCovInterp(op, k);
-      if (f != 0 && !rxIsSplineInterp(f)) continue;
-      const double v = rxCovInside(mid, k, rx, ind);
-      if (rxCovInside(times[j] + 0.25 * h, k, rx, ind) != v || rxCovInside(times[j] + 0.75 * h, k, rx, ind) != v) {
-        jumps.push_back(mid);
-        how.push_back(0);
-        break;
-      }
+    if (j + 1 < times.size() && rxCovRamps(times[j], times[j + 1], vary, rx, ind)) {
+      jumps.push_back(times[j] + 0.5 * (times[j + 1] - times[j]));
+      how.push_back(0);
     }
   }
   ind->_rxFlag = flag;

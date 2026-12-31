@@ -10276,7 +10276,8 @@ struct rk4sSsPath {
   // All of them from the start when one unread state reads another (rk4sSsUnread).
   // reset(): before each try (false: failed)
   template <class Next, class Reset>
-  bool follow(const rx_solving_options_ind *ind, const rx_solving_options *op, const adjSsSearch &q, const double *D, int n, double rate,
+  bool follow(const rx_solving_options_ind *ind, const rx_solving_options *op, const adjSsSearch &q,
+              const double *D, int n, double rate,
               const std::vector<char> &unread, const std::vector<double> &Y, Next next, Reset reset) {
     for (bool every = std::count(unread.begin(), unread.end(), 2) > 0;; every = true) {
       *this = rk4sSsPath(); all = every; tolerances(ind, op, n);
@@ -10737,7 +10738,8 @@ struct rk4sSsIc {
   // S = (I - M)^-1 b (A = I - M, without the rest states) if Y is the steady state on those or the tolerance ended
   // the search q (byTol: the periods are not a fixed number, so reversing them gives the slope of one step of a
   // staircase): 1; 0: it is not, -1: failed.  end + D: one period after Y
-  int nearRows(const rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E, const std::vector<double> &Y,
+  int nearRows(const rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E,
+               const std::vector<double> &Y,
                const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
                const std::vector<char> &rest, rxAdjVec &S, const adjSsSearch &q) {
