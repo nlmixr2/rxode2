@@ -1979,6 +1979,7 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 static inline double _esReadLag(rxReadAt *at, double t);   // rxode2parseGetTime.h
+static inline double *lagStateOf(rx_solving_options_ind *ind, int raw);   // rxode2parseGetTime.h
 
 // A running modeled infusion that updateModeledRates() read again (rxode2#1586).
 // The derivatives of an event quantity are kept as jets over the masks of up to
@@ -2220,6 +2221,9 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   {
     rxReadAt at(ind);
     double tRec = _esReadLag(&at, t);
+    // an alag() that reads a state: the states, and their sensitivities, of the read that timed the record
+    double *yLag = ind->idx >= 0 && ind->idx < ind->n_all_times ? lagStateOf(ind, ind->ix[ind->idx]) : NULL;
+    if (yLag != NULL) y = yLag;
     // d3F, which also holds f()'s rows, reads the covariates at the dose record
     // (_rxFlag 15, see codegen.c)
     ind->_rxFlag = 15;

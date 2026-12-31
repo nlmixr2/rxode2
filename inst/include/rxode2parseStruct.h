@@ -721,6 +721,10 @@ struct rx_solving_options_ind_s {
   rxApplied *applied;
   // The list this solve writes its reads of alag() to.  NULL: nobody reads one
   rxLagLog *lagLog;
+  // an alag() that reads a state: the state each record's lag was last read with (op->neq doubles per record, NaN:
+  // none), which the derivatives of that alag() read again at the arrival (rxEsLag()).  Freed in rxFreeInd().
+  double *lagY;
+  int     lagYCap;     /* records lagY holds */
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
