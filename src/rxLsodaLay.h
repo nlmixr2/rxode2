@@ -16,5 +16,10 @@ typedef struct {
 	   their columns are perturbed together (col[c] = the colour, -1: none read); ncol colours */
 	const int *col;
 	int ncol;
+	/* the couplings of a block to the sensitivity blocks it reads (sensBlock.h), by block: npair times
+	   {b, T, O, m}: the rows of block b read block T with m times d(rows of block O)/d(plain states).
+	   npair < 0: not known.  pos[b * n + i] = the state of block b that belongs to the plain state i, or -1. */
+	const int *pair, *pos;
+	int npair;
 } rxLsodaLay;
 #endif
