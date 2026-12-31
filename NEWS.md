@@ -10,6 +10,14 @@
 
 ## Internal
 
+- `convertId_()` finds a repeated integer id with a hash rather than a
+  red-black tree, so numbering a data set's ids costs one hash lookup per
+  record.  The levels still follow the order the ids appear in.  The other
+  column types are unchanged, a double's NA included.
+
+- `etTrans()` leaves its output columns uninitialized rather than zero-filled.
+  The fill loop writes every row of each of them.
+
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
   and compared it against a freshly built string per model state; R interns a

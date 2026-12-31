@@ -3,6 +3,7 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADER
 #include <Rcpp.h>
+#include <unordered_set>
 #include "rxProtect.h"
 using namespace Rcpp;
 
@@ -20,6 +21,21 @@ inline SEXP sexp_unique( Rcpp::Vector< RTYPE > x ) {
     }
     seen.insert( value );
     return false;
+  });
+  x.erase( newEnd, x.end() );
+  return x;
+}
+
+// An integer compares normally, so a hash finds a repeat without ordering the
+// values.  The other types keep std::set: for a double, NaN's comparisons are
+// load-bearing (it is equivalent to its neighbour under std::less, where a hash
+// would make every NA its own value), and a string proxy has no hash.
+template <>
+inline SEXP sexp_unique<int, INTSXP>( Rcpp::Vector< INTSXP > x ) {
+  std::unordered_set< int > seen;
+  seen.reserve(64);
+  auto newEnd = std::remove_if( x.begin(), x.end(), [&seen]( const int value ) {
+    return !seen.insert( value ).second;
   });
   x.erase( newEnd, x.end() );
   return x;
