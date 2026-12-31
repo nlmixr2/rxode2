@@ -43,7 +43,7 @@ static int rxOdeintDenseSegment(DenseStepper &dense_stepper, System &sys,
       while (obs <= obs_last) {
         int raw = ind->ix[obs];
         double t_obs = ind->timeThread[raw];
-        if ((fwd && t_obs > t_cur + 1e-8) || (!fwd && t_obs < t_cur - 1e-8)) break;
+        if (fwd ? t_obs > t_cur : t_obs < t_cur) break;
         // around a pushed dose the outputs after the segment are left to the
         // next one (the last step overshoots xout) and those before it were
         // filled by the last one

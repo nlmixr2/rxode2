@@ -11751,6 +11751,7 @@ static void dopDenseSolout(long int nr, double xold, double x, double *y,
   rx_solving_options     *op  = dc->op;
   int solveid = dc->neq[1];
   int n = nptr[0];
+  double eps = 1e-8;
 
   // For delay differential equations, record this accepted step's dense
   // coefficients so delay() lookups can interpolate it later.  The very first
@@ -11769,7 +11770,7 @@ static void dopDenseSolout(long int nr, double xold, double x, double *y,
     int    raw   = ind->ix[idx];
     double t_obs = ind->timeThread[raw];
 
-    if (t_obs > x && !isSameTimeDop(t_obs, x)) break;  // beyond this DOP853 step
+    if (t_obs > x + eps) break;              // beyond this DOP853 step
 
     if (!isObs(getEvid(ind, raw))) {         // key events shouldn't appear here
       dc->obs_next++;
