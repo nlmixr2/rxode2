@@ -221,6 +221,7 @@ RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static void rxAdjCountStates(SEXP mv, int &nBase, int &nSens, int &nLin);
 static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
@@ -4967,6 +4968,7 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
+double rxHmaxUserG = 0.0;   // the hmax the user gave, 0 when it is taken from the data (ros4's step limit, ros4.cpp)
 // A computed hmax (hmax=NA or NULL) comes from the observation spacing, which
 // can be far smaller than the longest stretch a solve covers in one call (a
 // record gap or a steady-state interval); keep the cap from spending more than
@@ -5011,6 +5013,13 @@ static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
 // approiate data structure.
 // At the same time calculate hmax per individual as well
 // in the overall population.
+// remembers where the observation's own columns sit among the covariates (op->obsCov)
+static inline void rxNoteObsCov(rx_solving_options *op, const char *name, int len, int ncov) {
+  if (len == 2 && !strncmpci(name, "DV", 2)) op->obsCov[0] = ncov + 1;
+  if (len == 4 && !strncmpci(name, "CENS", 4)) op->obsCov[1] = ncov + 1;
+  if (len == 5 && !strncmpci(name, "LIMIT", 5)) op->obsCov[2] = ncov + 1;
+}
+
 static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxControl,
                                         const Nullable<CharacterVector> &specParams,
                                         const Nullable<List> &extraArgs,
@@ -5052,6 +5061,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    rxHmaxUserG = hmax0;
     DataFrame dataf = as<DataFrame>(ev1);
     CharacterVector dfNames = dataf.names();
     int dfN = dfNames.size();
@@ -5087,15 +5097,42 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     if (_globals.ginfPair != NULL) free(_globals.ginfPair);
     _globals.ginfPair = NULL;
     SEXP infPairS = Rf_getAttrib(ev1, Rf_install("rxInfPair"));
-    if (TYPEOF(infPairS) == INTSXP && Rf_length(infPairS) > 1) {
+    bool infPairRec = (TYPEOF(infPairS) == INTSXP && Rf_length(infPairS) > 1);
+    // etTrans() records a pairing only for the infusions the start/stop scans
+    // would pair wrongly, so without one those scans walk the subject's whole
+    // dose list for every infusion record (nlmixr2/rxode2#3115).
+    // rxFillInfusionPairs() writes the pairing they would reach for the rest,
+    // per subject below, so the table is kept for any fixed rate or duration
+    // infusion and not only for a recorded pairing.
+    // A model that pushes doses while solving (evid_(), bolus(), infuse(), ...)
+    // adds records after this runs, and the scans pair over the records as they
+    // stand then, so such a model keeps the scans and whatever etTrans()
+    // recorded (etTrans() declines its own work for these models the same way,
+    // src/etTran.cpp).
+    SEXP mvFlagsIP = rxSolveDat->mv[RxMv_flags];
+    bool infPairPush = (TYPEOF(mvFlagsIP) == INTSXP &&
+                        Rf_length(mvFlagsIP) > RxMvFlag_evid_ &&
+                        INTEGER(mvFlagsIP)[RxMvFlag_evid_] != 0);
+    bool infPairFix = false;
+    for (int k = infPairPush ? 0 : evid.size(); k--;) {
+      int e = _globals.gevid[k];
+      if (!isDose(e)) continue;
+      int wh, dCmt, wh100, whI, wh0;
+      getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
+      if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
+        infPairFix = true;
+        break;
+      }
+    }
+    if (infPairRec || infPairFix) {
       int nr = evid.size();
       _globals.ginfPair = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
       if (_globals.ginfPair == NULL){
         rxSolveFree();
         stop(_("can not allocate enough memory to load infusion pairing"));
       }
-      int *ip = INTEGER(infPairS);
-      for (int k = 0; k + 1 < Rf_length(infPairS); k += 2) {
+      int *ip = infPairRec ? INTEGER(infPairS) : NULL;
+      for (int k = 0; infPairRec && k + 1 < Rf_length(infPairS); k += 2) {
         int s0 = ip[k] - 1, e0 = ip[k+1] - 1;
         if (s0 < 0 || s0 >= nr) continue;
         if (ip[k+1] == 0) {
@@ -5242,6 +5279,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     // linear, midpoint, spline and pchip interpolate between values
     bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf >= 3;
     op->cmtCov = -1;   // covariate index of the CMT covariate; -1 = none (single endpoint)
+    op->obsCov[0] = op->obsCov[1] = op->obsCov[2] = 0;
     for (i = dfN; i--;){
       for (j = rx->npars; j--;){
         if (pars[j] == dfNames[i]){
@@ -5256,6 +5294,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (op->cmtCov < 0 && curDfN == 3 && !strncmpci(curDf, "CMT", 3)) {
             op->cmtCov = ncov;
           }
+          rxNoteObsCov(op, curDf, curDfN, ncov);
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
           // CMT selects the endpoint of each record, so it is never smoothed
           if (op->cmtCov == ncov &&
@@ -5508,6 +5547,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           ind->n_all_times      = groupNAll;
           ind->n_all_times_orig = groupNAll;
           ind->ndoses           = ndoses;
+          // every id of a homogeneous group shares the one record slice, so
+          // the pairing is written once for the group
+          if (!infPairPush && gid == 0) rxFillInfusionPairs(ind);
           ind->nevid2           = groupNevid2;
           ind->HMAX             = curHmax;
           // A homogeneous group is ONE translated subject, so the per-id
@@ -5625,6 +5667,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             // Finalize last solve.
             ind->n_all_times    = ndoses+nobs;
             ind->n_all_times_orig = ind->n_all_times;
+            if (!infPairPush) rxFillInfusionPairs(ind);
             if (rx->mixnum) rxSetIndMix(ind, nsub, mixUnif);
             if (ind->n_all_times > rx->maxAllTimes) rx->maxAllTimes= ind->n_all_times;
             ind->cov_ptr = &(_globals.gcov[curcovi]);
@@ -5738,6 +5781,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       // Finalize the prior individual
       ind->n_all_times    = ndoses+nobs;
       ind->n_all_times_orig = ind->n_all_times;
+      if (!infPairPush) rxFillInfusionPairs(ind);
       if (rx->mixnum) rxSetIndMix(ind, nsub, mixUnif);
       if (ind->n_all_times > rx->maxAllTimes) rx->maxAllTimes= ind->n_all_times;
       ind->cov_ptr = &(_globals.gcov[curcovi]);
@@ -6786,6 +6830,22 @@ int rxNTimeCopies_() {
 // to tell a live solve from a freed one.
 extern "C" int rxSolveIsSetup(void) { return _globals.alloc ? 1 : 0; }
 
+// op->linCmtOriginMask from a "which compartments have one of these properties" test.
+// Bit c: compartment c has a modeled f(), alag() or initial amount.  Bits
+// 8 + 4*c + kind (0 f(), 1 alag(), 2 rate(), 3 dur()): each modeled dose
+// parameter, one carried sensitivity of linCmtB(which1 = -16).
+template <class Test> static inline int rxLinCmtKindMask(Test has) {
+  const int kinds[4] = {2, 4, 8, 16};  // propF, propAlag, propRate, propDur
+  int mask = has(1 | 2 | 4) & ((1 << 8) - 1);
+  for (int k = 0; k < 4; ++k) {
+    const int one = has(kinds[k]);
+    for (int c = 0; c < RX_LINCMT_ORIGIN_MAX; ++c) {
+      if ((one & (1 << c)) != 0) mask |= 1 << (8 + 4*c + k);
+    }
+  }
+  return mask;
+}
+
 // rxLinCmtPropMask() from plain R API (no Rcpp conversion may throw from C)
 static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
   if (numLin <= 0 || Rf_length(mv) <= RxMv_stateProp) return 0;
@@ -6803,6 +6863,10 @@ static inline int rxPeerPropMask(SEXP mv, int linOffset, int numLin, int bits) {
 typedef struct {
   int neq, lin, sens, depot, carry;
 } rxPeerLayout;
+
+static inline int rxPeerOriginMask(SEXP mv, int linOffset, int numLin) {
+  return rxLinCmtKindMask([=](int bits) { return rxPeerPropMask(mv, linOffset, numLin, bits); });
+}
 
 static inline int rxPeerReadLayout(SEXP mv, rxPeerLayout *pl) {
   if (TYPEOF(mv) != VECSXP || Rf_length(mv) <= RxMv_flags) return 0;
@@ -6837,7 +6901,7 @@ static inline int rxPeerLinCmtMatches(SEXP mv, const rxPeerLayout *pl, int neq,
   int pOff = pl->neq - pl->lin - pl->sens - pl->carry;
   if (pOff != op->linOffset) return 0;
   return (rxPeerPropMask(mv, pOff, pl->lin, 4) == op->linCmtLagMask &&
-          rxPeerPropMask(mv, pOff, pl->lin, 1 | 2 | 4) == op->linCmtOriginMask) ? 1 : 0;
+          rxPeerOriginMask(mv, pOff, pl->lin) == op->linCmtOriginMask) ? 1 : 0;
 }
 
 // Can a peer model (its rxModelVars() `mv`) be integrated through ind_solve()
@@ -7802,7 +7866,7 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
 // (cmt(0), prop0, bit 1: linCmtB which1 = -11 reads it off the per-origin
 // decomposition) -- for op->linCmtOriginMask.
 static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
-  return rxLinCmtPropMask(mv, linOffset, numLin, 1 | 2 | 4);
+  return rxLinCmtKindMask([&](int bits) { return rxLinCmtPropMask(mv, linOffset, numLin, bits); });
 }
 
 // LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states
@@ -8490,7 +8554,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       int _why = 0;
       int _rc;
       if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
-        const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
+        int _nBase, _nSens, _nLin;
+        rxAdjCountStates(rxSolveDat->mv, _nBase, _nSens, _nLin);
+        const int _n = _nBase + _nSens;
         const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
@@ -10943,16 +11009,21 @@ bool rxSetSilentErr(int silent){
 #undef MV
 
 // ---- adjoint layout (rxSolve's setup; downstream pooled solves) ----
-// base and linCmt() carry states of a model (the rest are sensitivity states)
-static void rxAdjCountStates(CharacterVector &st, int &nBase, int &nCarry) {
-  nBase = 0; nCarry = 0;
-  for (int i = 0; i < st.size(); ++i) {
-    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) {
-      nCarry++;
-    } else if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) {
-      nBase++;
-    }
-  }
+// base and sensitivity states of a model's ODE system.  The state list ends with
+// the linCmt() block (nLin compartments and sensitivities, solved in closed
+// form and not swept), then the block's carry states
+static void rxAdjCountStates(SEXP mv, int &nBase, int &nSens, int &nLin) {
+  CharacterVector st = VECTOR_ELT(mv, RxMv_state);
+  int numLinSens, numLin, depotLin, nCarry = 0;
+  getLinInfo(mv, numLinSens, numLin, depotLin);
+  nLin = numLin + numLinSens;
+  for (int i = 0; i < st.size(); ++i)
+    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) nCarry++;
+  const int nOde = st.size() - nLin - nCarry;
+  nBase = 0;
+  for (int i = 0; i < nOde; ++i)
+    if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) nBase++;
+  nSens = nOde - nBase;
 }
 
 // lhs index of the first lhs of each block: fx, fp, df, jp, jy, DDE
@@ -11094,17 +11165,17 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
 // expansion or cannot run this one).
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
-  CharacterVector _adjSt = VECTOR_ELT(mv, RxMv_state);
   CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);
   for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = -1;
   lay[0] = 0; lay[14] = method;
-  int _nBase, _nCarry, _off[11];
-  rxAdjCountStates(_adjSt, _nBase, _nCarry);
+  int _nBase, _nSens, _nLin, _off[11];
+  rxAdjCountStates(mv, _nBase, _nSens, _nLin);
   rxAdjBlockOffsets(_adjLhs, _off);
-  const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
   const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
-  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
+  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) {
+    return rxAdjNoExpansion(method, _nSens, _nBase + _nLin, why);
+  }
   const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;

@@ -1628,6 +1628,60 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
+// a covariate a dose parameter can read: not DV, CENS, LIMIT or CMT (the endpoint selector: on the row where a
+// lagged dose acts it names an observation's compartment)
+static inline bool rxCovOfDose(const rx_solving_options *op, int k) {
+  return op->par_cov[k] && k != op->cmtCov && std::find(op->obsCov, op->obsCov + 3, k + 1) == op->obsCov + 3;
+}
+
+// Does the dosing record at sorted position at read a covariate that differs from
+// its record's own on the output row where the dose acts?  A lagged dose's row
+// reads them at the landing, and doses at one time may share a read.  rxode2lincmt
+// takes d parameter / d eta of a dose from that row (slot 153).  DV, CENS and LIMIT
+// are an observation's columns: no dose parameter reads them.
+extern "C" int rxode2LinCmtDoseCovMoves(rx_solving_options_ind *ind, int at) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (!op->do_par_cov) return 0;
+  const int oIdx = ind->idx, oRec = ind->recCovPos;
+  const double t = ind->timeThread[ind->ix[at]];
+  std::vector<double> was, row;
+  for (int k = 0; k < op->ncov; ++k)
+    if (op->par_cov[k]) was.push_back(ind->par_ptr[op->par_cov[k] - 1]);
+  ind->idx = at;
+  int moves = 0;
+  for (int own = 0; own < 2; ++own) {
+    ind->recCovPos = own ? at + 1 : 0;
+    _update_par_ptr(t, ind->id, rx, at, NULL, INT_MAX);
+    for (int k = 0, j = 0; k < op->ncov; ++k) {
+      if (!rxCovOfDose(op, k)) continue;
+      const double v = ind->par_ptr[op->par_cov[k] - 1];
+      if (!own) row.push_back(v);
+      else { const double r = row[j++]; if (!isSameTimeOp(v, r)) moves = 1; }  // a macro: no ++ in it
+    }
+  }
+  for (int k = 0, j = 0; k < op->ncov; ++k)
+    if (op->par_cov[k]) ind->par_ptr[op->par_cov[k] - 1] = was[j++];
+  ind->cacheME = 0;
+  ind->idx = oIdx;
+  ind->recCovPos = oRec;
+  return moves;
+}
+
+// The covariates an interval is solved with, for rxode2lincmt, which takes that record's derivatives there (slot
+// 155): 1 those of the record before it (locf), 0 of the record at its end (nocb), 2 of neither (linear, midpoint, the
+// smooth ones, or covariates that differ in it)
+extern "C" int rxode2LinCmtLocf(rx_solving_options *op) {
+  int all = -1;
+  for (int k = 0; k < op->ncov; ++k) {
+    const int own = op->par_cov_interp == NULL ? -1 : op->par_cov_interp[k];
+    const int how = own == -1 ? op->is_locf : own;
+    if ((how != 1 && how != 2) || (all != -1 && all != how)) return 2;
+    all = how;
+  }
+  return all == 1 || (all == -1 && op->is_locf == 1);
+}
+
 extern "C" int rxNDydtForceG;
 // _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
 // covariates at the dose record it repeats (see getLag()).  For the alag() inside
