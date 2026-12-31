@@ -1031,6 +1031,9 @@
 
 ### Plotting
 
+- The adjoint expansion of a model with `w <- lag0(wt)` (or `lag()`, `diff0()`) read by `d/dt()` no longer
+  stops with "parameters required: w".
+
 - `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
   was drawn over the wrong interval (#3188).
 
