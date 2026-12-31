@@ -254,20 +254,24 @@ static int scUnary(scParT *P) {
   return r;
 }
 
+// The binary operators of a generated line; a two-character one comes before
+// the one it starts with, and ++, -- and -> (prec 0) end the expression.
+typedef struct {
+  const char *op;
+  int prec;
+} scBinOpT;
+static const scBinOpT scBinOps[] = {
+    {"++", 0}, {"--", 0}, {"->", 0}, {"<=", 4}, {">=", 4}, {"==", 3}, {"!=", 3}, {"&&", 2}, {"||", 1},
+    {"*", 6},  {"/", 6},  {"%", 6},  {"+", 5},  {"-", 5},  {"<", 4},  {">", 4},  {NULL, 0}};
+
 // Precedence of the binary operator at the position (0: none), and its length.
 static inline int scBinPrec(scParT *P, int *len) {
-  int c = scPeek(P), d = c ? P->s[P->p + 1] : 0;
   *len = 1;
-  if (c == '*' || c == '/' || c == '%') return 6;
-  if (c == '+' || c == '-') return (d == c || d == '>') ? 0 : 5;
-  if (c == '<' || c == '>') {
-    *len = (d == '=') ? 2 : 1;
-    return 4;
+  if (!scPeek(P)) return 0;
+  for (const scBinOpT *o = scBinOps; o->op != NULL; ++o) {
+    *len = (int)strlen(o->op);
+    if (!strncmp(P->s + P->p, o->op, *len)) return o->prec;
   }
-  *len = 2;
-  if ((c == '=' || c == '!') && d == '=') return 3;
-  if (c == '&' && d == '&') return 2;
-  if (c == '|' && d == '|') return 1;
   return 0;
 }
 
@@ -314,17 +318,23 @@ static int scTernary(scParT *P) {
   return c;
 }
 
+// Position of the = of the assignment a line starts with, or -1.
+static inline int scAssignAt(const char *s) {
+  int d = 0, p = 0;
+  for (; s[p] && (s[p] != '=' || d != 0); ++p) {
+    if (strchr("\";{", s[p])) return -1;
+    if (strchr("([", s[p])) d++;
+    if (strchr(")]", s[p])) d--;
+  }
+  return (s[p] == '=' && s[p + 1] != '=') ? p : -1;
+}
+
 // Parse the right-hand side of the one assignment of a line: its node, or -1.
 static inline int scParseLine(scParT *P, const char *s) {
   P->s = s;
   P->p = P->bad = P->depth = P->n = 0;
-  int d = 0, p = 0;
-  for (; s[p] && !(s[p] == '=' && d == 0); ++p) {
-    if (s[p] == '"' || s[p] == ';' || s[p] == '{') return -1;
-    if (s[p] == '(' || s[p] == '[') d++;
-    if (s[p] == ')' || s[p] == ']') d--;
-  }
-  if (s[p] != '=' || s[p + 1] == '=') return -1;
+  int p = scAssignAt(s);
+  if (p < 0) return -1;
   P->p = p + 1;
   int r = scTernary(P);
   if (P->bad || scPeek(P) != ';') return -1;
