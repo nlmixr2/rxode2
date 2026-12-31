@@ -1444,7 +1444,8 @@
     .sub <- .grps[[.iSub]]
     .id <- if (is.null(.idCol)) NULL else .sub[[.idCol]][1L]
     .t0 <- min(.sub$time, na.rm = TRUE)
-    .dose <- .sub[!is.na(.sub$evid) & .sub$evid != 0, , drop = FALSE]
+    # boluses only: an infusion leaves the coupled state continuous
+    .dose <- .sub[.rxDelaySensJumpBolus(.sub), , drop = FALSE]
     for (.e in map$entries) {
       ## initial-history breaking point: bolus of amount f_j(IC) at t0
       .ha <- .e$histAmt
