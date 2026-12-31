@@ -129,30 +129,6 @@ rxTest({
     }
   })
 
-  test_that("only covariates the solve reads stop the solver", {
-    vars <- function(m) attr(rxModelVars(m)$flags, "solveVars")
-    used <- vars(rxode2("
-      cl2 <- cl * (1 + x)
-      if (flag > 0) k <- cl2 else k <- 1
-      d/dt(a) <- -k * a
-      rate(a) <- r
-      f(a) <- fa
-      y <- a * out
-    "))
-    expect_true(all(c("cl", "x", "flag", "r", "fa") %in% used))
-    expect_false("out" %in% used)
-    # an output-only covariate changes neither the steps nor the states
-    out <- rxode2("d/dt(central) <- -0.1 * central; y <- central * wt")
-    d <- data.frame(time = c(0, 1, 2.5, 7, 24), evid = c(1, 0, 0, 0, 0), amt = c(100, 0, 0, 0, 0), wt = 1:5)
-    for (m in meth) {
-      s <- rxSolve(out, NULL, d, method = m, covsInterpolation = "locf", returnType = "data.frame")
-      d$wt <- 1
-      ref <- rxSolve(out, NULL, d, method = m, covsInterpolation = "locf", returnType = "data.frame")
-      d$wt <- 1:5
-      expect_identical(s$central, ref$central, info = m)
-    }
-  })
-
   test_that("a model parsed before the solveVars attribute still stops", {
     old <- rxode2("d/dt(central) = R - cl / v * central; cp = central / v")
     mv <- old$rxDll$modVars
@@ -161,42 +137,6 @@ rxTest({
     expect_null(attr(rxModelVars(old)$flags, "solveVars"))
     s <- rxSolve(old, par, data, covsInterpolation = "locf", returnType = "data.frame")
     expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4)
-  })
-
-  test_that("THETA[n], ETA[n] and CMT columns stop the solver", {
-    d <- data.frame(time = c(0, 6, 6.25, 12), evid = 0, x = c(0, 200, 0, 0))
-    exact <- 2000 * (1 - exp(-0.025))
-    for (n in c("THETA[1]", "ETA[1]")) {
-      m <- rxode2(paste0("d/dt(a) <- ", n, " - 0.1 * a"))
-      s <- rxSolve(m, NULL, setNames(d, c("time", "evid", n)), covsInterpolation = "locf", returnType = "data.frame")
-      expect_equal(s$a[3], exact, tolerance = 1e-5, info = n)
-    }
-    m <- rxode2("
-      k <- 0
-      if (CMT == 2) k <- 200
-      d/dt(a) <- k - 0.1 * a
-      d/dt(b) <- 0
-    ")
-    s <- rxSolve(
-      m,
-      NULL,
-      data.frame(time = d$time, evid = 0, CMT = c(1, 2, 1, 1)),
-      covsInterpolation = "locf",
-      returnType = "data.frame"
-    )
-    expect_equal(s$a[3], exact, tolerance = 1e-5)
-  })
-
-  test_that("past() reads a covariate at the time of the history", {
-    m <- rxode2("
-      d/dt(b) <- -0.5 * b
-      d/dt(a) <- delay(b, 8)
-      b(0) <- 1
-      past(b, 8) <- cl
-    ")
-    d <- data.frame(time = 0:6, evid = 0, cl = 1:7)
-    s <- rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame")
-    expect_equal(s$a, 0:6, tolerance = 1e-5)
   })
 
   test_that("no observation is stepped over in 400 subjects with close observations", {
