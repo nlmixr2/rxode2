@@ -166,3 +166,10 @@ test_that("one-step adjoint: companion-only text, small blocks", {
     c(1L, 1L)
   )
 })
+
+test_that("the Jacobian lines of an adjoint expansion are the whole Jacobian", {
+  skip_on_cran()
+  # its sensitivity states have d/dt() = 0: not the plain states' part of a forward-sensitivity model's
+  .x <- .rxAdjointExpand("d/dt(a) <- -exp(lk)*a\nd/dt(b) <- exp(lk)*a - b*b", calcSens = "lk", stiff = TRUE)
+  expect_equal(rxModelVars(.x$text)$trans[["jac"]], "fulluser")
+})

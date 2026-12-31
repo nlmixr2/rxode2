@@ -39,7 +39,7 @@ src/rk4s.cpp,31
 src/rxCseIndex.h,1
 src/rxCseRun.h,13
 src/rxCseSel.h,1
-src/rxData.cpp,40
+src/rxData.cpp,39
 src/rxMemAvail.h,1
 src/rxMemoryComponents.cpp,2
 src/rxSerialize.cpp,11
