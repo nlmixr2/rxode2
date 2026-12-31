@@ -113,6 +113,7 @@
       names(.adj),
       names(.spl),
       names(.ros4),
+      names(rxMemorySensBlkComponents_(2L, 1L, 1L)),
       names(.tape),
       names(.cross),
       names(rxMemoryTteComponents_(1L, 1L, 1)),
