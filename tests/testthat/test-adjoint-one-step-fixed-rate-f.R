@@ -1,14 +1,9 @@
-# One-step adjoint with .rxOneStepCtl() on: a modeled bioavailability on a fixed-rate infusion, companion-only text
+# One-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text
 # against the dense text.
-test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text against the dense text (option on)", {
+test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion, companion-only text against the dense text", {
   skip_on_cran()
-  skip_if_not(exists(".rxOneStepCtl"))
   .old <- options(rxode2.useLinCmt = FALSE)
-  .ctl0 <- .rxOneStepCtl(1L)
-  on.exit({
-    .rxOneStepCtl(.ctl0)
-    options(.old)
-  })
+  on.exit(options(.old))
   .sn <- function(s, e) sprintf("rx_as_%s_%s", s, e)
   .st <- c("depot", "central", "eff")
   .et <- c("etaka", "etacl")
@@ -34,7 +29,7 @@ test_that("one-step adjoint: a modeled bioavailability on a fixed-rate infusion,
     }
   }
   .txt <- paste(.lines, collapse = "\n")
-  .cs <- c(.et, "fd")
+  .cs <- c("fd", .et) # (the etas of the tangents last)
   .p <- c(tka = 0.1, tcl = 1, tv = 3, tke = -0.9, fd = 0.8, etaka = 0.1, etacl = -0.05)
   .obs <- c(0.5, 1, 2, 4, 8, 12, 24)
   .ev <- do.call(

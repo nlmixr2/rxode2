@@ -35,6 +35,13 @@ rxTest({
 
   .groups <- c("nmtest", "datasets", "grid", "batch", "harvest")
 
+  ## the stored output of these is the error "compartment cannot be turned off"; an rxode2lincmt that holds the
+  ## amount of an off compartment translates them
+  .linOff <- character(0)
+  if (.rxLinCmtHoldsOff()) {
+    .linOff <- paste0("grid/lin1/negcmt.", c("ss0", "ss1", "ss1/ssAtDoseF", "ss1/dropSsF"))
+  }
+
   for (.group in .groups) {
     test_that(paste0("etTrans golden output is unchanged: ", .group), {
       .cases <- .etTransGoldenCorpus(.group)
@@ -64,7 +71,7 @@ rxTest({
         forderForceBase(.forceBase)
         .got <- .run()
         expect_identical(names(.got), names(.want))
-        for (.id in names(.want)) {
+        for (.id in setdiff(names(.want), .linOff)) {
           expect_identical(.got[[.id]], .want[[.id]], label = .id)
         }
       }
