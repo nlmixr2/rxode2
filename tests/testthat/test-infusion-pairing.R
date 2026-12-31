@@ -208,8 +208,10 @@ rxTest({
     )
     .s <- rxSolve(.m, c(), .d, addDosing = TRUE, subsetNonmem = FALSE)
     expect_equal(.s$time, c(0, 21.8, 23.8, 24.5, 45))
-    expect_equal(.s$amt, c(NA, 100, 0, -50, NA))
-    expect_equal(.s$dur, c(NA, 2, 0, NA, NA))
+    # what main reports since #3064 took a dose row's amount from the record
+    # rather than from a running count; an unpaired build reports the same.
+    expect_equal(.s$amt, c(NA, 100, NA, 50, NA))
+    expect_equal(.s$dur, c(NA, 2, NA, NA, NA))
   })
 
   test_that("a subject with more than 32 distinct rates still pairs correctly", {
@@ -243,8 +245,8 @@ rxTest({
 
   test_that("a pushed infusion reports what it reported before", {
     # a model that pushes doses is left to the scans, so every reported
-    # column keeps its value, the negative duration of the data infusion
-    # at t = 1 included -- this branch deliberately does not change it.
+    # column keeps the value an unpaired build gives it -- this branch
+    # deliberately does not change any of them.
     .m <- rxode2({
       d/dt(central) <- 0
       cp <- central
@@ -254,7 +256,10 @@ rxTest({
     })
     .ev <- et(amt = 100, dur = 2, time = 1, cmt = "central") |> et(c(0, 6))
     .s <- rxSolve(.m, .ev, addDosing = TRUE, subsetNonmem = FALSE)
-    expect_equal(.s$dur, c(NA, 3, NA, -0.5, NA, 0, NA, NA))
-    expect_equal(.s$amt, c(NA, 150, NA, -25, NA, 0, NA, NA))
+    # as above, each row reports its own record's dose since #3064: the pushed
+    # 25 where the running count gave the data dose.  An unpaired build reports
+    # the same, which is what this guards.
+    expect_equal(.s$dur, c(NA, 0.5, NA, 2, 0.5, NA, NA, NA))
+    expect_equal(.s$amt, c(NA, 25, NA, 100, 25, NA, NA, NA))
   })
 })
