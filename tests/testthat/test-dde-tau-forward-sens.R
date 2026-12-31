@@ -124,7 +124,7 @@ rxTest({
     .txt <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b"
     .p <- c(k = 0.5, kb = 0.3, tau = 1.2)
     .tt <- c(0.3, 0.7, 1.4, 2.3, 3.1, 4.4, 5.5, 6.6, 8.3, 9.1, 10.5, 13.4)
-    .chk <- function(label, txt, ev, p, ..., sens = names(p)) {
+    .chk <- function(label, txt, ev, p, ..., sens = names(p), rows = TRUE) {
       .m0 <- rxode2(txt)
       .g <- function(d) {
         p["tau"] <- p["tau"] + d
@@ -132,7 +132,8 @@ rxTest({
       }
       .fd <- (.g(1e-4) - .g(-1e-4)) / 2e-4
       .s <- as.data.frame(rxSolve(rxode2(txt, calcSens = sens), ev, params = p, atol = 1e-10, rtol = 1e-10, ...))
-      expect_lt(max(abs(.s$rx__sens_b_BY_tau__ - .fd)) / max(abs(.fd)), 1e-5, label = label)
+      .d <- .s$rx__sens_b_BY_tau__ - .fd
+      expect_lt(max(abs(.d[rows])) / max(abs(.fd)), 1e-5, label = label)
     }
     # t0 + tau - t0 is not a multiple of ii in floating point
     .pii <- c(k = 0.5, kb = 0.3, tau = 1.3)
@@ -153,6 +154,42 @@ rxTest({
     .ev <- et(amt = 10, cmt = "a", time = 1, ss = 2, ii = 4, addl = 2) |> et(.tt)
     .chk("ss = 2 addlDropSs = FALSE", .txt, .ev, .p, addlDropSs = FALSE)
     .chk("ss = 2 addlDropSs = TRUE", .txt, .ev, .p, addlDropSs = TRUE)
+    # a short delay at a late time, a lag far past ii whose jump lands on the dose
+    .short <- base::replace(.p, "tau", 0.05)
+    .chk("short tau at t0 = 100", .txt, et(amt = 10, cmt = "a", time = 100, ss = 1, ii = 4) |> et(100 + .tt), .short)
+    .lag <- paste0(.txt, "\nalag(a) <- 1000.7")
+    .ev <- et(amt = 10, cmt = "a", ss = 1, ii = 1) |> et(c(0.1, 0.5, 0.9))
+    .chk("alag past ii, jump on the dose", .lag, .ev, base::replace(.p, "tau", 0.3))
+    .chk("alag past ii", paste0(.txt, "\nalag(a) <- 9.5"), .ss() |> et(.tt), .p)
+    # delay() longer than ii, one steady-state dose: no jump has arrived yet
+    .chk(
+      "minSS = maxSS = 1, tau > ii",
+      .txt,
+      .ss() |> et(.tt),
+      base::replace(.p, "tau", 5.3),
+      minSS = 1,
+      maxSS = 1,
+      rows = 1:2
+    )
+    # a reset before the first repeat cancels the repeats
+    .jm <- list(list(stateJ = "a", sensCmt = "s"))
+    .ev <- .ss(addl = 2) |> et(time = 2, evid = 3)
+    expect_equal(sum(.rxDelaySensJumpEvents(.jm, c("a", "b", "s"), .ev)$cmt %in% "s"), 0L)
+    expect_equal(sum(.rxDelaySensJumpEvents(.jm, c("a", "b", "s"), .ev, TRUE, FALSE)$cmt %in% "s"), 1L)
+    # ss without ii is a plain dose
+    .ev <- suppressWarnings(as.data.frame(.ss() |> et(.tt)))
+    .ev$ii <- 0
+    suppressWarnings(.chk("ss without ii", .txt, .ev, .p))
+    # two delays of one state, with and without f()
+    .txt2 <- "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b\nd/dt(c) <- k*delay(a, tau2) - kb*c + 0.1*b\nf(a) <- 0.6"
+    .chk("two delays, f()", .txt2, .ss() |> et(.tt), c(.p, tau2 = 9), sens = c("tau", "tau2"))
+    # a huge delay pushes no jump past the last record
+    .s <- as.data.frame(rxSolve(
+      rxode2(.txt, calcSens = "tau"),
+      .ss() |> et(.tt),
+      params = base::replace(.p, "tau", 1e9)
+    ))
+    expect_true(all(is.finite(.s$rx__sens_b_BY_tau__)))
     # subjects of one parallel solve keep their own jumps
     .m <- rxode2(.txt, calcSens = names(.p))
     .tau <- c(1.2, 5.3, 4, 2.7)

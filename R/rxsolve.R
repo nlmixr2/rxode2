@@ -4850,7 +4850,13 @@ rxSolve.default <- function(
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
             events <- tryCatch(
-              .rxDelaySensJumpEvents(.map$jumpMap, .map$st, events, !identical(.ctl$addlDropSs, FALSE)),
+              .rxDelaySensJumpEvents(
+                .map$jumpMap,
+                .map$st,
+                events,
+                !identical(.ctl$addlDropSs, FALSE),
+                !identical(.ctl$resetCancelsPending, FALSE)
+              ),
               error = function(e) events
             )
             # an ss bolus's jumps are applied in its steady-state cycles (#2403)

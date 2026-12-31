@@ -767,6 +767,8 @@
 #' @param jumpMap the jump map from `.rxDelaySensJumpMap()` (`$jumpMap`).
 #' @param addlDropSs as in [rxSolve()]: the `addl` repeats of a steady-state
 #'   dose are plain doses.
+#' @param resetCancelsPending as in [rxSolve()]: a reset cancels the `addl`
+#'   repeats after it.
 #' @param st ODE state names (`$st` from `.rxDelaySensJumpMap()`), for numeric-cmt
 #'   resolution.
 #' @return `.rxDelaySensJumpMap()`: list with `alagf`, `jumpMap`, and `st`, or
@@ -903,7 +905,7 @@
 #' @rdname dot-rxDelaySensJumpMap
 #' @export
 #' @keywords internal
-.rxDelaySensJumpEvents <- function(jumpMap, st, events, addlDropSs = TRUE) {
+.rxDelaySensJumpEvents <- function(jumpMap, st, events, addlDropSs = TRUE, resetCancelsPending = TRUE) {
   if (is.null(jumpMap) || length(jumpMap) == 0L || isTRUE(attr(st, "doseHistory"))) {
     return(events)
   }
@@ -972,9 +974,20 @@
   # addlDropSs = FALSE they are steady-state doses too)
   .ss <- .num("ss", 0)
   .ss[is.na(.ss)] <- 0
-  .ssBolus <- .ss > 0
+  .ii <- .num("ii", 0)
+  .ii[is.na(.ii)] <- 0
+  .rate <- .num("rate", 0)
+  .dur <- .num("dur", 0)
+  .ssBolus <- .ss %in% 1:3 & .ii > 0 & (is.na(.rate) | .rate == 0) & (is.na(.dur) | .dur == 0)
   .addl <- .num("addl", 0)
   .addl[is.na(.addl)] <- 0
+  .time <- .num("time", 0)
+  .id <- if (is.null(.nm("id"))) rep(1L, nrow(.ev)) else .ev[[.nm("id")]]
+  # a reset before the first repeat cancels the repeats
+  .canceled <- function(r) {
+    resetCancelsPending &&
+      isTRUE(any(.evid %in% 3:4 & .id == .id[r] & .time > .time[r] & .time <= .time[r] + .ii[r]))
+  }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
@@ -984,10 +997,12 @@
       .row <- .ev[.r, , drop = FALSE]
       .row[[.cmtCol]] <- .jm$sensCmt
       if (.ssBolus[.r]) {
-        if (.addl[.r] < 1 || !addlDropSs) {
+        if (.addl[.r] < 1 || !addlDropSs || !(.evid[.r] %in% c(1, 4, NA)) || .canceled(.r)) {
           next
         }
-        .row[[.nm("time")]] <- .row[[.nm("time")]] + .num("ii", 0)[.r]
+        .t <- .time[.r] + .ii[.r]
+        attributes(.t) <- attributes(.row[[.nm("time")]]) # units
+        .row[[.nm("time")]] <- .t
         .row[[.nm("addl")]] <- .addl[.r] - 1
       }
       # a plain bolus: a mirrored reset (evid 4) or steady state (ss) record

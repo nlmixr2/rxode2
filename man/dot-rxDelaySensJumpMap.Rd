@@ -9,7 +9,7 @@
 \usage{
 .rxDelaySensJumpMap(model, calcSens)
 
-.rxDelaySensJumpEvents(jumpMap, st, events, addlDropSs = TRUE)
+.rxDelaySensJumpEvents(jumpMap, st, events, addlDropSs = TRUE, resetCancelsPending = TRUE)
 
 .rxDelaySensJump(model, calcSens, events)
 
@@ -33,6 +33,9 @@ if already computed, else it is derived).}
 
 \item{addlDropSs}{as in \code{\link[=rxSolve]{rxSolve()}}: the \code{addl} repeats of a steady-state
 dose are plain doses.}
+
+\item{resetCancelsPending}{as in \code{\link[=rxSolve]{rxSolve()}}: a reset cancels the \code{addl}
+repeats after it.}
 }
 \value{
 \code{.rxDelaySensJumpMap()}: list with \code{alagf}, \code{jumpMap}, and \code{st}, or
