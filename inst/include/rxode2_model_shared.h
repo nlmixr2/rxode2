@@ -87,12 +87,19 @@ static inline double Rx_pow_di_inl(double x, int n) {
   if (__builtin_constant_p(n) && n != 0 && n >= -4 && n <= 4 && __builtin_isfinite(x)) return Rx_pow_di_small(x, n);
   return R_pow_di(x, n);
 }
-static inline double Rx_pow_(double a, double b, rx_solve *rx) {
-#ifndef _WIN32
-  // a positive finite base and a fractional exponent: R_pow() returns pow() there, and no option changes it, so skip
-  // the call into libR (on Windows R_pow() may use powl())
-  if (a > 0.0 && a <= DBL_MAX && b > -16.0 && b < 16.0 && b != (double)(int)b) return pow(a, b);
+// A positive finite base and a fractional exponent: R_pow() returns pow() there and no option changes it, so the call
+// into libR can be skipped (not on Windows, where R_pow() may use powl())
+static inline int Rx_pow_is_libm(double a, double b) {
+#ifdef _WIN32
+  (void)a;
+  (void)b;
+  return 0;
+#else
+  return a > 0.0 && a <= DBL_MAX && b > -16.0 && b < 16.0 && b != (double)(int)b;
 #endif
+}
+static inline double Rx_pow_(double a, double b, rx_solve *rx) {
+  if (Rx_pow_is_libm(a, b)) return pow(a, b);
   double a0 = a;
   if (rx->safePow) {
     if (b < 0 && a == 0.0) {
