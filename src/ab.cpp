@@ -204,9 +204,12 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
   }
 
   // discrete-adjoint: close the call record (start/end time, order, step range, end y).
-  if (abAdjActive && abAdjSteps.size() > _abCallBegin) {
+  // It ends at the record time xout, which the accumulated t reaches within fp_tol.  An
+  // interval within fp_tol takes no step but is still a call, so the backward sweep keeps
+  // the events at its two ends apart, as the forward solve did.
+  if (abAdjActive) {
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
-    _c.order = order; _c.t0 = xp; _c.t1 = t;
+    _c.order = order; _c.t0 = xp; _c.t1 = xout;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
     _c.inf = std::vector<double>(ind->InfusionRate, ind->InfusionRate + op->neq);
     if (abAdjCx != NULL) {                           // no record falls inside a call

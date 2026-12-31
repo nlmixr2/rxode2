@@ -6456,6 +6456,13 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
 
 ### Sensitivities
 
+- `method = "abs"` no longer merges distinct event times closer together than
+  1e-9 in its adjoint backward sweep, which applied their jumps out of order;
+  the sweep now groups the events at one time as the forward solve does
+  (2 ulp).  `abs` takes no step across an interval within its own step
+  tolerance (about `1.5e-11 * |t|` at the default `maxsteps`), and now records
+  that interval anyway, so the events at its two ends stay apart there too.
+
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
   after a steady-state dose: the Jacobian columns nobody requested were
