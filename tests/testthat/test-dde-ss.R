@@ -118,7 +118,7 @@ rxTest({
     }
     # the dose arrives at t = 6
     .ev <- et(amt = 100, cmt = "depot", ss = 1, ii = 24) |> et(c(1, 6 - 5e-9, 6.5, 7, 12, 24))
-    for (.meth in c("ros4", "dop5", "bs")) {
+    for (.meth in c("dop853", "ros4", "dop5", "bs")) {
       .s <- withr::with_seed(42, rxSolve(.f(), .ev, method = .meth, returnType = "data.frame"))
       expect_lt(.s$depot[2], 1e-3, label = paste(.meth, "just before the dose"))
       expect_equal(.s$depot[3], 100 * exp(-1.2 * 0.5), tolerance = 1e-4, info = .meth)
