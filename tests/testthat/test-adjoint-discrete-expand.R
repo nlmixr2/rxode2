@@ -174,7 +174,7 @@ rxTest({
     # in a one-armed if() leaves an unnamed NA; neither changes a solve
     ini = "ini",
     # the expansion supplies its own Jacobian, and only for the stiff methods
-    ignored = c("trans", "md5", "model", "version", "timeId", "dfdy")
+    ignored = c("trans", "md5", "model", "version", "timeId", "dfdy", "readFirst")
   )
 
   test_that("every rxModelVars() field of the original model survives the adjoint expansion", {

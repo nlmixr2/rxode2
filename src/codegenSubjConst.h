@@ -280,9 +280,64 @@ static inline void scCgLine(int i, int show_ode) {
   scCgLineOpen(i, show_ode);
 }
 
-// Where the key lines may be cut apart (a function that is cut gets a block break there)
-static inline void scCgNoteBreak(cslVec *brk, int u) {
-  if (u % 128 == 127) cslVecPush(brk, sbOut.o);
+// Open a static int table of _rxSubjConst(); the caller writes the entries and closes it.
+static inline void scCgTabOpen(const char *name) {
+  sAppend(&sbOut, "  static const int %s[] = {", name);
+}
+
+// The tables of _rxSubjConst(): each key's _PP index (_kPar), each candidate
+// unit's number of keys (_uN) and the units' keys one after another (_uKey).
+static inline void scCgWriteTabs(void) {
+  scCgTabOpen("_kPar");
+  for (int j = 0; j < _scNKey; ++j) sAppend(&sbOut, "%d,", _scKeyPar[j]);
+  sAppend(&sbOut, "0};\n");
+  scCgTabOpen("_uN");
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] >= 0) sAppend(&sbOut, "%d,", scInfo.uLeafN[u]);
+  }
+  sAppend(&sbOut, "0};\n");
+  scCgTabOpen("_uKey");
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] < 0) continue;
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
+      sAppend(&sbOut, "%d,", _scKeyOf[scInfo.leafPar[scInfo.uLeaf0[u] + j]]);
+    }
+  }
+  sAppend(&sbOut, "0};\n");
+}
+
+// The keys' kinds and values and, per candidate unit, its ok flag and whether
+// this call refills it (_rf).  Loops over tables: written out per unit, the
+// tests were most of the C compile of a model with many units.
+//
+// Each leaf parameter's kind for this solve (rx->subjConstParKind): a
+// step-interpolated time-varying covariate (locf, nocb, midpoint) is a key
+// compared per call; one that changes at every call (smooth covariate,
+// residual variable) makes the units that read it per-call ones.  With
+// rxode2.subjConstCovKey = FALSE a step covariate counts as per call too.
+static inline void scCgWriteMarks(void) {
+  scCgWriteTabs();
+  sAppend(&sbOut, "  int _nKey = 0, _all = 1;\n"
+          "  char _rfB[%d];\n"
+          "  const int *_pk = _solveData->subjConstParKind;\n"
+          "  for (int _j = 0; _j < %d; ++_j) {\n"
+          "    if (_ch == NULL) {\n"
+          "      int _kind = (_pk == NULL) ? 2 : _pk[_kPar[_j]];\n%s"
+          "      _sc[%d + _j] = (_kind == 1) ? 1.0 : (_kind == 2) ? -1.0 : 0.0;\n"
+          "      if (_kind == 1) _nKey++;\n    }\n"
+          "    // the key values: all of them on a full fill, the changed ones otherwise\n"
+          "    if (_ch == NULL || _ch[_j]) _sc[_j] = _PP[_kPar[_j]];\n  }\n",
+          _scNCand, _scNKey,
+          scCovKeyEnabled() ? "" : "      if (_kind == 1) _kind = 2;\n", _scNKey);
+  sAppend(&sbOut, "  for (int _u = 0, _d = 0; _u < %d; ++_u) {\n"
+          "    int _ok = 1, _new = (_ch == NULL);\n"
+          "    for (int _e = _d + _uN[_u]; _d < _e; ++_d) {\n"
+          "      _ok &= (_sc[%d + _uKey[_d]] >= 0.0);\n"
+          "      if (_ch != NULL) _new |= _ch[_uKey[_d]];\n    }\n"
+          "    _sc[%d + _u] = _ok ? 1.0 : 0.0;\n"
+          "    _all &= _ok;\n"
+          "    _rfB[_u] = (char)(_ok && _new);\n  }\n",
+          _scNCand, _scNKey, 2 * _scNKey);
 }
 
 // _rxSubjConst(): fill the subject's slice.
@@ -290,7 +345,6 @@ static inline void scCgWriteFn(void) {
   if (!_scOn) return;
   _ckFnAt = sbOut.o;
   _ckBodyAt = _ckEnd = -1;
-  cslVec brk = {NULL, 0, 0};  // where the key lines may be cut (for ckApply)
   sAppend(&sbOut, "// subject-level model lines (#1726)\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch) {\n"
           "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0.0;\n  (void)t;\n"
@@ -311,46 +365,14 @@ static inline void scCgWriteFn(void) {
   prnt_vars(print_lastLhsValue, 0, "", "\n", 12);
   prnt_vars(print_populateParameters, 1, "", "\n", ode_subjConst);
   _cgUse = NULL;
-  // Each leaf parameter's kind for this solve (rx->subjConstParKind): a
-  // step-interpolated time-varying covariate (locf, nocb, midpoint) is a key
-  // compared per call; one that changes at every call (smooth covariate,
-  // residual variable) makes the units that read it per-call ones.  With
-  // rxode2.subjConstCovKey = FALSE a step covariate counts as per call too.
-  sAppend(&sbOut, "  int _nKey = 0, _all = 1, _kind;\n  (void)_kind;\n  (void)_nKey;\n"
-          "  const int *_pk = _solveData->subjConstParKind;\n"
-          "  if (_ch == NULL) {\n");
-  _ckBodyAt = sbOut.o - (int)strlen("  if (_ch == NULL) {\n");
-  for (int j = 0; j < _scNKey; ++j) {
-    sAppend(&sbOut, "    _kind = (_pk == NULL) ? 2 : _pk[%d];\n", _scKeyPar[j]);
-    if (!scCovKeyEnabled()) sAppend(&sbOut, "    if (_kind == 1) _kind = 2;\n");
-    sAppend(&sbOut, "    _sc[%d] = (_kind == 1) ? 1.0 : (_kind == 2) ? -1.0 : 0.0;\n"
-            "    if (_kind == 1) _nKey++;\n", _scNKey + j);
-  }
+  scCgWriteMarks();
+  // only the per-unit blocks may be cut into parts (ckApply): the marks are short loops over tables
+  sAppend(&sbOut, "  char *_rf = _rfB;\n");
+  _ckBodyAt = sbOut.o;
   for (int u = 0; u < scInfo.nUnit; ++u) {
     if (_scK[u] < 0) continue;
     int ok = 2 * _scNKey + _scK[u];
-    sAppend(&sbOut, "    _sc[%d] = (1.0", ok);
-    for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
-      int p = scInfo.leafPar[scInfo.uLeaf0[u] + j];
-      sAppend(&sbOut, " && _sc[%d] >= 0.0", _scNKey + _scKeyOf[p]);
-    }
-    sAppend(&sbOut, ") ? 1.0 : 0.0;\n    _all &= (_sc[%d] != 0.0);\n", ok);
-    scCgNoteBreak(&brk, u);
-  }
-  sAppend(&sbOut, "  }\n");
-  // the key values: all of them on a full fill, the changed ones otherwise
-  for (int j = 0; j < _scNKey; ++j) {
-    sAppend(&sbOut, "  if (_ch == NULL || _ch[%d]) _sc[%d] = _PP[%d];\n", j, j, _scKeyPar[j]);
-  }
-  for (int u = 0; u < scInfo.nUnit; ++u) {
-    if (_scK[u] < 0) continue;
-    int ok = 2 * _scNKey + _scK[u];
-    sAppend(&sbOut, "  if (_sc[%d] != 0.0) {\n    if (_ch == NULL", ok);
-    for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
-      int p = scInfo.leafPar[scInfo.uLeaf0[u] + j];
-      sAppend(&sbOut, " || _ch[%d]", _scKeyOf[p]);
-    }
-    sAppend(&sbOut, ") {\n");
+    sAppend(&sbOut, "  if (_sc[%d] != 0.0) {\n    if (_rf[%d]) {\n", ok, _scK[u]);
     for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
       sAppend(&sbOut, "  %s", sbPm.line[l]);
     }
@@ -365,7 +387,6 @@ static inline void scCgWriteFn(void) {
     sAppend(&sbOut, "    }\n  }\n");
   }
   _ckEnd = sbOut.o;
-  ckBreakBlocks(&brk);
   sAppend(&sbOut, "  if (_ch != NULL) return;\n"
           "  _si[3] = _ind->subjConstEpoch;\n"
           "  _si[2] = _all;\n  _si[1] = _nKey;\n  _si[0] = _cSub + 1;\n}\n");

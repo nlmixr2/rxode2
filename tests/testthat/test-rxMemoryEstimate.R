@@ -460,11 +460,85 @@ rxTest({
     expect_equal(as.numeric(.nSub[["gevid"]]), 100 * as.numeric(.b[["gevid"]]))
     expect_equal(as.numeric(.nSub[["gall_timesS"]]), 0)
     # ... while nStud leaves it alone and pays for the replicates in
-    # gall_timesS, which is malloc(2*(nsim-1)*nall) in rxData.cpp
+    # gall_timesS: per replicate, the records and a guard slot per subject
     expect_equal(as.numeric(.nStud[["gall_times"]]), as.numeric(.b[["gall_times"]]))
-    expect_equal(as.numeric(.nStud[["gall_timesS"]]), 2 * 99 * 110 * 8)
+    expect_equal(as.numeric(.nStud[["gall_timesS"]]), 2 * 99 * (110 + 1) * 8)
     # rxControl(nsim=) is just the nStud form spelled differently
     expect_equal(as.numeric(.nsim[["total"]]), as.numeric(.nStud[["total"]]))
+  })
+
+  test_that("gall_timesS counts the own dose records as they are allocated", {
+    .m <- rxode2("d/dt(central) = -0.15 * central
+                  rate(central) = 30")
+    .gs <- function(ev, ...) {
+      as.numeric(rxMemoryEstimate(ev, model = .m, control = rxControl(...))[["gall_timesS"]])
+    }
+    .one <- et(amt = 100, rate = -1, cmt = "central") |> et(1:5)
+    .rows <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        cbind(id = i, as.data.frame(.one))
+      })
+    )
+    # 6 records per subject; own rows: the first simulation needs no block
+    expect_equal(.gs(.rows, nStud = 3L), 2 * 2 * (24 + 4) * 8)
+    expect_equal(.gs(.rows), 0)
+    # subjects of an et(id=) group share, so the first simulation has a block too
+    .grp <- et(.one, id = 1:4)
+    expect_equal(.gs(.grp, nStud = 3L), 2 * 3 * (24 + 4) * 8)
+    expect_equal(.gs(.grp), 2 * 1 * (24 + 4) * 8)
+    # a large event table keeps its records in its groups only
+    expect_equal(.gs(et(.one, id = 1:300)), 2 * 300 * (6 + 1) * 8)
+    # doses only: rxSolve() adds the observation times
+    .doses <- et(amt = 100, rate = -1, cmt = "central") |> et(id = 1:4)
+    .est <- rxMemoryEstimate(.doses, model = .m)
+    expect_equal(as.numeric(.est$gall_timesS), 2 * 4 * (201 + 1) * 8)
+    # a bolus the model splits into a modeled infusion
+    .split <- rxode2("dur(inf) = 2
+                      splitInfusionBolus(src, inf, bol)
+                      d/dt(src) = -0.1 * src
+                      d/dt(inf) = -0.1 * inf
+                      d/dt(bol) = -0.1 * bol")
+    .ev <- et(amt = 100, cmt = "src") |> et(1:5) |> et(id = 1:4)
+    expect_equal(as.numeric(rxMemoryEstimate(.ev, model = .split)$gall_timesS), 2 * (24 + 4) * 8)
+    # no records at all
+    .none <- .rxMemOwnRecords(as.data.frame(.ev)[0, ], FALSE, 1, FALSE, 0, TRUE)
+    expect_equal(.none, 0)
+    expect_no_error(suppressWarnings(rxMemoryEstimate(as.data.frame(.ev)[0, ], model = .split)))
+    # classed rate and evid columns
+    expect_true(.rxMemHasModeledDose(data.frame(evid = 1, rate = rxRateDur(-1))))
+    expect_true(.rxMemHasModeledDose(data.frame(evid = rxEvid(90101))))
+    # the modeled rate (9) and duration (8) flags are the only ones that count,
+    # whatever else the internal evid carries
+    for (.r in 0:9) {
+      expect_equal(
+        .rxMemHasModeledDose(data.frame(evid = c(0, 1, .r * 10000 + 101, NA))),
+        .r == 8 || .r == 9
+      )
+    }
+    # nothing to decode: no internal evid, no evid column, no numeric evid
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(0, 1, 2, 3, 4))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(NA_real_, NA_real_))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = numeric(0))))
+    expect_false(.rxMemHasModeledDose(data.frame(time = 1:3)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c("1", "2"))))
+    # a rate or duration column rules in only -1 and -2
+    expect_true(.rxMemHasModeledDose(data.frame(evid = 1, dur = -2)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, 5, NA))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, -10))))
+    # one subject shares nothing in the first simulation
+    .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
+    expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
+    # a modeled duration in the dur column, and classic modeled evids
+    .dur <- data.frame(time = 0:2, evid = c(1, 0, 0), amt = c(10, NA, NA), dur = c(-2, 0, 0))
+    expect_equal(.gs(.dur, nStud = 3L), 2 * 2 * (3 + 1) * 8)
+    .classic <- data.frame(time = c(0, 0, 1), evid = c(90101, 70101, 0), amt = c(10, 10, NA))
+    expect_equal(.gs(.classic, nSub = 5L), 2 * 5 * (3 + 1) * 8)
+    .classic$evid[1:2] <- 10101
+    expect_equal(.gs(.classic, nStud = 3L), 0)
+    # nothing is copied without a modeled dose, or with own arrays per subject
+    expect_equal(.gs(et(et(amt = 100) |> et(1:5), id = 1:4), nStud = 3L), 0)
+    expect_equal(.gs(.grp, nStud = 3L, indOwnAlloc = TRUE), 0)
   })
 
   test_that("nSub and nStud compose", {
@@ -883,6 +957,7 @@ rxTest({
         "indLinExpCache",
         "indLinWork",
         "ros4Work",
+        "sensBlkWork",
         "extraDosing",
         .gpuNames,
         "subjConst",
@@ -1019,7 +1094,10 @@ rxTest({
     .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 6, 12)) |> et(id = 1:2000))
     .b <- .rxAdjointModel(.txt, c("ka", "k"), stiff = .rxAdjointMethodStiff("rk4s"))
     .ctl <- rxControl(cores = 8L)
+    ## an adjoint solve leaves its record on the thread, so one is held here whatever ran before
+    rxSolve(.b$model, c(ka = 1, k = 0.1), .ev, method = "liblsodaadj", cores = 1L)
     .est <- rxMemoryEstimate(.ev, model = .b$model, control = .ctl)
+    expect_gt(as.numeric(.est$adjointKeep), 0)
     .perProc <- c(
       "adjointWork",
       "adjointSsState",
@@ -1032,9 +1110,20 @@ rxTest({
     )
     expect_true(all(setdiff(.perProc, c("gomega", "gsigma")) %in% names(.est)))
     .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
-    .perSub <- (as.numeric(.est$total) - .fixed) / 2000
+    ## the records an earlier solve of the session left are held already: they
+    ## are no part of a subject's cost
+    .perSub <- (as.numeric(.est$total) - .fixed - as.numeric(.est$adjointKeep)) / 2000
     ## room for the per-process buffers plus 10.5 subjects: 10 per chunk
     local_mocked_bindings(.getFreeRamBytes = function() (.fixed + 10.5 * .perSub) / 0.80)
     expect_equal(.rxOomChunkSize(.b$model, .ev, .ctl), 10L)
+  })
+
+  test_that("the memory estimate counts the block system for every implicit method", {
+    .m <- rxode2("d/dt(x) = -a*x", calcSens = "a")
+    .est <- function(...) rxMemoryEstimate(et(1:10), model = .m, control = rxControl(cores = 4L, ...))
+    for (.me in c("ros4", "radauiia5", "ros6", "iem", "dop853+ros4")) {
+      expect_gt(as.numeric(.est(method = .me)$sensBlkWork), 0)
+    }
+    expect_null(.est(method = "dop853")$sensBlkWork)
   })
 })
