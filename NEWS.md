@@ -13,7 +13,9 @@
   longer step over a covariate that changes between records. A short change (an
   infusion rate given as a covariate, a dialysis flag, a weight followed closely
   by another record) was missed or taken from the next record. These solvers now
-  stop where a covariate changes course, and restart after a jump, as at a dose.
+  stop where a covariate changes course, and restart after a jump, as at a dose
+  (`liblsoda` then starts with 0.03 of its last step, so that the errors of many
+  restarts do not add up).
   Solutions of models with such covariates change within the tolerances or, where
   a change was missed, by the size of that error. With a `"linear"` covariate
   that changes at every record a `liblsoda` solve takes about 35% more instructions.

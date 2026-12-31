@@ -8796,9 +8796,16 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
 // delay() model, if a step fails on the history from before a delay
 // breakpoint (a kink in the solution), restart there once.
 static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
-                              double tout, double tcrit, rx_solving_options_ind *ind) {
+                              double tout, double tcrit, rx_solving_options_ind *ind,
+                              bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
+  // Restarted at a covariate jump: the step lsoda picks from the tolerances is
+  // too large there and the errors add up over many jumps.  It starts with a
+  // small part of the step it last took instead (0: lsoda picks)
+  ctx->opt->h0 = jumped && ctx->state == 1 ?
+    copysign(0.03 * fabs(ctx->common->hu), tout - *t) : 0.0;
+  jumped = false;
   if (ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout)) return;
   lsoda(ctx, yp, t, tout);
   if (!ind->delayHistOn) return;
@@ -8825,13 +8832,19 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
 struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
   rxCovSteps cov;
+  mutable bool jumped = false; // a covariate jump restarted the solver
+
+  void restart(int *state) const {
+    if (*state != 1) jumped = true;
+    *state = 1;
+  }
 
   // The first change after xp; a jump at xp restarts the solver
   size_t after(double xp, int *state) const {
     size_t j = std::lower_bound(cov.jumps.begin(), cov.jumps.end(), xp) - cov.jumps.begin();
-    if (j > 0 && isSameTime(cov.jumps[j - 1], xp) && cov.how[j - 1] == 2) *state = 1;
+    if (j > 0 && isSameTime(cov.jumps[j - 1], xp) && cov.how[j - 1] == 2) restart(state);
     if (j < cov.jumps.size() && isSameTime(cov.jumps[j], xp)) {
-      if (cov.how[j] == 2) *state = 1;
+      if (cov.how[j] == 2) restart(state);
       ++j;
     }
     return j;
@@ -8862,7 +8875,7 @@ struct rxLsodaStop {
       solve(to, stop);
       if (!before || *state < 0) break;
       // a kink (linear, spline) only has to be stepped to; a jump restarts
-      if (cov.how[j] == 2) *state = 1;
+      if (cov.how[j] == 2) restart(state);
     }
     rxCovStretch(0.0, 0.0, 0.0);
   }
@@ -8889,7 +8902,7 @@ struct rxLsodaStop {
     }
     return (ts < xout) ? xout : ts;
   }
-  void reset() { rec = -1; cov.reset(); }
+  void reset() { rec = -1; cov.reset(); jumped = false; }
 };
 
 // A free event-slot record of tte() endpoint k at or after timeline slot i
@@ -9332,7 +9345,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             lsStop.go(rx, ind, xp, ind->extraDoseNewXout, ind->extraDoseNewXout, &(ctx->state),
-                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind); });
+                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, lsStop.jumped); });
             copyLinCmt(neq, ind, op, yp);
             postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
             if (*rc < 0) localBadSolve = 1;
@@ -9359,7 +9372,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           const double _stop = lsStop.at(ind, i, xp, xout, &(ctx->state));
           lsStop.go(rx, ind, xp, xout, ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) : _stop,
                     &(ctx->state),
-                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind); });
+                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, lsStop.jumped); });
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;
