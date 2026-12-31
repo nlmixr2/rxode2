@@ -980,6 +980,7 @@
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
 
+- Adjoint derivatives of `delay()` models with the one-step methods are no longer wrong when a step is as long as the delay (seen for the delay time with `dop853s` and `k87s`, and for an `f()` parameter with `f78s`): a Runge-Kutta node summed from the Butcher matrix missed 0 or 1 by rounding, so a stage at an end of the step could read the delay history from the wrong side of a kink or jump.
 - A `linCmt()` model kept none of its initial amounts, such as `central(0)`, when a lag moved the first record
   of a subject past the start of the solve and no observation came before it.
 
