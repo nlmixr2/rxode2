@@ -6251,7 +6251,8 @@ static inline void _esClockArm(rx_solve *rx, rx_solving_options_ind *ind, int ne
   if (ind->doSS || !_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
   const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
   for (int k = rx->nMtime; k < nMt; k++) {
-    if (tau[k] > t && !isSameTime(tau[k], t) && _esMtMoves(tab, k, nMt) && !_esClockPushed(ind, tau[k], 10 + k)) {
+    if (tau[k] > t && !isSameTime(tau[k], t) && _esMtMoves(tab, k, nMt) &&
+        !_esClockPushed(ind, tau[k], 10 + k)) {
       pushDosingEvent(tau[k], 0.0, 10 + k, ind);
       updateExtraDoseGlobals(ind);
     }

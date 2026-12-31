@@ -1980,7 +1980,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## A comparison of the dose clock with an expression g of the parameters
 ## (tad() > exp(tp), t > tlast() + exp(tp), 2 * tad() - g > 0): the internal
 ## variable rx_tswc_<k>_ = g holds the threshold, so the comparison has no
-## derivative; the switch itself is an event .rxEventSensClock() finds in the
+## derivative; the switch itself is an event .rxClockSwitches() finds in the
 ## right-hand side.  NULL: the comparison is not of that shape, or g reads a state.
 .rxToSEDoseClock <- function(ta, tb, envir) {
   .val <- function(txt) {
