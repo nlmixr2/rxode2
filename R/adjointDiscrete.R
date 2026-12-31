@@ -614,7 +614,10 @@
   .stop <- function(what, bad) {
     stop(
       sprintf(
-        "the discrete adjoint does not support %s that depends on a sensitivity parameter (%s); use sensMethod=\"forward\"",
+        paste0(
+          "the discrete adjoint does not support %s that depends on a sensitivity parameter (%s); ",
+          "use sensMethod=\"forward\""
+        ),
         what,
         paste(calcSens[.p %in% bad], collapse = ", ")
       ),
