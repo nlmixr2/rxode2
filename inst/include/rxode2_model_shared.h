@@ -88,6 +88,11 @@ static inline double Rx_pow_di_inl(double x, int n) {
   return R_pow_di(x, n);
 }
 static inline double Rx_pow_(double a, double b, rx_solve *rx) {
+#ifndef _WIN32
+  // a positive finite base and a fractional exponent: R_pow() returns pow() there, and no option changes it, so skip
+  // the call into libR (on Windows R_pow() may use powl())
+  if (a > 0.0 && a <= DBL_MAX && b > -16.0 && b < 16.0 && b != (double)(int)b) return pow(a, b);
+#endif
   double a0 = a;
   if (rx->safePow) {
     if (b < 0 && a == 0.0) {
