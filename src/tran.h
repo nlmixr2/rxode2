@@ -73,6 +73,7 @@ lhs symbols?
   int *si;      /* ith of string vars */
   int *sin;      /* n values in each string var */
   int *idi;       /* should ith state variable be ignored 0/1 */
+  int *if0;       /* does inis() assign the ith state (a non-numeric x(0))? */
   int *isi;      /* should ith string variable be ignored 0/1 */
   int *idu;       /* Has the ith state been used in a derivative expression? */
   int *lag;  // Lag number (if present)
