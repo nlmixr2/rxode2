@@ -3048,6 +3048,102 @@
   )
 }
 
+## Whether the expression `x` reads the dose clock
+.rxReadsDoseClock <- function(x) {
+  any(c("tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0") %in% all.names(x))
+}
+
+## The comparisons in `x` that switch at a fixed time after a dose (`tad() > 1`); a switch at the dose itself
+## (`tad() > 0`, `t > tlast()`) has the dose's jump.  `vars` are the variables that hold a dose clock
+.rxDoseClockSwitches <- function(x, vars) {
+  if (!is.call(x)) {
+    return(character(0))
+  }
+  .out <- unlist(lapply(as.list(x)[-1L], .rxDoseClockSwitches, vars = vars))
+  if (!(as.character(x[[1L]])[1L] %in% c(">", ">=", "<", "<=")) || length(x) != 3L) {
+    return(.out)
+  }
+  .sub <- function(e) do.call(substitute, list(e, vars))
+  .a <- .sub(x[[2L]])
+  .b <- .sub(x[[3L]])
+  .zero <- function(e) is.numeric(e) && e == 0
+  .clock <- function(e) {
+    if (!is.call(e)) {
+      return(FALSE)
+    }
+    .f <- as.character(e[[1L]])[1L]
+    if (.f %in% c("tad", "tad0", "tafd", "tafd0")) {
+      return(TRUE)
+    }
+    if (.f == "(") {
+      return(.clock(e[[2L]]))
+    }
+    .f == "-" && length(e) == 3L && .time(e[[2L]]) && .last(e[[3L]])
+  }
+  .time <- function(e) is.name(e) && as.character(e) %in% c("t", "time")
+  .last <- function(e) is.call(e) && as.character(e[[1L]])[1L] %in% c("tlast", "tlast0", "tfirst", "tfirst0")
+  .atDose <- (.zero(.b) && .clock(.a)) ||
+    (.zero(.a) && .clock(.b)) ||
+    (.time(.a) && .last(.b)) ||
+    (.time(.b) && .last(.a))
+  if (!.atDose && (.rxReadsDoseClock(.a) || .rxReadsDoseClock(.b))) {
+    .out <- c(.out, deparse1(x))
+  }
+  .out
+}
+
+## Warns when a switch at a fixed time after a dose moves with a modeled alag(): no jump is added for it (#3251)
+.rxDoseClockSwitchCheck <- function(model, mv, params, what = "sensitivities") {
+  .p <- .rxSEres(params)
+  .moves <- vapply(
+    rxState(mv),
+    function(.s) {
+      .e <- get0(paste0("rx_lag_", .s, "_"), envir = model, inherits = FALSE)
+      inherits(.e, "Basic") && any(.rxEventSensFreeSyms(.e) %in% .p)
+    },
+    logical(1)
+  )
+  if (!any(.moves)) {
+    return(invisible(character(0)))
+  }
+  .all <- as.list(parse(text = rxNorm(mv), keep.source = FALSE))
+  .vars <- list()
+  .hit <- character(0)
+  # in the order of the model: a variable holds a dose clock from its assignment on
+  .walk <- function(x) {
+    if (!is.call(x)) {
+      return(invisible())
+    }
+    .f <- as.character(x[[1L]])[1L]
+    if (.f %in% c("=", "<-", "~") && length(x) == 3L && is.name(x[[2L]])) {
+      .hit <<- c(.hit, .rxDoseClockSwitches(x[[3L]], .vars))
+      .v <- do.call(substitute, list(x[[3L]], .vars))
+      if (.rxReadsDoseClock(.v)) .vars[[as.character(x[[2L]])]] <<- .v
+    } else if (.f %in% c("if", "{", "=", "<-", "~")) {
+      for (.a in as.list(x)[-1L]) {
+        .walk(.a)
+      }
+    } else {
+      .hit <<- c(.hit, .rxDoseClockSwitches(x, .vars))
+    }
+    invisible()
+  }
+  for (.x in .all) {
+    .walk(.x)
+  }
+  .e <- unique(.hit)
+  if (length(.e) > 0L) {
+    warning(
+      what,
+      ": the switch of ",
+      paste0("'", .e, "'", collapse = ", "),
+      " moves with the modeled alag() and has no jump; the sensitivities to the lag are wrong there",
+      call. = FALSE
+    )
+  }
+  invisible(.e)
+}
+
 #' Warn about a switch at a moving time that has no exact sensitivity
 #'
 #' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against

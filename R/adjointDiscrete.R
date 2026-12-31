@@ -747,6 +747,7 @@
     stop("discrete adjoint requires a model with ODE states", call. = FALSE)
   }
   .carry <- .rxAdjointCarryLines(.model, rxode2::rxModelVars(object), .st)
+  .rxDoseClockSwitchCheck(.model, rxode2::rxModelVars(object), calcSens, "adjoint sensitivities")
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .model$..followBy <- .rxSEres(c(.st, calcSens)) # .rxSEfollow()
   .fromSE <- function(nm) {

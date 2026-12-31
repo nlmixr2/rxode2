@@ -1268,6 +1268,9 @@
   second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
   message (#3224).
 
+- A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
+  sensitivity jump; building the sensitivities (forward or adjoint) now warns (#3251).
+
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
   silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a
