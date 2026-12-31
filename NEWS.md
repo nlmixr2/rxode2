@@ -827,6 +827,11 @@
 
 ## Bug fixes
 
+### Plotting
+
+- `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
+  was drawn over the wrong interval (#3188).
+
 - Solving a subject with many fixed rate or duration infusions no longer costs
   the square of their number (#3115).  The start and stop of an infusion are
   paired up front, per subject, so each is one read where the scans walked
