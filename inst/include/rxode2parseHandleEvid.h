@@ -6260,7 +6260,7 @@ static inline void _esClockArm(rx_solve *rx, rx_solving_options_ind *ind, int ne
 }
 
 // Whether a dose, stop or reset is still to be given at t.  A switch at the same time comes after it: a dose that
-// restarts the clock takes the switch away (`tad() > 24` with doses 24 apart), and a stop reads the clock from the left.
+// restarts the clock takes the switch away (`tad() > 24` with doses 24 apart), a stop reads the clock from the left.
 static inline int _esClockWaits(rx_solving_options_ind *ind, double t) {
   for (int j = ind->idx < 0 ? 0 : ind->idx + 1; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
