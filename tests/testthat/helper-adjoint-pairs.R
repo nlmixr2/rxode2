@@ -43,11 +43,12 @@
     }
     paste(c(.l, extra), collapse = "\n")
   }
-  .mk <- function(extra = character(0), cs = character(0)) {
+  # zIni: the initial values of the tangents of x (the solve's own come from `extra`)
+  .mk <- function(extra = character(0), cs = character(0), zIni = character(0)) {
     .fw <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta)
     .fw3 <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta, calcSens3 = .eta)
     .x <- .rxAdjointExpand(
-      rxModelVars(.zText(extra)),
+      rxModelVars(.zText(c(extra, zIni))),
       cs,
       slots = FALSE,
       jac = FALSE,

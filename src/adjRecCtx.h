@@ -8,11 +8,12 @@
 // #included into par_solve.cpp (through cvodes_adjoint.cpp / ab_adjoint.cpp).
 #ifndef RXODE2_ADJRECCTX_H
 #define RXODE2_ADJRECCTX_H
+#include "adjLagRead.h"
 
 struct rxAdjRecCtx {
   int nc = 0;                       // compartments (on flags, per-compartment history)
   size_t len = 0;                   // doubles per snapshot
-  std::vector<double> v;            // snapshot k: nc on flags, tlast, tfirst, curDose, dosenum, tlastS, tfirstS, curDoseS
+  std::vector<double> v;            // snapshot k: nc on flags, then the dose history (lsAdjDoseGet())
   std::vector<double> end;          // the end-of-solve state, put back by restore()
   std::vector<double> scr;          // snap()'s scratch
   int cur = -1;                     // the snapshot on the subject (-1: its own state)
@@ -23,25 +24,17 @@ struct rxAdjRecCtx {
   void init(rx_solving_options_ind *ind_, rx_solving_options *op) {
     v.clear(); end.clear(); cur = -1; anyOff = false; ind = NULL;
     nc = op->neq + op->extraCmt;
-    if (nc <= 0 || ind_->on == NULL || ind_->tlastS == NULL) return;
+    if (nc <= 0 || ind_->on == NULL) return;
     ind = ind_;
-    len = (size_t)nc + 4 + 3 * (size_t)nc;
+    len = (size_t)nc + lsAdjDoseLen(nc);
   }
   void get(double *o) const {
     for (int i = 0; i < nc; ++i) o[i] = ind->on[i] ? 1.0 : 0.0;
-    double *d = o + nc;
-    d[0] = ind->tlast; d[1] = ind->tfirst; d[2] = ind->curDose; d[3] = (double)ind->dosenum;
-    std::copy(ind->tlastS, ind->tlastS + nc, d + 4);
-    std::copy(ind->tfirstS, ind->tfirstS + nc, d + 4 + nc);
-    std::copy(ind->curDoseS, ind->curDoseS + nc, d + 4 + 2 * nc);
+    lsAdjDoseGet(ind, nc, o + nc);
   }
   void set(const double *o) {
     for (int i = 0; i < nc; ++i) ind->on[i] = o[i] != 0.0;
-    const double *d = o + nc;
-    ind->tlast = d[0]; ind->tfirst = d[1]; ind->curDose = d[2]; ind->dosenum = (int)d[3];
-    std::copy(d + 4, d + 4 + nc, ind->tlastS);
-    std::copy(d + 4 + nc, d + 4 + 2 * nc, ind->tfirstS);
-    std::copy(d + 4 + 2 * nc, d + 4 + 3 * nc, ind->curDoseS);
+    lsAdjDoseSet(ind, nc, o + nc);
   }
   // the snapshot of the subject's current state: the last one when nothing changed since
   int snap() {
@@ -84,6 +77,55 @@ struct rxAdjRecCtx {
   ~rxAdjRecCtx() { restore(); }
 };
 
+// The derivative row of compartment c's modeled infusions in the lhs: d rate(c)/dp, or d(1/dur(c))/dp for a dose of
+// modeled duration.  A compartment may have both, each dose reads its own (.rxAdjointExpand()).
+static inline const double *rxAdjDrateRow(const rx_solving_options *op, const double *lhs, int nBase, int np, int c,
+                                          bool isDur) {
+  return lhs + op->adjDrateOff + (size_t)(isDur ? nBase + c : c) * np;
+}
+
+// The time rows of an expansion (.rxAdjointTimeRows(), op->adjoint & 32), right after the dlag block of lhs: a header
+// (m, w, mr), w entries per state (kind, distance to a switch, then rxAdjTimeSet()), and
+// with mr > 0 kind, distance and f_t of the mr model states.  NULL: f() of c (the right-hand sides) does not move
+static inline const double *rxAdjTimeF(const rx_solving_options *op, const double *lhs, int c) {
+  if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
+  const double *b = lhs + op->adjDlagOff + (size_t)op->adjNbase * op->adjNp;
+  if (c < 0 || c >= (int)b[0]) return NULL;
+  b += 3 + (size_t)c * (size_t)b[1];
+  return b[0] != 0.0 ? b : NULL;
+}
+// F_t (and with an eta in a modifier F_tt and F_tp) in row r: along the landing time (land), or of an f() read at the
+// data
+// time of its dose, which moves with the dose times it reads alone (NULL: it reads none)
+static inline const double *rxAdjTimeSet(const rx_solving_options *op, const double *r, bool land) {
+  if (land) return r + 2;
+  return ((int)r[0] & 2) ? r + 2 + ((op->adjoint & 16) ? 2 + op->adjNp : 1) : NULL;
+}
+static inline const double *rxAdjTimeRhs(const rx_solving_options *op, const double *lhs) {
+  if (!(op->adjoint & 32) || op->adjDlagOff < 0) return NULL;
+  const double *b = lhs + op->adjDlagOff + (size_t)op->adjNbase * op->adjNp;
+  return b[2] > 0.0 ? b + 3 + (size_t)b[0] * (size_t)b[1] : NULL;
+}
+// why the time derivatives in row r of f() (rhs: of a right-hand side) say nothing at the landing time t (NULL: they
+// do)
+static inline const char *rxAdjTimeWhy(const double *r, double t, bool rhs) {
+  if ((int)r[0] & 4) return rhs ? "a right-hand side at a dose that alag() moves has no written derivative in time" :
+    "the f() of a dose that alag() moves has no written derivative in time";
+  if (r[1] <= 1e-10 * (1.0 + fabs(t))) return rhs ?
+    "a dose that alag() moves lands where a right-hand side is not smooth in time (a switch, a covariate's record)" :
+    "a dose that alag() moves lands where its f() is not smooth in time (a switch, a covariate's record)";
+  return NULL;
+}
+extern "C" int rxCovSmoothAt(double t, rx_solve *rx, rx_solving_options_ind *ind, int k);
+// why the time rows of f() cannot be used for the dose in place i into c, which a parameter moves (NULL: they can): f()
+// jumps at the landing time t with a step covariate, the rows say so, or f() reads the time of another dose of the
+// subject, which moves otherwise.  lhs: the blocks at t.  land: f() is read at the landing time
+const char *rxAdjFTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i, int c, double t, double *y,
+                          const double *lhs, const double *lagRow, bool land);
+// why an infusion that no window of rxAdjRecList serves cannot be reversed: a lag moves what its f() reads (NULL: not
+// so)
+const char *rxAdjInfTimeWhy(rx_solve *rx, rx_solving_options_ind *ind, int i);
+
 // Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
 // abs do not reverse: c has a modeled lag time (a lagged dose that lands while
 // c is off switches it on at a time that moves with it), or it ends a
@@ -99,7 +141,8 @@ static inline bool rxAdjOffRefused(rx_solving_options *op, rx_solving_options_in
     if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + c * np + p] != 0.0) return true;
     if (!running) continue;
     if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + c * np + p] != 0.0) return true;
-    if (op->adjDrateOff >= 0 && ind->lhs[op->adjDrateOff + c * np + p] != 0.0) return true;
+    for (int d = 0; op->adjDrateOff >= 0 && d < 2; ++d)
+      if (rxAdjDrateRow(op, ind->lhs, nBase, np, c, d == 1)[p] != 0.0) return true;
   }
   return false;
 }

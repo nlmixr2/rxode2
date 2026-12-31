@@ -501,6 +501,7 @@ void parseFree(int last) {
   R_Free(tb.strCmpN);
   R_Free(tb.strCmpValI);
   R_Free(tb.idi);
+  R_Free(tb.if0);
   R_Free(tb.isi);
   R_Free(tb.idu);
   R_Free(tb.dvid);
@@ -599,6 +600,7 @@ void reset(void) {
   tb.si     = R_Calloc(MXDER, int);
   tb.sin    = R_Calloc(MXDER, int);
   tb.idi	= R_Calloc(MXDER, int);
+  tb.if0	= rxMemTag(fixed, R_Calloc(MXDER, int));
   tb.strValI= R_Calloc(MXDER, int);
   tb.strValII= R_Calloc(MXDER, int);
   tb.strCmpN= R_Calloc(MXDER, int);
@@ -1098,6 +1100,9 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   }
   if (foundF && !rx_syntax_error && rxFReadsState()) {
     needSort |= needSortFState;
+  }
+  if ((foundRate || foundDur) && !rx_syntax_error && rxModeledVaries()) {
+    needSort |= needSortModeledVary;
   }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
