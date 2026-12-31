@@ -85,6 +85,7 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       return 0;
     }
     foundF0=1;
+    tb.if0[tb.id] = 1;
     aType(TF0);
     sb.o =0; sbDt.o=0; sbt.o = 0;
     doDot2(&sb, &sbDt, v);
@@ -103,7 +104,6 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       sAppend(&sbt, "mtime(%s)", v);
       needSort |= 1;
       aType(TMTIME);
-      nmtime++;
       // mtime() records use event ids 10-99; past 90 they collide with doses
       if (nmtime > 90) {
         updateSyntaxCol();

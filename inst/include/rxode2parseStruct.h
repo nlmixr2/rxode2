@@ -198,11 +198,47 @@ typedef struct {
   int    adjDx0Off;
   /* liblsoda block solve for forward-sensitivity models (rxControl(lsodaSensBlock=)); appended last */
   int    lsodaSensBlock;
+  /* covariate index + 1 (0: none) of the DV, CENS and LIMIT covariates: an observation's own
+     columns, which no dose record has.  Appended last. */
+  int    obsCov[3];
   /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
      conditions (rxode2#1728); appended last */
   int    ssReset;
 } rx_solving_options;
 
+
+// What handleSS() did at a steady-state dose, for the list of applied doses (rx_solving_options_ind.applied)
+typedef struct {
+  int start, stop;        // the raw records of the regimen's infusion (-1: none)
+  double ii, lag, dur;    // its interval, the lag of its doses and the infusion's duration
+  double rate, rateOn;    // the rate left running in its compartment and that of one infusion
+  int full;               // its infusion lasts the interval, and the solve ran it as a constant rate (2: the equations
+                          // read the time)
+  const int *more; int nMore;   // the raw records of the boluses given with it (splitBolus())
+} rxSsApplied;
+
+// The list of the doses and resets of one solve, in the order they were applied: this is its head, the owner of the
+// list keeps the entries behind it (src/adjTanJump.h, rxAdjLog)
+typedef struct rxApplied_s {
+  // a dose or reset (at ind->idx) is applied at time t (ss NULL), or handleSS() ended for the last one
+  void (*add)(struct rxApplied_s *log, struct rx_solving_options_ind_s *ind, double t, const rxSsApplied *ss);
+  // an infusion changed without an entry: the list does not describe this solve (2: it would have changed in a plain
+  // solve, adjRereadCheck())
+  int missed;
+  int rhs;                // the event sensitivities evaluate the right-hand side at a record (_esDydt())
+} rxApplied;
+
+// Which read of alag() timed which record: the head of the list, its owner keeps the reads behind it (src/adjLagRead.h,
+// rxAdjLagLog)
+#define RX_LAG_READ 0      // the solve read alag() at the time t
+#define RX_LAG_TIMED 1     // that read gave the record `raw` its time
+#define RX_LAG_FOLLOWS 2   // the record `raw` moves with the record (int)t
+// puts the subject back as alag() was read for `raw`; returns that time (NA: it was not read)
+#define RX_LAG_ENTER 3
+#define RX_LAG_LEAVE 4     // undoes RX_LAG_ENTER
+typedef struct rxLagLog_s {
+  double (*call)(struct rxLagLog_s *log, struct rx_solving_options_ind_s *ind, int what, int raw, double t);
+} rxLagLog;
 
 struct rx_solving_options_ind_s {
   double bT;
@@ -545,7 +581,9 @@ struct rx_solving_options_ind_s {
   // rxControl(nonmem = TRUE) (rxode2#1429).  2 marks the dose of an addl
   // repeat, for _rxDoseTime(), and 2 + n one whose dose record is n records
   // back, for _rxLagTime() (rxode2#1583).  Covers the first n_all_times_orig
-  // records.
+  // records.  RX_NOT_DATA is added to every record that lag() does not count.
+#define RX_NOT_DATA 0x40000000
+#define rxPkSkipVal(ind, raw) ((ind)->pkSkip[raw] & ~RX_NOT_DATA)
   int    *pkSkip;
   // delay() pre-history: this subject's evaluated initial state (after the
   // x(0) <- expr assignments, before any dose), captured by iniSubject() for a
@@ -614,6 +652,12 @@ struct rx_solving_options_ind_s {
   // in place of the thread's slice from the next subject initialization on.
   double *subjConstUser;
   int     subjConstUserN;
+  // The number of solves of this subject so far (iniSubject()), by which
+  // rxode2lincmt knows a new one from the output pass, a reset or a record
+  // solved again; 0 while the solve only looks at the model's rates.  It
+  // takes the padding before the next pointer, so no field moves and an
+  // installed package keeps working.
+  unsigned int solveNo;
   // The int header of the block (RX_SC_IHEAD ints: the subject it was filled
   // for + 1, 0 = not filled; the step covariates compared per call), from the
   // end of the gon arena, or the caller's.
@@ -672,6 +716,11 @@ struct rx_solving_options_ind_s {
   // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
   // (ind->ssFOff), also for a lag of 0
   int     ssFLag;
+  // The list this solve writes the doses and resets it applies to; not a cancelled dose, one into a compartment the
+  // model does not have, nor the doses of the steady-state cycles.  NULL: nobody reads one
+  rxApplied *applied;
+  // The list this solve writes its reads of alag() to.  NULL: nobody reads one
+  rxLagLog *lagLog;
   // handleSS(): the extra doses [ssMdlX0, ssMdlX1) it pushed as the stops of
   // the earlier infusions a steady-state modeled infusion longer than ii,
   // started by raw record ssMdlOn, leaves running; updateModeledRates() re-reads
