@@ -954,6 +954,12 @@
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
   moving into other compartments, which made the solution wrong.
 
+- A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
+  (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()`, and
+  `rxSumProdModel(expand = TRUE)`; a model with `lag()` of such a variable builds with sensitivities as it does without
+  a dot.  Second-order event sensitivities of a modeled `alag()` with a dotted name in a switched factor no longer stop
+  with "could not solve the system", and those of a state named `E` no longer lose the terms that vanish at `E = exp(1)`.  A switch at a dotted time (`t >= t.on`) that falls on a moving
+  `mtime()` is refused again; its forward sensitivity was doubled.
 - With more than one core, subjects made with `et(ev, id = 1:n)` (and the simulations `nSub` / `nStud` make of
   one subject) no longer overwrite each other's infusion stops of a modeled `rate()` / `dur()`, which gave wrong
   concentrations that differed from run to run (#3059).
