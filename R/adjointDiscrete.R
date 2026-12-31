@@ -538,6 +538,8 @@
       if (!inherits(.se, "Basic")) {
         next
       }
+      # (tad(depot) reads the time of a dose, not the state)
+      .se <- .rxTimeHold(.se, .rxTimeHist, "rx_tpH")$e
       for (.s in st) {
         if (.rxAdjointDStr(.se, .s) != "0") {
           stop(
@@ -1235,17 +1237,8 @@
     !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("lag", "rate", "dur"))) &&
     !.depState("f")
   # `.depMove`: lag times, rates and durations may read a direction too (event times move, rates are forcings):
-  # no modifier reads a state, and the equations do not read time
-  .depMove <- any(.depHvp) &&
-    !.depState(c("f", "lag", "rate", "dur")) &&
-    !any(vapply(
-      mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
-      function(.e) {
-        inherits(.e, "Basic") &&
-          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
-      },
-      logical(1)
-    ))
+  # no modifier reads a state
+  .depMove <- any(.depHvp) && !.depState(c("f", "lag", "rate", "dur"))
   .depBolus <- .depBolus || .depMove
   .outPar <- unique(c(
     hvp,
@@ -1377,15 +1370,18 @@
               outputs1 = outputs1,
               calcSens = calcSens,
               mods = if (.depBolus) {
-                lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
+                .mods <- lapply(c("f", if (.depMove) c("lag", "rate", "dur")), function(.k) {
                   stats::setNames(mget(paste0("rx_", .k, "_", .st, "_"), .model, ifnotfound = list(NULL)), .st)
                 })
+                .rhs <- stats::setNames(mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)), .st)
+                c(.mods, if (.depMove) .rxAdjTimeMods(.mods, .rhs, .rxAdjointTimeCovs(object, c(hvp, calcSens))))
               }
             ),
             # depBolus: the bioavailabilities' rows are in the table (a bolus's term is formed); depMove: the lag
             # times', rates' and durations' too (the terms of moving event times and of infusions)
             # depKinds: which kinds (f, lag, rate, dur) read a direction
             list(
+              covs = if (.depMove) .rxAdjointTimeCovs(object, c(hvp, calcSens)),
               dep = .depHvp,
               depBolus = .depBolus,
               depMove = .depMove,
@@ -1781,7 +1777,7 @@
     } else if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) {
+      .t <- if (.n$type %in% c("Constant", "Symbol") && identical(as.character(.e0), "pi")) {
         "M_PI"
       } else if (.n$type %in% c("Symbol", "Integer", "RealDouble")) {
         # (what rxFromSE() makes of a symbol or a number, without its search of the call stack for the argument)
@@ -1916,12 +1912,15 @@
   .nu <- length(unique(.hx[.ung]))
   .hl <- sprintf("d/dt(rx__h2_%d__)=%s", seq_along(.hu) - 1L, .hu)
   list(
-    text = c(
-      sprintf("d/dt(%s)=0", st),
-      .defs,
-      sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
-      .hl[seq_len(.nu)],
-      if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
+    text = .rxTimeSlopes(
+      c(
+        sprintf("d/dt(%s)=0", st),
+        .defs,
+        sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
+        .hl[seq_len(.nu)],
+        if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
+      ),
+      h2$covs
     ),
     row = as.integer(.nz[, 1] - 1L),
     col = as.integer(.nz[, 2] - 1L),
@@ -1929,7 +1928,7 @@
     h2 = if (!is.null(h2) || length(.hr)) {
       c(
         list(row = .hr, u = as.integer(c(h2$u, dose$u)), r = as.integer(c(h2$r, dose$r)), val = match(.hx, .hu) - 1L),
-        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val"))]
+        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val", "covs"))]
       )
     }
   )
@@ -2015,6 +2014,8 @@
     mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
   )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
+  # (tad(depot) reads the time of a dose, not the state)
+  .ex <- lapply(.ex, function(.e) .rxTimeHold(.e, .rxTimeHist, "rx_tpH")$e)
   vapply(
     hvp,
     function(.p) {
@@ -2176,7 +2177,10 @@
     # dosing modifiers (`mods`: per kind f, lag, rate, dur a list by state): rows .rxAdjModRow + kind .rxAdjModStep
     # + (state) (nh + 3) + m hold the second derivatives over `hvp` of the modifier M (m = 0) and of dM / d hvp[m]
     # (m = 1 .. nh), its gradient (m = nh + 1, entries (u, u)) and its value (m = nh + 2, one entry)
+    # The time derivatives of f() (.rxAdjTimeMods()) have what a third-order composite along the lag reads: `.ord`
+    # derivatives; that of an equation (kind 9) its gradient over the states too
     for (kd in seq_along(mods)) {
+      .ord <- c(3L, 3L, 3L, 3L, 2L, 1L, 0L, 0L, 0L, 1L, 0L, 0L)[kd]
       for (i in seq_len(.hb)) {
         .M <- mods[[kd]][[st[i]]]
         if (!inherits(.M, "Basic")) {
@@ -2184,13 +2188,15 @@
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
         .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), .tenText(.M), .M)
-        for (m in 0L:.nh) {
-          .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
+        for (m in if (.ord > 0L) (if (kd == 10L) 1L - .ns else 0L):.nh) {
+          .G <- if (m == 0L && kd < 10L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
             next
           }
-          .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
-          if (m > 0L) {
+          if (.ord > 2L || (.ord == 2L && m == 0L)) {
+            .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
+          }
+          if (m > 0L || kd == 10L) {
             .g1 <- .tenText(.G)
             if (!.isZero(.g1)) {
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
@@ -2565,7 +2571,12 @@
 #'   multiply during an infusion whose rate a parameter moves, and an eta whose
 #'   derivatives are zero at the current parameters),
 #'   `sweepLagPairs` (the pair rows of a moving lag time, duration or bioavailability need
-#'   only a direction the solve carries: a tangent a pruned layout drops is zero)
+#'   only a direction the solve carries: a tangent a pruned layout drops is zero),
+#'   `sweepJumpRule` (the pair rows follow the dosing records by the rule of the first order: every kind of record,
+#'   also lagged and at steady state),
+#'   `sweepLagSs` (the `liblsodaadj` pair rows of the second-order sweep take the
+#'   lag into the steady-state period: exact for an `ss = 1` / `ss = 3` bolus or fixed
+#'   infusion when no dosing modifier reads a direction; not an infusion longer than `ii`)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2596,7 +2607,9 @@
     tanJumpSs = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
-    sweepLagPairs = TRUE
+    sweepLagPairs = TRUE,
+    sweepJumpRule = TRUE,
+    sweepLagSs = TRUE
   )
 }
 
@@ -3181,11 +3194,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
 #'   stage costate times the right-hand side and `W_d` the tangent along `d`;
 #'   with `passes`, given `outSeed` (per subject `nObs x nOut`), also
-#'   `pairOut`.  With `liblsodaadj` the pair
+#'   `pairOut`.  With `liblsodaadj`, and the one-step methods when `all` and `allBase` are `TRUE`, the pair
 #'   terms of doses, dosing modifiers and steady states are included; the caller
 #'   must dose the tangent states as well (a tangent state that should jump and
-#'   does not gives wrong pair rows).  Records and engines without these terms
-#'   give `NaN`.  `hess = TRUE` takes
+#'   does not gives wrong pair rows).  Rows that cannot be formed are `NaN`,
+#'   with a warning that says why.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).
 #' @param passes optional K-set route: a list of backward passes over ONE
@@ -3200,7 +3213,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   costate is zero beyond those states use it.
 #' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
 #'   `"liblsodaadj"`
-#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` with every state (its sensitivity
+#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` or a one-step method with
+#'   every state (its sensitivity
 #'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
 #'   rows whose tangents are the model's own sensitivity states; `np` is then 0 and a cover has one column per state.
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
@@ -3381,19 +3395,21 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
-    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures:
-    # the pair rows would be NaN
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) form the pair rows with the second derivatives of
+    # the Jacobian companion, over a solve whose tangents are states of the model; abs has none
     .meth <- .dots$method
     if (
       is.character(.meth) &&
         length(.meth) == 1L &&
         .meth %in% .rxAdjointOneStepMethods() &&
-        length(pairs$par) > 0L # (output seeds without directions: the one-step engines form their covers)
+        length(pairs$par) > 0L && # (output seeds without directions: the one-step engines form their covers)
+        (.meth == "abs" || !(isTRUE(pairs$all) && isTRUE(allBase)))
     ) {
       stop(
         sprintf(
           paste0(
-            "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\""
+            "method = \"%s\" computes pair quadratures ('pairs') with `all = TRUE` and `allBase = TRUE` only; ",
+            "use \"liblsodaadj\""
           ),
           .meth
         ),

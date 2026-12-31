@@ -179,3 +179,20 @@ rxTest({
     )
   })
 })
+
+test_that("dop853s rejects a trial step with a NaN instead of taking it", {
+  skip_on_cran()
+  # the trial that crosses t = 1.03 overflows: x' = -lam*S'(t)*x^5
+  .s <- rxSolveAdjointRk4(
+    "d/dt(x) = -lam*(0.001 + 1e6*(t > 1.03))*x*x*x*x*x\nx(0) = 1",
+    et(c(0, 40)),
+    params = c(lam = 1),
+    calcSens = "lam",
+    method = "dop853s",
+    atol = 1e-6,
+    rtol = 1e-6
+  )
+  .a <- 0.001 * 40 + 1e6 * (40 - 1.03)
+  expect_equal(.s$x[2] / (1 + 4 * .a)^(-1 / 4), 1, tolerance = 1e-5)
+  expect_equal(.s$rx__sens_x_BY_lam__[2] / (-.a * (1 + 4 * .a)^(-5 / 4)), 1, tolerance = 1e-5)
+})

@@ -27,6 +27,7 @@
 bool rk4sSpLay(void *p, rk4sBlkLay &l);   // (lsoda_adjoint.cpp)
 bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P);
 const double *rk4sSpJv(void *p);
+int rk4sSpRows(void *p, int nRec, std::vector<int> &rs, std::vector<int> &col, std::vector<int> &slot);
 void rk4sSpEval(void *p, double t, const double *y);
 void rk4sSpTenGet(void *p, rk4sSpTen &T);
 const double *rk4sSpHv(void *p);
@@ -109,14 +110,13 @@ static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
 // xm, xp, ir: the base state before and after the event and the infusion rates
 // after it, kept with a modeled alag() for the lag term (the state does not move with the lag,
 // the landing time does).
+// src: a reset's number (type 3); the entry of the list (type 13), of the side before a steady state (types 8, 10; -1:
+// none)
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; int src = -1; double wT = 0.0; double t = 0.0;
                    double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    double jy = NA_REAL;  // the record's jump of its compartment (bolus, replace, multiply)
                    int out = -1;   // type 10: the entry of the state it leaves (rxAdjPer::out; src: its other side)
-                   // type 8: the state it leaves has the term of the lag (rxAdjPer), only that of the one before is
-                   // left
-                   bool shifted = false;
                    bool ssLag = false;   // an ss = 1 / ss = 2 record (type 8 / 10) in classic EVID form, which lands at its lagged time as a whole (type 0: its dose)
                    int idx = -1;   // sorted position of the record whose alag() moves it
                    int rec = -1;   // the entry of its record or pushed dose in the record list
@@ -136,7 +136,22 @@ struct rk4sTan {
   virtual void reverse(int rec, std::vector<double> &lam, std::vector<double> &mu) = 0;   // record rec
   std::vector<char> inWin;                   // per step, whether an infusion that a parameter moves runs
   bool forces(size_t n) const { return n < inWin.size() && inWin[n]; }
-  virtual void quad(size_t n, const double *w, std::vector<double> &mu) = 0;   // ... its terms, w the stage's weights
+  // ... its terms, w the stage's weights (i: the stage)
+  virtual void quad(size_t n, const double *w, std::vector<double> &mu, int i) = 0;
+  // the pair rows of a Rosenbrock step, once each of its stages has gone through rosStage()
+  virtual void ros(size_t n, std::vector<double> &mu) = 0;
+  static void ros(rk4sTan *t, size_t n, std::vector<double> &mu) { if (t != NULL) t->ros(n, mu); }
+  // a stage at x of the step, with df/dt weight d and the weights w: what the scheme makes of an input that is 1 at the start, the middle or the
+  // end of the step, 0 at the other two and quadratic in between (rosV, nB each)
+  std::vector<double> rosV; bool rosOn = false;   // (rosOn: there are pair rows)
+  void rosStage(double x, double d, const double *w, int nB) {
+    if (rosV.empty()) rxMemAssign(adjointSweep, rosV, 3 * (size_t)nB, 0.0);
+    const double L[3] = {(1.0 - x) * (1.0 - 2.0 * x) - 3.0 * d, 4.0 * x * (1.0 - x) + 4.0 * d, x * (2.0 * x - 1.0) - d};
+    for (int e = 0; e < 3; ++e) for (int s = 0; s < nB; ++s) rosV[(size_t)e * nB + s] += L[e] * w[s];
+  }
+  static void rosStage(rk4sTan *t, double x, double d, const double *w, int nB) {
+    if (t != NULL && t->rosOn) t->rosStage(x, d, w, nB);
+  }
   virtual void close(std::vector<double> &mu) = 0;   // the end of the sweep that fills mu
   // an infusion the engine's own records cannot describe is left to the list (false: it has none)
   virtual bool leave() = 0;
@@ -554,6 +569,11 @@ static inline int rk4sResetsTo(rx_solving_options_ind *ind, int upTo, double t =
   return r;
 }
 
+// the pair rows of a one-step sweep (rk4sTanJump.h): their number, which the sums of a sweep hold after the gradient
+// (0: none), and those of the initial values that reset r (-1: the start) puts in place, whose costate is lam
+static int rk4sPairLen(void);
+// (cov: the covariates they were read with, of a steady-state search; else NULL)
+static void rk4sPairIni(int r, const double *lam, double *mu, const std::vector<double> *cov = NULL);
 static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, int nBase, int np) {
   if (dx0 == NULL) return;
   for (int p = 0; p < np; ++p) {
@@ -680,9 +700,9 @@ static void rk4sDoseAmt(rx_solving_options_ind *ind, rk4s_dose &d, double t, dou
   if (d.type == 0) d.amtF = getAmtNoFlag(ind, ind->id, d.cmt, d.amt, t, y);
   if (d.type == 6) d.amt = getAmtNoFlag(ind, ind->id, d.cmt, d.raw, t, y);
 }
-// the windows opened from n0 on are of the record in place i
-static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i) {
-  for (size_t w = n0; w < infus.size(); ++w) infus[w].rec = i;
+// the windows opened from n0 on are of the record in place i (kept: the record list has its states)
+static void rk4sInfusRec(std::vector<rk4s_infus> &infus, size_t n0, int i, bool kept) {
+  for (size_t w = n0; kept && w < infus.size(); ++w) infus[w].rec = i;
 }
 
 // d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads time or a covariate.
@@ -753,10 +773,11 @@ static bool rk4sSsKeep(const rxAdjVec &S, std::vector<double> &lam, int nBase, i
 // The rows (*S)[z] at a steady-state dose: ss = 2 (its own), or ss = 1 when the search keeps something of the state
 // before it (the others: rk4sSsIc::applySss). false: no costate goes on
 static bool rk4sApplySsRows(const rk4sSsMats *S, int z, std::vector<double> &lam, std::vector<double> &mu, int nBase,
-  int np, bool replace) {
+  bool replace) {
   if (S == NULL || z < 0 || (size_t)z >= S->size() || (*S)[z].empty()) return false;
-  rk4sMuAddSs2(mu, lam, (*S)[z].data(), nBase, np);
-  return rk4sSsKeep((*S)[z], lam, nBase, np, replace);
+  const int n = (int)mu.size();   // (the sums of a sweep: the gradient, then the pair row)
+  rk4sMuAddSs2(mu, lam, (*S)[z].data(), nBase, n);
+  return rk4sSsKeep((*S)[z], lam, nBase, n, replace);
 }
 
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
@@ -835,9 +856,20 @@ static inline void rk4sSs2Jump(size_t di, size_t nDose, const rk4s_dose &d, std:
                                int np, const double *dlag, const double *lagDf) {
   if (d.out >= 0) db.tan->reverse(d.out, lamR, muR);
   if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
-  rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, np, false);
+  rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, false);
   rk4sLagBefore(di, nDose, d, lamR, muR, nBase, np, dlag, lagDf);
   if (d.out >= 0) db.tan->reverse(d.src, lamR, muR);
+}
+
+// an ss = 1 dose (lamR: the costate of x+), the same.  false: it keeps nothing of the state before it
+static inline bool rk4sSs1Jump(size_t di, size_t nDose, const rk4s_dose &d, std::vector<double> &lamR,
+                               std::vector<double> &muR, const rk4s_doseBlocks &db, const rk4sSsMats *S2K, int nBase,
+                               int np, const double *dlag, const double *lagDf) {
+  if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
+  if (!rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, true)) return false;
+  rk4sLagBefore(di, nDose, d, lamR, muR, nBase, np, dlag, lagDf);
+  if (d.src >= 0) db.tan->reverse(d.src, lamR, muR);
+  return true;
 }
 
 // Transposes the jumps at step n recorded in [minIdx, maxIdx), latest first; true at a steady-state dose, which ends
@@ -861,6 +893,7 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     }
     case 3:
       rk4sAddIni(rk4sIniBlock(dx0, d.src, nBase, np), lamR.data(), muR.data(), nBase, np);
+      rk4sPairIni(d.src, lamR.data(), muR.data());
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
@@ -880,10 +913,7 @@ static inline bool rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
-      // lamR: costate of x+
-      if (dlag && d.ssLag) rk4sLagJump(di, d, lamR, muR, nBase, np, (const double *)NULL, dlag, lagDf);
-      if (!rk4sApplySsRows(S2K, d.ss2, lamR, muR, nBase, np, true)) return true;
-      rk4sLagBefore(di, doses.size(), d, lamR, muR, nBase, np, dlag, lagDf);
+      if (!rk4sSs1Jump(di, doses.size(), d, lamR, muR, db, S2K, nBase, np, dlag, lagDf)) return true;
       break;
     case 10:
       rk4sSs2Jump(di, doses.size(), d, lamR, muR, db, S2K, nBase, np, dlag, lagDf);
@@ -936,7 +966,7 @@ static bool rk4sLagMoves(const rk4s_dose &d, int nBase, int np, const double *dl
 // Sized for s<=36 (the largest libode explicit-RK method, f1412, has 35 stages;
 // dop853 has 12).  All step/backward loops are bounded by T.s, so only these arrays
 // need the capacity; A/gam are s x s (36*36 = 1296).
-struct rksTableau { int s; int adaptive; int errOrder;
+struct rksTableau { int s; int adaptive; int errOrder; int dopErr;
                     double c[36]; double b[36]; double bhat[36]; double A[1296];
                     // Rosenbrock (linearly-implicit) extension: rosenbrock=1 uses
                     // A as the stage coefficients alpha_ij, b as the weights m_i,
@@ -966,7 +996,7 @@ struct rksTableau { int s; int adaptive; int errOrder;
 // the small-block reversal: no modeled lag, no switched-off compartment, no F_X offset
 static inline bool rk4sBlkOk(const rk4sBlkLay &blk, const rk4s_doseBlocks &db, bool cxOff,
                              const rx_solving_options *op) {
-  return blk.on() && !db.haveLag && !cxOff && op->adjFxdOff < 0;
+  return rk4sPairLen() == 0 && blk.on() && !db.haveLag && !cxOff && op->adjFxdOff < 0;
 }
 
 // -- LU for the Rosenbrock stage matrix W (n x n, n = nBase, small) via LAPACK
@@ -1061,7 +1091,7 @@ static void rksTableauDop5(rksTableau &T) {
 // controller's (yhigh - ylow) equal h*sum er_j k_j (the DOP853 5th-order error).
 // Nodes c are those dop853 itself evaluates at (the reversal takes its recorded steps).
 static void rksTableauDop853(rksTableau &T) {
-  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7;
+  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7; T.dopErr = 1;
   double *A = T.A;
   A[1*s+0]=5.26001519587677318785587544488E-2;
   A[2*s+0]=1.97250569845378994544595329183E-2; A[2*s+1]=5.91751709536136983633785987549E-2;
@@ -8110,11 +8140,13 @@ struct rk4s_rec {
   std::vector<double> yStart;  // ... and its start state, after them
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   rxAdjComp comp;            // an adaptive method's: the sensitivity its step control sees
+  void *sp = NULL;           // the Jacobian companion of the solve (rk4sSpOpen; NULL: none)
+  mutable std::vector<double> jv;   // ... and its values at every stage, as the step control read them
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); fx0.clear(); fxAt.clear();
     ftOn.clear(); method.clear(); to.clear();
-    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr;
+    aOff.clear(); JOff.clear(); kOff.clear(); comp.n = 0; comp.jac = nullptr; comp.rs.clear(); comp.nJ = 0; jv.clear();
     cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; yEnd.clear();
     yStart.clear(); }
   size_t nStep() const { return h.size(); }
@@ -8370,13 +8402,20 @@ static thread_local rxStepKeeper *rk4sKeep = NULL;   // the plain solver's step 
 struct rksStepSys {
   t_dydt dydt; int *neq; int nAll; rxAdjComp *comp; const rx_solving_options_ind *ind;
   int size() const { return nAll + (comp != NULL ? comp->n : 0); }
-  void operator()(double t, double *z, double *dz) const {
-    if (comp != NULL) comp->rhs(t, z, z + nAll, dz + nAll);
+  void operator()(double t, double *z, double *dz, int stage) const {
+    if (comp != NULL) { comp->rhs(t, z, z + nAll, dz + nAll); comp->takeStage(stage); }
     dydt(neq, t, z, dz);   // (last: what the model leaves in the subject is the right-hand side's)
   }
   // the scaled error of the step y -> yhigh: of the states, and of the sensitivity
-  double err(const double *y, const double *yhigh, const double *ylow, double atol, double rtol) const {
+  double err(const double *y, const double *yhigh, const double *ylow, double atol, double rtol,
+             const rksTableau &T, double dt, const double *kbuf) const {
     double e2 = 0.0, d2 = 0.0;
+    if (comp != NULL && T.dopErr) {
+      e2 = dopErr(0, nAll, y, yhigh, ylow, dt, kbuf, [&](double a) { return atol + rtol * a; });
+      // (at the solve's own tolerances: rxAdjCompTol goes with the stricter estimate below)
+      return worst(e2, dopErr(nAll, comp->n, y, yhigh, ylow, dt, kbuf,
+                              [&](double a) { return comp->atol + comp->rtol * a; }));
+    }
     for (int m = 0; m < nAll; ++m) {
       const double e = (yhigh[m] - ylow[m]) / (atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]))); e2 += e * e;
     }
@@ -8387,11 +8426,47 @@ struct rksStepSys {
       const double e = (yhigh[q] - ylow[q]) / comp->scale(fmax(fabs(y[q]), fabs(yhigh[q])));
       d2 += e * e;
     }
-    d2 /= comp->n;
-    return sqrt(d2 > e2 || ISNAN(d2) ? d2 : e2);   // (not fmax(): it drops a NaN, and the step would pass)
+    return sqrt(worst(e2, d2 / comp->n));
+  }
+  // (not fmax(): it drops a NaN, and the step would pass)
+  static double worst(double e2, double d2) { return d2 > e2 || ISNAN(d2) ? d2 : e2; }
+  // dop853's own error norm (dopcor), of the entries from .. from + n: the 5th-order estimate alone is O(h^6), the
+  // two together are O(h^8), the order the step size is chosen with
+  template <class Scale>
+  double dopErr(int from, int n, const double *y, const double *yhigh, const double *ylow, double dt,
+                const double *kbuf, Scale scale) const {
+    const int N = size();
+    const double *k1 = kbuf, *k9 = kbuf + 8 * (size_t)N, *k12 = kbuf + 11 * (size_t)N;
+    double e5 = 0.0, e3 = 0.0;
+    for (int m = from; m < from + n; ++m) {
+      const double sk = scale(fmax(fabs(y[m]), fabs(yhigh[m])));
+      const double r5 = (yhigh[m] - ylow[m]) / sk;
+      const double inc3 = DOP853_BHH[0] * k1[m] + DOP853_BHH[1] * k9[m] + DOP853_BHH[2] * k12[m];
+      const double r3 = (yhigh[m] - y[m] - dt * inc3) / sk;
+      e5 += r5 * r5; e3 += r3 * r3;
+    }
+    const double deno = (e5 + 0.01 * e3) * n;
+    return deno == 0.0 ? 0.0 : e5 / sqrt(deno);   // (a NaN stays one: the step is rejected)
   }
 };
 
+// out = y + dt sum_j c[j] k_j, j < nj: two terms per pass, with the rounding of one term after another
+static inline void rksAddTerms(const double *c, int nj, double dt, int N, const double *y, const double *k,
+                               double *out) {
+  const double *in = y;
+  int held = -1;
+  for (int j = 0; j < nj; ++j) {
+    if (c[j] == 0.0) continue;
+    if (held < 0) { held = j; continue; }
+    const double a = dt * c[held], b = dt * c[j], *p = k + (size_t)held * N, *q = k + (size_t)j * N;
+    for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m] + b * q[m];
+    in = out; held = -1;
+  }
+  if (held >= 0) {
+    const double a = dt * c[held], *p = k + (size_t)held * N;
+    for (int m = 0; m < N; ++m) out[m] = in[m] + a * p[m];
+  } else if (in == y) for (int m = 0; m < N; ++m) out[m] = y[m];
+}
 // One trial step of an adaptive embedded pair: compute all stages a_i (into
 // `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
 // solutions, and return the scaled error norm.  Does NOT advance y.
@@ -8402,20 +8477,14 @@ static inline double rks_try_step(const rksStepSys &sys, const rksTableau &T,
   const int s = T.s, N = sys.size();
   for (int i = 0; i < s; ++i) {
     double *ai = stages + i * N;
-    for (int m = 0; m < N; ++m) ai[m] = y[m];
+    if (i == 0) for (int m = 0; m < N; ++m) ai[m] = y[m];
     if (i == 0 && k0Ready) continue;   // kbuf[0] already holds f(t, y) (c[0] = 0)
-    for (int j = 0; j < i; ++j) {
-      double aij = T.A[i * s + j];
-      if (aij != 0.0) { const double *kj = kbuf + j * N; for (int m = 0; m < N; ++m) ai[m] += dt * aij * kj[m]; }
-    }
-    sys(rksStageT(T, sys.ind, t, T.c[i], dt), ai, kbuf + i * N);
+    rksAddTerms(T.A + i * s, i, dt, N, y, kbuf, ai);
+    sys(rksStageT(T, sys.ind, t, T.c[i], dt), ai, kbuf + i * N, i);
   }
-  for (int m = 0; m < N; ++m) { yhigh[m] = y[m]; ylow[m] = y[m]; }
-  for (int i = 0; i < s; ++i) {
-    double bi = T.b[i], bh = T.bhat[i]; const double *ki = kbuf + i * N;
-    for (int m = 0; m < N; ++m) { yhigh[m] += dt * bi * ki[m]; ylow[m] += dt * bh * ki[m]; }
-  }
-  return sys.err(y, yhigh, ylow, atol, rtol);
+  rksAddTerms(T.b, s, dt, N, y, kbuf, yhigh);
+  rksAddTerms(T.bhat, s, dt, N, y, kbuf, ylow);
+  return sys.err(y, yhigh, ylow, atol, rtol, T, dt, kbuf);
 }
 
 // lam = lr + i li from the Ritz values of span{v, u}: q1 = v, q2 = (u - c v) / nu;
@@ -8527,6 +8596,20 @@ static inline double rksHermiteErr(rx_solving_options_ind *ind, rx_solving_optio
   }
   return cnt ? sqrt(e / cnt) : 0.0;
 }
+// the companion's values at the s stages of an accepted step, for the reversal
+static inline void rksStageValues(const rxAdjComp *comp, int s, std::vector<double> &jv) {
+  if (comp == NULL || comp->nJ == 0) return;
+  jv.insert(jv.end(), comp->jv.begin(), comp->jv.begin() + (size_t)s * comp->nJ);
+}
+// (the next interval follows this one: d and the step go on; a step kept before an event is overwritten)
+static inline void rksKeepStep(double h) { if (rk4sKeep != NULL) rk4sKeep->solved(h); }
+// The first step of an interval: a recorded solve goes on with the step the previous interval ended on, as the plain
+// solvers do (from span / 100 on every interval would climb back)
+static inline double rksKeptFirst(const rxAdjComp *comp, double dt, double span, rx_solving_options_ind *ind,
+                                  rx_solving_options *op, t_dydt dydt, int *neq, int nAll, double t, double *y) {
+  if (comp == NULL || rk4sKeep == NULL || op->H0 > 0) return dt;
+  return fmin(rk4sKeep->first(dt, op, ind, neq, nAll, dydt, t, y), span);
+}
 
 static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
                                          t_dydt dydt, int *neq, const rksTableau &T,
@@ -8541,6 +8624,8 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   double t = xp; int sign = (xout > xp) ? 1 : -1;
   double span = fabs(xout - xp); if (span == 0.0) return;
   double dt = op->H0 > 0 ? op->H0 : span / 100.0; if (dt <= 0.0) dt = span / 100.0;
+  dt = rksKeptFirst(comp, dt, span, ind, op, dydt, neq, nAll, t, y0);
+  double hNext = 0.0;
   dt = sign * dt;
   const double MAGIC = 0.7071067811865476e-300, STABSAFE = 0.85;
   // real-axis bound on |h lam|
@@ -8587,7 +8672,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         // f(t, yp) (stage 0 of every trial from yp), then rho at yp, then the cap
         if (!k0Ready) {
           for (int m = 0; m < N; ++m) stages[m] = yp[m];
-          sys(rksStageT(T, ind, t, 0.0, dt), stages, kbuf); k0Ready = true;
+          sys(rksStageT(T, ind, t, 0.0, dt), stages, kbuf, 0); k0Ready = true;
         }
         if (!haveRho && (rho <= 0.0 || sinceEst >= 16 || fabs(dt) * rho > 0.04 * hcapA)) {
           double ang = 90.0;
@@ -8598,7 +8683,8 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         }
         if (rho > 0.0 && fabs(dt) * rho > hcapA) dt = sign * hcapA / rho;
       }
-      if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) dt = xout - t;
+      hNext = 0.0;
+      if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) { hNext = fabs(dt); dt = xout - t; }
       dt = rk4s_hist_cap(ind, dt, sign);
       dt = rk4sDdeCap(ind, t, dt, &land, &bp);
       rk4sDelayStep _ds(ind, t, dt);
@@ -8614,11 +8700,12 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
       if (rec) {
         for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * N, stages + i * N + nRec);
         rec->t0.push_back(t); rec->h.push_back(dt);
+        rksStageValues(comp, s, rec->jv);
       }
       rk4s_hist_push(ind, op, dydt, neq, nAll, t, dt, yp, yhigh);
       for (int m = 0; m < N; ++m) yp[m] = yhigh[m];
       t = land ? bp : t + dt; check(chk, t); if (ind->err != 0) break;
-      dt *= fac;
+      dt *= fac; hNext = fmax(hNext, fabs(dt));
       dt = rk4s_hist_cap(ind, dt, sign); nrej = 0; haveRho = false; k0Ready = false; ++sinceEst;
     } else {
       dt *= fac;
@@ -8626,6 +8713,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     }
   }
   if (comp == NULL) return;
+  rksKeepStep(hNext);
   std::copy(yp, yp + nAll, y0);
   std::copy(yp + nAll, yp + N, comp->d.begin());
 }
@@ -8868,21 +8956,33 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
                     rxAdjComp *comp);
 // The sensitivity of rec's steps for its next interval, from the state y: afresh at the start and where an event may
 // have changed the state.  NULL: nothing is recorded, or a delay() / linCmt() model (d does not hold what they add)
+// comp's derivatives of the companion, row by row on its nonzero values
+static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec) {
+  void *sp = rec->sp;
+  rec->comp.nJ = rk4sSpRows(sp, nRec, rec->comp.rs, rec->comp.col, rec->comp.slot);
+  rec->comp.on = ind->on;
+  rec->comp.jac = [sp](double t, double *u) { rk4sSpEval(sp, t, u); return rxAdjDeriv{rk4sSpJv(sp), NULL, NULL}; };
+}
+// ... and of the expansion's dense lhs
+static inline void rk4sCompDense(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec) {
+  const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
+  rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
+    const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
+    double *Fp = ind->lhs + fpOff, *Jp = jpOff >= 0 ? ind->lhs + jpOff : NULL;
+    for (int i = 0; ind->on != NULL && i < nRec; ++i) {
+      if (ind->on[i]) continue;   // as J's rows
+      std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
+      if (Jp != NULL) std::fill(Jp + (size_t)i * nRec * np, Jp + (size_t)(i + 1) * nRec * np, 0.0);
+    }
+    return rxAdjDeriv{J, Fp, Jp}; };
+}
 static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
-                                  const double *y, double atol, double rtol) {
+                                  const double *y, double atol, double rtol, bool sparse = false) {
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
+  if (!rec->comp.jac && rec->sp != NULL && sparse && rk4sOnOf == NULL) rk4sCompSp(rec, ind, nRec);
   if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
     if (op->adjFxOff < 0) return NULL;
-    const int fxOff = op->adjFxOff, fpOff = op->adjFpOff, jpOff = op->adjJpOff, np = op->adjNp;
-    rec->comp.jac = [ind, nRec, fxOff, fpOff, jpOff, np](double t, double *u) {
-      const double *J = rk4sLhsJac(ind->id, t, u, fxOff, nRec, ind);
-      double *Fp = ind->lhs + fpOff, *Jp = jpOff >= 0 ? ind->lhs + jpOff : NULL;
-      for (int i = 0; ind->on != NULL && i < nRec; ++i) {
-        if (ind->on[i]) continue;   // as J's rows
-        std::fill(Fp + (size_t)i * np, Fp + (size_t)(i + 1) * np, 0.0);
-        if (Jp != NULL) std::fill(Jp + (size_t)i * nRec * np, Jp + (size_t)(i + 1) * nRec * np, 0.0);
-      }
-      return rxAdjDeriv{J, Fp, Jp}; };
+    rk4sCompDense(rec, ind, op, nRec);
   }
   if (rec->comp.n == 0 || rk4sKeep == NULL || rk4sKeep->mode == 0)
     rec->comp.restart(ind, nRec, op->adjNp, y, atol, rtol);
@@ -8934,11 +9034,7 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
   else if (T.adaptive) {
     rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch,
                           rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? op->ATOL : 1e-8,
-                                   op->RTOL > 0 ? op->RTOL : 1e-6));
-    if (rk4sKeep != NULL) {   // (the next interval follows this one: d goes on; a step kept before an event does not)
-      if (rk4sKeep->mode == 0) rk4sKeep->h = 0.0;
-      rk4sKeep->mode = 1;
-    }
+                                   op->RTOL > 0 ? op->RTOL : 1e-6, !rec || !rec->composite));
   }
   else                   rk4s_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
 }
@@ -9082,7 +9178,6 @@ struct rk4sStepScope {
 
 // what the kind of record d does to f(x+) and f(x-) in rk4sLagDf()
 static void rk4sLagDfOwn(const rk4s_dose &d, rxAdjVec &fp, rxAdjVec &fm) {
-  if (d.shifted) std::fill(fp.begin(), fp.end(), 0.0);
   if (d.type == 5) fm[d.cmt] = 0.0;
   if (d.type == 6) fm[d.cmt] *= d.amt;
 }
@@ -9675,9 +9770,9 @@ struct rk4sInfusMaps {
   bool on = false;                               // ... which a term forces
   void at(size_t n) { on = forces(n); }
   // mu += sum of the terms forcing step n, w the stage's costate weight
-  void forcing(size_t n, const double *w, std::vector<double> &mu) const { if (on) addForcing(n, w, mu); }
-  void addForcing(size_t n, const double *w, std::vector<double> &mu) const {
-    if (tan != NULL && tan->forces(n)) tan->quad(n, w, mu);
+  void forcing(size_t n, const double *w, std::vector<double> &mu, int i) const { if (on) addForcing(n, w, mu, i); }
+  void addForcing(size_t n, const double *w, std::vector<double> &mu, int i) const {
+    if (tan != NULL && tan->forces(n)) tan->quad(n, w, mu, i);
     if (fPtr.empty()) return;
     for (size_t q = fPtr[n]; q < fPtr[n + 1]; ++q) { const rk4sInfusTerm &T = terms[fIdx[q]]; add(T, T.fm, T.fd, w, mu); }
   }
@@ -9815,33 +9910,58 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
 // right-hand side (f, for the lag) and the Jacobian entries there (as the engine keeps them; only with etas in the
 // modifiers)
 struct rxAdjPerRec {
-  struct Ev { size_t step; double t; std::vector<double> y, z, f, J0, J1; };
+  struct Ev { size_t step; double t; std::vector<double> y, z, f, J0, J1, f1; };   // (f, f1: at y and z)
   rxAdjPer per;
   std::vector<Ev> ev;
   Ev sh;                      // the state the record leaves, for the entry of the lag
   std::vector<double> y0;     // the state the interval starts from: that one, its tangents without the term of the lag
   std::vector<double> yEnd;   // the state at the end, before the bolus that ends it
+  // a record that lands as a whole, at a time that an eta moves: whether the right-hand side after it is not that of
+  // its interval (the event sensitivities take that one)
+  bool moved = false;
+  // sh.f, the right-hand side at the state x that the record leaves (the subject stays there, as it has landed)
+  void leaveRhs(rx_solving_options_ind *ind, t_dydt dydt, int *neq, int nBase, bool eta, std::vector<double> &x) {
+    std::vector<double> f0;
+    moved = false;
+    if (per.whole && eta) {
+      rxMemAssign(adjointSweep, f0, neq[0], 0.0);
+      dydt(neq, sh.t, x.data(), f0.data());
+    }
+    if (per.whole) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }   // (it has landed: the covariates move on)
+    dydt(neq, sh.t, x.data(), sh.f.data());
+    for (int s = 0; s < std::min(nBase, (int)f0.size()); ++s)
+      moved = moved || fabs(f0[s] - sh.f[s]) > 1e-10 * (fabs(f0[s]) + fabs(sh.f[s]));
+  }
   // the state y that the record leaves, for the entry of the lag; y goes on without the lag's term in its tangents
   template <class Eng>
   void leave(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rxAdjRecList &jl, int nBase,
              std::vector<double> &y, Eng &&E) {
     sh.step = 0; sh.t = per.shiftTime();
-    jl.perUnstart(per, y.data());
+    const rxAdjPairs::Off off = [&](int s) { return E.isOff(s); };
+    if (jl.pairs == NULL) jl.perUnstart(per, y.data());
+    else if (per.now) {
+      E.jac(sh.t, y, sh.J0);
+      for (int e = (int)jl.R.size(); e-- > 0;)
+        if (jl.adds(e) && jl.R[e].src == per.rec) jl.pairs->forward(e, off, E.rowsOf(sh.J0), y, -1.0);
+    }
     rxMemAssign(adjointSweep, sh.y, y.begin(), y.begin() + nBase); sh.z = sh.y;
     rxMemAssign(adjointSweep, sh.f, neq[0], 0.0);
     std::vector<double> x(y);
     rxMemResize(adjointSweep, x, neq[0], 0.0);
     jl.perRates(per, per.nSh, ind->InfusionRate);
     const rxReadAt rd(ind);
-    if (per.whole) { ind->recCovPos = 0; ind->ssTime = NA_REAL; }   // (it has landed: the covariates move on)
-    dydt(neq, sh.t, x.data(), sh.f.data());
+    leaveRhs(ind, dydt, neq, nBase, jl.shiftEta(per), x);
     for (int s = 0; s < nBase; ++s) if (E.isOff(s)) sh.f[s] = 0.0;
-    if (jl.L.nP > 0) { E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0; jl.perUnshift(per, sh.f.data(), y.data()); }
+    if (jl.pairs == NULL && jl.L.nP == 0) return;
+    E.jac(sh.t, sh.y, sh.J0); sh.J1 = sh.J0;
+    if (jl.pairs != NULL) jl.pairs->unshift(per.sh >= 0 ? per.sh : per.out, sh.f.data(), E.hessAt(sh.t, sh.y), off,
+                                            E.rowsOf(sh.J0), y);
+    else jl.perUnshift(per, sh.f.data(), y.data());
   }
-  // the entry v at time t (e.step and e.t are set), on y
-  template <class Eng>
+  // the entry v at time t (e.step and e.t are set), on y; rhs(y, f): the right-hand side with the rates before it
+  template <class Rhs, class Eng>
   void pass(rx_solving_options_ind *ind, const rxAdjRecList &jl, const rk4s_rec &rec, int nBase, const rxAdjPer::Ev &v,
-            Ev &e, std::vector<double> &y, Eng &&E) {
+            Ev &e, std::vector<double> &y, Rhs &&rhs, Eng &&E) {
     rxMemAssign(adjointSweep, e.y, y.begin(), y.begin() + nBase);
     if (v.sw == 0 && v.c >= 0 && v.c < nBase) {
       const rxAdjHistAt hs(ind, jl.history(per.hist));
@@ -9849,8 +9969,13 @@ struct rxAdjPerRec {
       y[v.c] += getAmt(ind, ind->id, v.c, getDose(ind, v.raw), rk4sSsDoseT(rec), y.data());
     }
     rxMemAssign(adjointSweep, e.z, y.begin(), y.begin() + nBase);
-    if (v.e < 0 || jl.L.nP == 0) return;
-    jl.perJump(v.e, e.z.data());
+    if (v.e < 0 || (jl.pairs == NULL && jl.L.nP == 0)) return;
+    if (jl.pairs != NULL) {
+      if (!jl.pairs->on(v.e)) return;
+      if (v.sw != 0) E.jac(e.t, e.y, e.J0);
+      jl.pairs->forward(v.e, [&](int s) { return E.isOff(s); }, E.rowsOf(e.J0), e.z);
+      if (v.sw != 0) { rhs(e.y, e.f); rhs(e.z, e.f1); }
+    } else jl.perJump(v.e, e.z.data());
     std::copy(e.z.begin(), e.z.end(), y.begin());
     if (v.sw != 0) { E.jac(e.t, e.y, e.J0); e.J1 = e.J0; }   // (a bolus needs none)
   }
@@ -9866,12 +9991,20 @@ struct rxAdjPerRec {
     const double eps = 1e-12 * std::max(1.0, per.ii);
     double t = 0.0;
     std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
+    auto rhs = [&](const std::vector<double> &x0, std::vector<double> &f) {
+      std::vector<double> x(x0);
+      rxMemResize(adjointSweep, x, eff, 0.0); rxMemAssign(adjointSweep, f, eff, 0.0);
+      jl.perRates(per, n, ind->InfusionRate);
+      dydt(neq, per.clock(t), x.data(), f.data());
+      for (int s = 0; s < nBase; ++s) if (E.isOff(s)) f[s] = 0.0;
+    };
     auto flow = [&](double to) {   // (at the landing of a dose the solve's clock starts again)
       if (to <= t + eps) return;
       const double t0 = per.clock(t);
       jl.perRates(per, n, ind->InfusionRate);
       const std::vector<double> y1(y);
       rks_step_interval(ind, op, dydt, neq, T, nAll, nBase, y.data(), t0, t0 + (to - t), &rec, scr);
+      jl.held(y0, y);
       // (an implicit step leaves rounding on a state that is held)
       for (int s = 0; s < nBase; ++s) if (E.isOff(s)) y[s] = y1[s];
       t = to;
@@ -9884,7 +10017,7 @@ struct rxAdjPerRec {
       if (v.end && yEnd.empty()) rxMemAssign(adjointSweep, yEnd, y.begin(), y.begin() + nBase);
       Ev e;
       e.step = rec.nStep(); e.t = per.clock(t);
-      pass(ind, jl, rec, nBase, v, e, y, E);
+      pass(ind, jl, rec, nBase, v, e, y, rhs, E);
       ev.push_back(e);
       n += v.sw;
     }
@@ -9917,6 +10050,11 @@ struct rxAdjPerRec {
       const rxAdjPer::Ev &v = per.ev[e];
       if (v.sw == 0 && v.e >= 0 && v.c >= 0 && v.c < (int)cur.size() && cur[v.c]) entry(ev[e], v.e);
     }
+  }
+  // why the interval, which ends at y, does not serve (NULL: it does; met: the search for the steady state ended)
+  const char *why(const std::vector<double> &y, bool met) const {
+    if (moved) return "an eta in the alag() of a steady-state dose in classic form, before which a covariate changes";
+    return met && !closes(y) ? open : NULL;
   }
   // a lagged interval must close on the state it started from (the periodic solution): a mismatch means that the
   // recorded map is not the solve's own, and its fixed point would be wrong
@@ -10274,7 +10412,7 @@ static void rk4sSsPathWarn(const rx_solving_options_ind *ind) {
 // tableau, e.g. dop853 -- a stiff/implicit primary never reaches this fill).
 struct rk4sSsIc {
   rxAdjVec dx0;                                                    // d x0/dp (k*np+p), empty without one
-  int nBase = 0, np = 0, sN = 0, nfx = 0, nfp = 0, maxGeo = 0;
+  int nBase = 0, np = 0, nMu = 0, sN = 0, nfx = 0, nfp = 0, maxGeo = 0;
   rksTableau Tss;
   // ss=2 superposition: S2K[z] = dY_ss_new/dp of ss=2 event z, from its own regimen
   rk4sSsMats S2K;
@@ -10311,6 +10449,13 @@ struct rk4sSsIc {
     rxAdjRecList &jl() const { return E->te->jl; }
     // the n infusions that run in a step (stage costate kb)
     void force(int n, const double *kb) const { jl().quadPer(E->pr.per, n, 1, [&](int, int s) { return kb[s]; }); }
+    // the pair rows' part of stage i of step n (kb: its costate), of a Rosenbrock step
+    void pair(size_t n, int i, const double *kb, std::vector<double> &mu) const {
+      if (te().pairs != NULL) te().stagePair(E->rec, n, i, kb, mu);
+    }
+    void pairRos(size_t n, int nRun, std::vector<double> &mu) const {
+      if (te().pairs != NULL) te().rosPair(E->rec, n, mu, &E->pr.per, nRun);
+    }
   };
   // the steady state (ss = 1) that the window starts from: its period or its constant state, and its S when the short
   // way does not hold (winSt: 0 not formed, 1, -1: declined)
@@ -10383,6 +10528,7 @@ struct rk4sSsIc {
         for (int j = 0; j < nBase; ++j) { double v=0; for (int ii=0;ii<nBase;++ii) v += fx[ii*nBase+j]*rhsbar[ii]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int ii=0;ii<nBase;++ii) v += fp[ii*np+p]*rhsbar[ii]; muAcc[p]+=v; }
         Pr.force(nRun, rhsbar.data());
+        rk4sTan::rosStage(&Pr.te(), Tss.c[i], Tss.rd[i], rhsbar.data(), nBase);
         if (jpOffM >= 0) { const double *Jpn = &P.Jp[n*nfx*np]; const double *ki = &P.R->k[(n*sN+i)*nBase];
           for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a){ double sb=0; for(int b=0;b<nBase;++b) sb+=Jpn[(a*nBase+b)*np+p]*ki[b]; v+=rhsbar[a]*sb; } muAcc[p]+=v; } }
         if (jyOffM >= 0) { const double *Jyn = &P.Jy[n*nfx*nBase]; const double *ki = &P.R->k[(n*sN+i)*nBase];
@@ -10392,6 +10538,7 @@ struct rk4sSsIc {
         for (int j = 0; j < i; ++j) { double a = Tss.A[i*sN+j]; if (a!=0.0){ double *kbj=&kb[j*nBase]; for(int m=0;m<nBase;++m) kbj[m]+=a*ubar[m]; } }
       }
       if (ft) rksFtT(&P.Ftx[n*nfx], &P.Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muAcc.data());
+      Pr.pairRos(n, nRun, muAcc);
       for (int m = 0; m < nBase; ++m) nu[m] = ybar[m];
     }
   }
@@ -10411,7 +10558,7 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i) { const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp]; const double *zi = &z[i*nBase];
         for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
-        Pr.force(nRun, zi); }
+        Pr.force(nRun, zi); Pr.pair(n, i, zi, muAcc); }
     }
   }
   // the steps lo .. hi - 1 of the period transposed, while nRun of its infusions run
@@ -10435,7 +10582,7 @@ struct rk4sSsIc {
         double v = 0; for (int q = 0; q < nBase; ++q) v += fp[q*np+p]*kb[q];
         muAcc[p] += v;
       }
-      P.force(nRun, kb);
+      P.force(nRun, kb); P.pair(n, i, kb, muAcc);
       for (int j = 0; j < nBase; ++j) Ybar[j]+=abar[j];
       for (int js = 0; js < i; ++js) {
         double aij = Tss.A[i*sN+js];
@@ -10458,7 +10605,10 @@ struct rk4sSsIc {
     perClear(E);
     if (E.pr.per.sh >= 0) E.te->perReverse(E.rec, E.pr.sh, E.pr.per.sh, nu, mu);
   }
-  void perClose(const rk4s_ss1Ev &E, double *mu) const { E.te->jl.perClose(E.pr.per, 0, mu); }
+  void perClose(const rk4s_ss1Ev &E, double *mu) const {
+    E.te->jl.perClose(E.pr.per, 0, mu);
+    if (E.te->pairs != NULL && E.te->jl.perLive(E.pr.per)) E.te->pairs->close(E.pr.per.win, 0, mu + np);
+  }
   // the geometric series sum_j (M^T)^j nu over the period: its parameter sums into muAcc. false: a costate stays
   // (I - M is singular) or decays too slowly, exactS() has the answer
   bool series(const Period &P, std::vector<double> &nu, std::vector<double> &muAcc) {
@@ -10473,21 +10623,21 @@ struct rk4sSsIc {
     return st > 0;
   }
   // the costate nu at the state the search started from: the model's initial conditions
-  void toStart(const double *nu, double *muAcc, const std::vector<double> &own) const {
-    rk4sAddIni(!own.empty() ? own.data() : dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
+  void toStart(const double *nu, double *muAcc, const adjSsSearch &q) const {
+    rk4sAddIni(!q.dx0.empty() ? q.dx0.data() : dx0.empty() ? NULL : dx0.data(), nu, muAcc, nBase, np);
+    rk4sPairIni(0, nu, muAcc, q.par.empty() ? NULL : &q.par);
   }
   // row k of a steady state's S = dY_ss/dp from its sums mu and the costate nu at the start of the search: for the
-  // states `current` it goes on to the state before the dose, in the nBase x nBase block after S
+  // states q.current it goes on to the state before the dose, in the nBase x nBase block after S
   template <class V>
-  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const std::vector<char> &current,
-              const std::vector<double> &own) {
-    if (S.size() > rowsSize(false)) for (int j = 0; j < nBase; ++j) if (current[j]) {
+  void setRow(V &S, int k, std::vector<double> &mu, std::vector<double> &nu, const adjSsSearch &q) {
+    if (S.size() > rowsSize(false)) for (int j = 0; j < nBase; ++j) if (q.current[j]) {
       S[rowsSize(false) + (size_t)k*nBase + j] = nu[j]; nu[j] = 0.0;
     }
-    toStart(nu.data(), mu.data(), own);
-    std::copy(mu.begin(), mu.begin() + np, S.begin() + (size_t)k*np);
+    toStart(nu.data(), mu.data(), q);
+    std::copy(mu.begin(), mu.begin() + nMu, S.begin() + (size_t)k*nMu);
   }
-  size_t rowsSize(bool keep) const { return (size_t)nBase*np + (keep ? (size_t)nBase*nBase : 0); }
+  size_t rowsSize(bool keep) const { return (size_t)nBase*nMu + (keep ? (size_t)nBase*nBase : 0); }
   // LU of J at a constant steady state; rest: the states without a row from it (rk4sSsRest)
   bool contFactor(double *J, int *piv, std::vector<char> &rest) const {
     rest = rk4sSsRest(J, nBase, rk4sSsUnread(J, nBase));
@@ -10522,11 +10672,13 @@ struct rk4sSsIc {
     for (int p = 0; p < np; ++p) { double v = 0; for (int j = 0; j < nBase; ++j) v += w[j]*FP[j*np+p]; mu[p] -= v; }
     E.te->jl.set0 = 0;
     E.te->jl.quadPer(E.pr.per, -1.0, 1, [&](int, int s) { return w[s]; });
+    if (E.te->pairs != NULL) E.te->constPair(E.rec, E.steady(), w.data(), mu);
     perClose(E, mu.data());
   }
   void loadPeriod(rk4s_ss1Ev &E, Period &P, std::vector<double> &Ascratch) {
     rk4sNewindScope _ni(cxInd, E.rec);
     P.E = &E; P.N = E.rec.nStep();
+    E.te->Hr = NULL;   // (another record than the one whose second derivatives are kept)
     if (stiff()) { precomputeStiff(cxSub, cxInd, cxOp, &E.rec, P.sp, Ascratch); return; }
     P.FXs = rxAdjTape(sN); P.FPs = rxAdjTape(sN);    // sized by the period's steps: heap
     for (int i = 0; i < sN; ++i) { rxAdjResize(P.FXs[i], P.N*nfx); rxAdjResize(P.FPs[i], P.N*nfp); }
@@ -10564,7 +10716,7 @@ struct rk4sSsIc {
     if (E.kind == 2) std::copy_n(E0.steady(), nBase, Y.begin());
     rxAdjAssign(S, rowsSize(keep), 0.0);
     if (E.kind == 2) return contRows(cSub, ind, op, Ascratch, E, Y, S, keep);
-    std::vector<double> A(nfx), b(nfp), D(nBase, 0.0), end;
+    std::vector<double> A(nfx), b((size_t)nBase*nMu), D(nBase, 0.0), end;
     if (!recordFrom(cSub, ind, op, E, Y, end, true)) return false;
     Y = E.pr.y0;
     periodRows(Ascratch, E, A, b);
@@ -10605,12 +10757,12 @@ struct rk4sSsIc {
     if (E.pr.per.sh < 0) return;
     const rxAdjVec S0 = S;
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> nu(nBase, 0.0), mu(np, 0.0);
+      std::vector<double> nu(nBase, 0.0), mu(nMu, 0.0);
       nu[k] = 1.0;
       perOpen(E, nu, mu);
       for (int j = 0; j < nBase; ++j)
-        if (nu[j] != 0.0) for (int p = 0; p < np; ++p) mu[p] += nu[j] * S0[(size_t)j*np + p];
-      std::copy(mu.begin(), mu.end(), S.begin() + (size_t)k*np);
+        if (nu[j] != 0.0) for (int p = 0; p < nMu; ++p) mu[p] += nu[j] * S0[(size_t)j*nMu + p];
+      std::copy(mu.begin(), mu.end(), S.begin() + (size_t)k*nMu);
     }
   }
   // S = -J^-1 df/dp on the states that have it
@@ -10618,9 +10770,9 @@ struct rk4sSsIc {
                   const std::vector<char> &rest, rxAdjVec &S) const {
     for (int k = 0; k < nBase; ++k) {
       if (rest[k]) continue;
-      std::vector<double> e(nBase, 0.0), mu(np, 0.0); e[k] = 1.0;
+      std::vector<double> e(nBase, 0.0), mu(nMu, 0.0); e[k] = 1.0;
       contT(E, J, FP, piv, e.data(), mu);
-      std::copy(mu.begin(), mu.end(), S.begin() + (size_t)k*np);
+      std::copy(mu.begin(), mu.end(), S.begin() + (size_t)k*nMu);
     }
   }
   // S = the steady state's rows `direct` (none of the start is left in them) and, for the others (rest), the search's
@@ -10633,7 +10785,7 @@ struct rk4sSsIc {
     if (direct == NULL) return ok;
     if (!ok) { rxAdjAssign(S, rowsSize(keep), R_NaN); rk4sSsPathWarn(ind); }
     for (int k = 0; k < nBase; ++k) if (!rest[k]) {
-      std::copy(direct->begin() + (size_t)k*np, direct->begin() + (size_t)(k+1)*np, S.begin() + (size_t)k*np);
+      std::copy(direct->begin() + (size_t)k*nMu, direct->begin() + (size_t)(k+1)*nMu, S.begin() + (size_t)k*nMu);
       if (keep) std::fill_n(S.begin() + rowsSize(false) + (size_t)k*nBase, nBase, 0.0);
     }
     return true;
@@ -10669,22 +10821,22 @@ struct rk4sSsIc {
     Period P;
     loadPeriod(E, P, Ascratch);
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> nu(nBase, 0.0), mu(np, 0.0);
+      std::vector<double> nu(nBase, 0.0), mu(nMu, 0.0);
       nu[k] = 1.0;
       perClear(E);
       backPeriod(P, nu, mu); perClose(E, mu.data());
       for (int j = 0; j < nBase; ++j) A[k*nBase+j] = (j == k ? 1.0 : 0.0) - nu[j];
-      std::copy(mu.begin(), mu.end(), b.begin() + (size_t)k*np);
+      std::copy(mu.begin(), mu.end(), b.begin() + (size_t)k*nMu);
     }
   }
   // S += A^-1 b, A factored (the rows of the rest states come from the search's periods)
   void solveRows(const std::vector<double> &A, const std::vector<int> &piv, const std::vector<double> &b,
                  const std::vector<char> &rest, rxAdjVec &S) {
     std::vector<double> x(nBase);
-    for (int p = 0; p < np; ++p) {
-      for (int i = 0; i < nBase; ++i) x[i] = b[(size_t)i*np+p];
+    for (int p = 0; p < nMu; ++p) {
+      for (int i = 0; i < nBase; ++i) x[i] = b[(size_t)i*nMu+p];
       luSolve(A.data(), nBase, piv.data(), x.data());
-      for (int i = 0; i < nBase; ++i) if (!rest[i]) S[(size_t)i*np+p] += x[i];
+      for (int i = 0; i < nBase; ++i) if (!rest[i]) S[(size_t)i*nMu+p] += x[i];
     }
   }
   // The search's periods from its own start, first forward (only the state at the start of each is kept), then each
@@ -10699,7 +10851,7 @@ struct rk4sSsIc {
     rk4sSsPath path;
     if (!pathForward(cSub, ind, op, E, head ? &H : NULL, Y, D, rate, unread, path)) return false;
     std::vector<std::vector<double> > nu(nBase, std::vector<double>(nBase, 0.0));
-    std::vector<std::vector<double> > mu(nBase, std::vector<double>(np, 0.0));
+    std::vector<std::vector<double> > mu(nBase, std::vector<double>(nMu, 0.0));
     for (int k = 0; k < nBase; ++k) { nu[k][k] = 1.0; perOpen(E, nu[k], mu[k]); }
     if (!backSkip(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
     if (!pathBack(cSub, ind, op, Ascratch, E, rate, path, nu, mu)) return false;
@@ -10731,7 +10883,7 @@ struct rk4sSsIc {
       if (unread[k] && !path.ends(k, Y[k])) {
         std::fill(mu[k].begin(), mu[k].end(), R_NaN); rk4sSsPathWarn(ind);
       }
-      setRow(S, k, mu[k], nu[k], E.search.current, own.dx0);
+      setRow(S, k, mu[k], nu[k], own);
     }
   }
   // y one period (a continuous infusion, rate > 0: a stretch of len) later, recorded in E
@@ -10750,6 +10902,7 @@ struct rk4sSsIc {
     adjSsSearch from = E.search;
     auto reset = [&]() {
       from.start = E.search.start;
+      E.te->jl.held(Y, from.start);
       return H == NULL || stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0);
     };
     auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };
@@ -10814,16 +10967,16 @@ struct rk4sSsIc {
   template <class V> bool fillFixedPoint(const Period &P, V &S) {
     rxMemAssign(adjointSweep, S, rowsSize(false), 0.0);
     for (int k = 0; k < nBase; ++k) {
-      std::vector<double> nu(nBase, 0.0), muAdd(np, 0.0); nu[k] = 1.0;
+      std::vector<double> nu(nBase, 0.0), muAdd(nMu, 0.0); nu[k] = 1.0;
       if (!series(P, nu, muAdd)) return false;
-      std::copy(muAdd.begin(), muAdd.end(), S.begin() + (size_t)k*np);
+      std::copy(muAdd.begin(), muAdd.end(), S.begin() + (size_t)k*nMu);
     }
     return true;
   }
 
   // shared setup (build() and the explicit fill's interior-only use)
   void init(rx_solving_options *op, int fxOff, int fpOff, int eff, const rksTableau &Tss_, int nBase_, int np_) {
-    nBase = nBase_; np = np_; Tss = Tss_; sN = Tss.s; nfx = nBase*nBase; nfp = nBase*np;
+    nBase = nBase_; np = np_; nMu = np + rk4sPairLen(); Tss = Tss_; sN = Tss.s; nfx = nBase*nBase; nfp = nBase*np;
     maxGeo = op->maxSS + 5;
     Ybar.assign(nBase, 0.0); kbar.assign((size_t)sN*nBase, 0.0); abar.assign(nBase, 0.0);
     fxOffM = fxOff; fpOffM = fpOff; effM = eff;
@@ -10871,8 +11024,6 @@ struct rk4sSsIc {
       size_t st = (*ss1Steps)[z]; if (st == 0 || st > nStep) continue;
       eventS(cSub, ind, op, Ascratch, (*evs)[z], SssK[z]);
       if (SssK[z].size() <= rowsSize(false)) continue;
-      const rk4s_ss1Ev &E = (*evs)[z];
-      if (E.te->jl.wholeEta(E.pr.per)) { std::fill(SssK[z].begin(), SssK[z].end(), R_NaN); rk4sSsPathWarn(ind); }
       // the costate goes on through this dose: the event jumps apply it at its place among the records
       // (rk4sApplySsRows)
       if (S2K.size() < nSs2 + z + 1) rxMemResize(adjointSweep, S2K, nSs2 + z + 1);
@@ -10931,7 +11082,7 @@ struct rk4sSsIc {
   }
   // interior ss=1: add lam^T dY_ss/dp, then reset lam (the event wipes the history)
   void applySss(const rxAdjVec &S, std::vector<double> &lam, std::vector<double> &mu) {
-    rk4sMuAddSs2(mu, lam, S.data(), nBase, np);
+    rk4sMuAddSs2(mu, lam, S.data(), nBase, nMu);
     std::fill(lam.begin(), lam.begin() + nBase, 0.0);
   }
   // interior sweep step: interior ss=1 add-then-reset (ss=2 is a jump marker).
@@ -10958,20 +11109,19 @@ struct rk4sSsIc {
       return;
     }
     if (winSt < 1 && winE->kind == 1 && winE->search.met) {
-      std::vector<double> nu(lam.begin(), lam.begin() + nBase), muAdd(np, 0.0);
-      if (series(winP, nu, muAdd)) { for (int p = 0; p < np; ++p) mu[p] += muAdd[p]; return; }
+      std::vector<double> nu(lam.begin(), lam.begin() + nBase), muAdd(nMu, 0.0);
+      if (series(winP, nu, muAdd)) { for (int p = 0; p < nMu; ++p) mu[p] += muAdd[p]; return; }
     }
     if (winSt == 0) {
       std::vector<double> Asc(effM, 0.0);
       winSt = exactS(cxSub, cxInd, cxOp, Asc, *winE, winS, false) ? 1 : -1;
     }
-    rk4sMuAddSs2(mu, lam, winS.data(), nBase, np);
+    rk4sMuAddSs2(mu, lam, winS.data(), nBase, nMu);
   }
 };
 
 // seeded adjoint core: seed callback, per-thread state, refusal (shared by every engine)
 #include "adjSeed.h"
-#include "adjEvRec.h"
 
 bool rxAdjSeedActive(void) { return rk4sSeedActive(); }
 
@@ -11006,6 +11156,15 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
       each(n, i);
     }
   }
+  return true;
+}
+// ... without a look at the companion after each stage: the values the step control read, else evaluated here
+static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, const rksTableau &T, void *spH,
+                          const rk4sSpPat &spP, int nBase, std::vector<double> &JV) {
+  const size_t nJ = (size_t)spP.nJ, nSt = rec.nStep() * (size_t)T.s;
+  if (rec.jv.size() != nSt * nJ) return rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [](size_t, int) {});
+  std::swap(JV, rec.jv);
+  for (size_t i = 0; i < nSt; ++i) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;
   return true;
 }
 
@@ -11297,7 +11456,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
         if (useSp) rk4sBlkApplyJ(spP, &JV[(n*s+i)*nJ], rhs, ac, ub, muR.data());
         else rk4sBlkApply(bpat, &FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp], rhs, ac, ub, muR.data());
         if (ftn) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
-        infM.forcing(n, rhs, muR);
+        infM.forcing(n, rhs, muR, i);
         if (jpOff >= 0) { const double *Jpn = useSp ? (Hs.data() + n*nH) : &Jp[n*njp];
           const double *ki = &rec.k[(n*s+i)*nBase];
           for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
@@ -11334,7 +11493,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       for (int p = 0; p < np; ++p) { double v = 0; for (int ii = 0; ii < nBase; ++ii) v += fp[ii*np+p]*rhsbar[ii]; muR[p] += v; }
       dde.stage(n, i, rhsbar.data(), muR);
       dde.jStage(n, rhsbar.data(), &rec.k[(n*s+i)*nBase], muR);
-      infM.forcing(n, rhsbar.data(), muR);   // infusion and bioavailability forcing
+      infM.forcing(n, rhsbar.data(), muR, i);   // infusion and bioavailability forcing
+      rk4sTan::rosStage(rec.tan, T.c[i], T.rd[i], rhsbar.data(), nBase);
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
         const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
@@ -11351,6 +11511,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     }
     if (ftn) { rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muR.data());
       dde.ftStep(n, ftr.data(), muR); }
+    rk4sTan::ros(rec.tan, n, muR);
     for (int m = 0; m < nBase; ++m) lamR[m] = ybar[m];
     dde.startState(n, lamR);
     postStep(n, lamR, muR);
@@ -11372,7 +11533,9 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   auto fin = [&](std::vector<double> &lam, std::vector<double> &mu) {
     if (rec.tan != NULL) rec.tan->close(mu);
     if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-    if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
+    if (!(ssic && ssic->fromSteadyState())) {
+      rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np); rk4sPairIni(-1, lam.data(), mu.data());
+    }
   };
   rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin, stepKBlk);
 }
@@ -11452,7 +11615,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   const int bn = blk.n, sbn = s * blk.n, nfc = n * blk.n;
   std::vector<double> Mf, FX, FC, FP; std::vector<int> pivf;
   rk4sBlkPat bpat;
-  if (useSp) useSp = useBlk = rk4sSpStageJv(ind, rec, T, spH, spP, n, JV, [](size_t, int) {});
+  if (useSp) useSp = useBlk = rk4sSpStageJv(ind, rec, T, spH, spP, n, JV);
   if (useBlk && !useSp) {
     rxMemResize(adjointSweep, FP, nStep*s*nfp); rxMemResize(adjointSweep, FC, nStep*s*nfc);
     std::vector<double> FXtmp(nfx);
@@ -11576,7 +11739,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
         if (useSp) rk4sBlkApplyJ(spP, &JV[(nn*s+i)*nJ], zi, ac, bsc.abar.data(), muR.data());
         else rk4sBlkApply(bpat, &FC[(nn*s+i)*nfc], &FP[(nn*s+i)*nfp], zi, ac, bsc.abar.data(), muR.data());
         for (int c = 0; c < n; ++c) yb[c] += bsc.abar[c];
-        infM.forcing(nn, zi, muR);
+        infM.forcing(nn, zi, muR, i);
       }
       std::vector<double> &lamW = *lamS[k];
       for (int c = 0; c < n; ++c) lamW[c] = yb[c];
@@ -11590,7 +11753,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
     rksImpTranspose(T, rec.h[nn], n, np, &FX[nn*s*nfx], &FP[nn*s*nfp], &Mf[nn*sn*sn], &pivf[nn*sn], lamR.data(),
       z.data(), ybar.data(), muR.data(), [&](int i, const double *zi) {
         dde.stage(nn, i, zi, muR);
-        infM.forcing(nn, zi, muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, zi, muR, i);   // infusion and bioavailability forcing
       });
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     dde.startState(nn, lamR);
@@ -11613,7 +11776,9 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   auto fin = [&](std::vector<double> &lam, std::vector<double> &mu) {
     if (rec.tan != NULL) rec.tan->close(mu);
     if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-    if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
+    if (!(ssic && ssic->fromSteadyState())) {
+      rk4sAddIni(dx0P, lam.data(), mu.data(), n, np); rk4sPairIni(-1, lam.data(), mu.data());
+    }
   };
   rk4sObsSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin, stepKBlk);
 }
@@ -11725,7 +11890,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
       rksImpTranspose(Tm, h, n, np, P.FX.data(), P.FP.data(), P.Wlu.data(), P.piv.data(), lamR.data(), kbar.data(),
         ybar.data(), muR.data(), [&](int i, const double *zi) {
           dde.stage(nn, i, zi, muR);
-          infM.forcing(nn, zi, muR);
+          infM.forcing(nn, zi, muR, i);
         });
       lamR = ybar;
       postStep(nn, lamR, muR);
@@ -11745,7 +11910,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*rhsbar[a]; muR[p]+=v; }
         dde.stage(nn, i, rhsbar.data(), muR);
         dde.jStage(nn, rhsbar.data(), &P.kf[i*n], muR);
-        infM.forcing(nn, rhsbar.data(), muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, rhsbar.data(), muR, i);   // infusion and bioavailability forcing
+        rk4sTan::rosStage(rec.tan, Tm.c[i], Tm.rd[i], rhsbar.data(), n);
         if (jpOff >= 0) { const double *ki=&P.kf[i*n]; for (int p=0;p<np;++p){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jp[(a*n+b)*np+p]*ki[b]; v+=rhsbar[a]*sb;} muR[p]+=v; } }
         if (jyOff >= 0) { const double *ki=&P.kf[i*n]; for (int c=0;c<n;++c){ double v=0; for (int a=0;a<n;++a){ double sb=0; for (int b=0;b<n;++b) sb+=P.Jy[(a*n+b)*n+c]*ki[b]; v+=rhsbar[a]*sb;} ybar[c]+=v; } }
         for (int j = 0; j < i; ++j) { double g=Tm.gam[i*s+j]; if (g!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=(g/h)*rhsbar[m]; } }
@@ -11756,12 +11922,13 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
         for (int j = 0; j < n; ++j) { double v=0; for (int a=0;a<n;++a) v += fx[a*n+j]*kb[a]; ubar[j]=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<n;++a) v += fp[a*np+p]*kb[a]; muR[p]+=v; }
         dde.stage(nn, i, kb, muR);
-        infM.forcing(nn, kb, muR);   // infusion and bioavailability forcing
+        infM.forcing(nn, kb, muR, i);   // infusion and bioavailability forcing
         for (int m = 0; m < n; ++m) ybar[m] += ubar[m];
         for (int j = 0; j < i; ++j) { double aa=Tm.A[i*s+j]; if (aa!=0.0){ double *kbj=&kbar[j*n]; for (int m=0;m<n;++m) kbj[m]+=h*aa*ubar[m]; } }
       }
     }
     if (ft) { rksFtT(P.Ftx.data(), P.Ftp.data(), ftr.data(), n, np, ybar.data(), muR.data()); dde.ftStep(nn, ftr.data(), muR); }
+    if (P.rosen) rk4sTan::ros(rec.tan, nn, muR);
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     postStep(nn, lamR, muR);
   };
@@ -11777,7 +11944,9 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   auto fin = [&](std::vector<double> &lam, std::vector<double> &mu) {
     if (rec.tan != NULL) rec.tan->close(mu);
     if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-    if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
+    if (!(ssic && ssic->fromSteadyState())) {
+      rk4sAddIni(dx0P, lam.data(), mu.data(), n, np); rk4sPairIni(-1, lam.data(), mu.data());
+    }
   };
   rk4sObsSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin);
 }
@@ -11863,7 +12032,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // &rec.a[(n*sN + i)*nBase], time t0 + c_i*h.  The block form keeps FCs[i] (the first n
   // columns, nBase x n) instead of FXs[i] and checks the block structure on the way.
   if (useSp) {
-    useSp = rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [](size_t, int) {});
+    useSp = rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV);
     if (!useSp && !blkDense) useBlk = false;
   }
   if (!useSp) {
@@ -11966,7 +12135,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       const int k = lsc.setOf[ai];
       for (int i = sN - 1; i >= 0 && infM.on; --i) {
         rk4sLaneStageKb(spP, lsc, i, ai, kbB.data());
-        infM.forcing(n, kbB.data(), *muS[k]);
+        infM.forcing(n, kbB.data(), *muS[k], i);
       }
       postStep(n, *lamS[k], *muS[k]);
     }
@@ -11990,7 +12159,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int i = sN - 1; i >= 0; --i) {
         double *kb = kb0 + i * nBase;
         rk4sBlkApply(bpat, &FCs[i][n * nfc], &FPs[i][n * nfp], kb, ac, bsc.abar.data(), muR.data());
-        infM.forcing(n, kb, muR);
+        infM.forcing(n, kb, muR, i);
         rk4sBlkAxpy(Yb, bsc.abar.data(), 1.0, bn, nb, ac, allAct);
         for (int js = 0; js < i; ++js) {
           double aij = T.A[i * sN + js];
@@ -12016,7 +12185,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int p = 0; p < np; ++p) { double s = 0; for (int ii = 0; ii < nBase; ++ii) s += fp[ii * np + p] * kb[ii]; muR[p] += s; }
       dde.stage(n, i, kb, muR);
       // infusion forcing: in-window steps add F_p[ci] += dR/dtheta to the quadrature.
-      infM.forcing(n, kb, muR);   // and the bioavailability forcing
+      infM.forcing(n, kb, muR, i);   // and the bioavailability forcing
       for (int j = 0; j < nBase; ++j) Ybar[j] += abar[j];
       for (int jstage = 0; jstage < i; ++jstage) {
         double aij = T.A[i * sN + jstage];
@@ -12074,13 +12243,17 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   auto fin = [&](std::vector<double> &lam, std::vector<double> &mu) {
     if (rec.tan != NULL) rec.tan->close(mu);
     ssInt.applyWindowIC(lam, mu);        // from a steady state
-    if (!ssInt.fromSteadyState()) rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
+    if (!ssInt.fromSteadyState()) {
+      rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np); rk4sPairIni(-1, lam.data(), mu.data());
+    }
   };
   rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose, seedJ, interior, fin,
     stepKBlk);
 }
 
 
+// the pair rows of a one-step sweep, from its companion h (NULL: it has no second derivatives); lsoda_adjoint.cpp
+rk4sPairs *rk4sPairsOpen(void *h, rxAdjRecList &jl);
 // a companion-only expansion (layout adjoint = 2): the derivative blocks are filled into a stand-in lhs from the
 // Jacobian companion (end of lsoda_adjoint.cpp)
 extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff);
@@ -12112,6 +12285,23 @@ static inline void rk4sRefuseSsIntoLinCmt(bool adj, int wh0, int cmt, rx_solving
 static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
   return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
 }
+// whether the sweep of the solve has pair rows, and whether alag() has rows that read what it was called with
+static bool rk4sPairsAsked(const rx_solving_options *op) {
+  return op->adjoint != 0 && !op->hasDelay && rk4sSeedActive() && rk4sAdj().pairNDir > 0;
+}
+static bool rk4sLagRows(const rx_solving_options *op, bool pairs) {
+  return op->adjDlagOff >= 0 || (pairs && rk4sAdj().h2Dep == 3);
+}
+// the companion of a companion-only expansion, and the pair rows that it has; returns why there is none (NULL)
+static const char *rk4sCompanion(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff, bool pairs,
+                                 rk4sSpGuard &sp, rk4sTanEng &tan, const rk4s_rec &rec, const rksTableau &T) {
+  if ((op->adjoint & 3) == 2) {
+    sp.h = rk4sSpOpen(op, ind, cSub, op->adjNbase, op->adjNp, eff);
+    if (sp.h == NULL && rxAdjLhsFn == NULL) return "the expansion has no Jacobian companion registered (jac =)";
+  }
+  if (!pairs || tan.setPairs(rk4sPairsOpen(sp.h, tan.jl), &rec, T)) return NULL;
+  return "no second-derivative rows for the pairs";
+}
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -12129,29 +12319,26 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double xout;
   int localBadSolve = 0;
 
-  // the dosing records and the eta tangents they move (adjTanJump.h): not with pair rows or delay()
+  // the dosing records and the eta tangents they move (adjTanJump.h): not with delay()
   const bool tanSeed = op->adjoint != 0 && rk4sSeedActive();
-  const bool useTan = op->adjoint != 0 && !(tanSeed && rk4sAdj().pairNDir > 0) && !op->hasDelay;
+  const bool useTan = op->adjoint != 0 && !op->hasDelay;
+  const bool usePair = rk4sPairsAsked(op);
   const rxAdjTanUse tanUse(rx, op, ind);
   const rxAdjTanQuiet tanQuiet(useTan && tanSeed && tanUse.plain);
   const rxAdjTanLay tanL(op->adjNbase, op->adjNp, (op->adjoint & 16) != 0, useTan);
   const char *tanWhy = useTan ? tanUse.noJump(op, ind, tanL) : rk4sDdeTanWhy(op, ind);
 
   rxAdjLagLog lagLog;
-  const rxAdjLagLog::On lagReads(lagLog, ind, op->adjDlagOff >= 0);
+  const rxAdjLagLog::On lagReads(lagLog, ind, rk4sLagRows(op, usePair));
   _adjSsOn.clear();
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
-  rk4sTanEng tan(rx, op, ind, neq[1], eff, c_dydt, useTan && tanUse.dosMod, op->adjoint != 0 && tanUse.dosMod,
-                 tanL);
+  rk4sTanEng tan(rx, op, ind, neq[1], eff, c_dydt, useTan && tanUse.dosMod,
+                 op->adjoint != 0 && tanUse.dosMod, tanL, usePair);
+  rk4s_rec rec;
+  rksTableau T = rksGetTableau(op->stiff);    // tableau for this method (primary if composite)
   rk4sSpGuard spGuard;
-  if ((op->adjoint & 3) == 2) {
-    spGuard.h = rk4sSpOpen(op, ind, neq[1], op->adjNbase, op->adjNp, eff);
-    if (spGuard.h == NULL && rxAdjLhsFn == NULL) {
-      rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff,
-        "the expansion has no Jacobian companion registered (jac =)");
-      return;
-    }
-  }
+  const char *noComp = rk4sCompanion(op, ind, neq[1], eff, usePair, spGuard, tan, rec, T);
+  if (noComp != NULL) { rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, noComp); return; }
   rk4sSpGuard coverGuard;   // output seeds on an expansion with its dense lhs: the companion only forms their covers
   if ((op->adjoint & 3) == 1 && rk4sAdj().pairSeedCover) coverGuard.h =
       rk4sSpCoverOpen(ind, neq[1], op->adjNbase, op->adjNp,
@@ -12186,14 +12373,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   int nRec = adj ? op->adjNbase : neqOde;     // base states recorded per stage
   double *yp;
 
-  rksTableau T = rksGetTableau(op->stiff);    // tableau for this method (primary if composite)
   // Steady-state period recording tableau: record (and later transpose) the ss
   // monodromy period with THIS method's OWN tableau.  For a pure stiff method
   // that records a Rosenbrock/implicit-RK period (rec.J/rec.k), which rk4sSsIc
   // transposes with the matching stage recurrence; for the composite T is the
   // primary explicit tableau (dop853); explicit methods keep their own T.
   rksTableau Tss = T;
-  rk4s_rec rec;
   rec.s = T.s;
   rec.nq = nRec;
   rec.composite = (op->stiff2 > 0) ? 1 : 0;   // AutoSwitch composite (dop853s+ros4s)
@@ -12232,6 +12417,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   keep.acrossDoses = false;
   struct KeepScope { KeepScope(rxStepKeeper *k) { rk4sKeep = k; } ~KeepScope() { rk4sKeep = NULL;
     } } _keepScope(&keep);
+  rec.sp = spGuard.h;
   if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
@@ -12521,6 +12707,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _e.raw = ind->ix[i]; _e.search = _adjSSsearch;
           _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           rxAdjAssign(_e.y, yp, yp + eff);
+          rxAdjAddPending(ind, _e.y);
           if (_adjSSdo2) {
             for (int j = 0; j < eff && j < (int)_adjSS2add.size(); ++j) _e.y[j] -= _adjSS2add[j];
             ss2Evs.push_back(std::move(_e));
@@ -12589,7 +12776,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         _lagRateCmt = -1;
       }
       for (size_t _q = _lagN0; _q < doseRec.size(); ++_q) doseRec[_q].idx = _lagIdx;
-      rk4sInfusRec(infusRec, _infN0, _lagIdx);
+      rk4sInfusRec(infusRec, _infN0, _lagIdx, tan.rows);
       tan.after(i, yp, doseRec, _lagN0, rec.nStep());
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
@@ -12633,7 +12820,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     std::vector<double> _y(_e.y.begin(), _e.y.end());
     if (_e.kind != 1) { _e.pr.per.ev.clear(); _e.pr.per.ii = 0.0; }   // (only the state it leaves, for the lag)
     rk4sSsRecord(ind, op, c_dydt, neq[1], eff, Tss, _e, _y, true);
-    if (_e.kind == 1 && _e.search.met && !_e.pr.closes(_y)) tanWhy = rxAdjPerRec::open;
+    if (_e.kind == 1 && tanWhy == NULL) tanWhy = _e.pr.why(_y, _e.search.met);
   }
   // what the list does not take
   for (const rk4s_dose &d : doseRec) if (backward && tanWhy == NULL && d.type >= 0 && d.type != 13) tanWhy = d.why;

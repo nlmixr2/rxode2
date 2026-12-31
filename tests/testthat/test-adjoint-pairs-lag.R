@@ -24,10 +24,10 @@ rxTest({
       "f(depot) = exp(0.2*ecl)"
     ))
     .expectPairs(.run(.Mb, .p3, .evc))
-    # at steady state the rows are not formed
+    # at steady state
     .evS <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
-    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
-    # equations that read time: no lag rows (the second time derivative of the state would need f_t)
+    .expectPairs(.run(.M, .p3[1, ], .evS))
+    # equations that read time are covered (their time derivatives are rows of the companion)
     .xt <- .rxAdjointExpand(
       rxModelVars(paste0(.zText(sprintf("alag(depot) = %s", .lag)), "\nd/dt(tm) = t*exp(eka)")),
       character(0),
@@ -37,7 +37,7 @@ rxTest({
       outputs = c(o1 = "central"),
       hess = TRUE
     )
-    expect_false(isTRUE(.xt$jacComp$h2$depMove))
+    expect_true(isTRUE(.xt$jacComp$h2$depMove))
     expect_true(any(.xt$jacComp$h2$dep))
   })
 
@@ -120,8 +120,8 @@ rxTest({
     )
     .expectPairs(.run(.Mf, .p3, .evL))
     .expectPairs(.run(.M, .p3, .evL))
-    # the bolus lands with the reset: NA rows, not numbers
-    expect_true(all(is.na(.run(.Mf, .p3, .evL, resetCancelsPending = FALSE)$pair[[1]])))
+    # the bolus lands with the reset
+    .expectPairs(.run(.Mf, .p3, .evL, resetCancelsPending = FALSE))
   })
 
   test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
@@ -166,19 +166,134 @@ rxTest({
     .Mfq <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl + 0.01*eka*WT)"))
     .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "linear")))
     .expectPairs(suppressWarnings(.run(.Mfq, .p3, .evq, covsInterpolation = "spline")), tolerance = 1e-7)
-    # a landing a breakpoint of the interpolation (here a record 1e-6 later) is too close to for the time differences:
-    # NA rows for that subject, not numbers
+    # a landing right before a breakpoint of the interpolation (here a record 1e-6 later)
     .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
     .evb <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
     .evb <- rbind(.evb, data.frame(id = 1, time = 4 + .l1 + 1e-6, evid = 2, amt = 0, cmt = "central"))
     .evb <- .evb[order(.evb$id, .evb$time, -.evb$evid), ]
     .evb$WT <- 60 + 3 * .evb$time
     .rb <- suppressWarnings(.run(.Mfl, .p3, .evb, covsInterpolation = "linear"))
-    expect_true(all(is.na(.rb$pair[[1]][1, ])))
-    expect_lt(max(abs(.rb$pair[[1]][-1, ] - .rb$ref[[1]][-1, ]) / abs(.rb$ref[[1]][-1, ])), 1e-7)
+    .expectPairs(.rb, 1e-7)
     # ... unless f() does not read the covariate
     .Mfn <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)", "wt2 = WT"))
     .expectPairs(suppressWarnings(.run(.Mfn, .p3, .evb, covsInterpolation = "linear")))
+  })
+  test_that("f() that compares a covariate which stands still with its own value, under such a lag time", {
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .ev$sex <- 1
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(c(.lag, "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)*(1 - 0.2*(sex == 1))"))
+    .expectPairs(suppressWarnings(.run(.M, .p3, .ev, covsInterpolation = "linear")))
+  })
+  test_that("f(), rate() and dur() that read the time under a lag time that reads a direction", {
+    # a bolus and an infusion with a data duration read f() where they land, t + lag(p): its rows are composed along the
+    # lag; f() of a fixed rate, rate() and dur() are read at the dose's record
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .f <- "f(depot) = exp(0.5*eka - 0.3*ecl*ecl - 0.05*t*exp(0.3*ecl))"
+    .ev <- function(rate = 0, what = "rate") {
+      .e <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+      .e[[what]] <- ifelse(.e$amt == 40, rate, 0)
+      .e
+    }
+    # (a bioavailability that reads the time only, and one that reads the directions as well)
+    .Mt <- .mk(c(.lag, "f(depot) = exp(-0.05*t)"))
+    .M <- .mk(c(.lag, .f))
+    .expectPairs(.run(.Mt, .p3, .ev()))
+    .r <- .run(.M, .p3, .ev())
+    .expectPairs(.r)
+    expect_identical(.run(.M, .p3, .ev(), cores = 4L)$pair, .r$pair)
+    # two boluses landing together
+    .expectPairs(.run(.M, .p3, .ev3(function(t) data.frame(time = t, evid = 1, amt = c(40, 20), cmt = "depot"))))
+    # infusions: a data duration, a fixed rate, a modeled rate and a modeled duration
+    .expectPairs(.run(.M, .p3, .ev(1.5, "dur")))
+    .expectPairs(.run(.M, .p3, .ev(20)))
+    .Mr <- .mk(c(.lag, .f, "rate(depot) = 20*exp(0.2*eka - 0.03*t)"))
+    .expectPairs(.run(.Mr, .p3, .ev(-1), rateAtDoseTime = TRUE))
+    .Md <- .mk(c(.lag, .f, "dur(depot) = 1.5*exp(0.2*eka - 0.03*t)"))
+    .expectPairs(.run(.Md, .p3, .ev(-2), durAtDoseTime = TRUE))
+    # (without these the solve reads them again at each record, which the rows do not follow)
+    # (a subject without a record during an infusion is served)
+    for (.r in suppressWarnings(list(.run(.Mr, .p3, .ev(-1)), .run(.Md, .p3, .ev(-2))))) {
+      .na <- is.na(.r$pair[[1]][, 1])
+      expect_true(any(.na))
+      expect_lt(max(0, abs(.r$pair[[1]] - .r$ref[[1]])[!.na, ]), 1e-6 * max(abs(.r$ref[[1]])))
+    }
+  })
+  test_that("a replace record under such a lag time with an f() that reads the time", {
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 40, cmt = "depot"))
+    for (.f in c("exp(-0.05*t)", "exp(0.5*eka - 0.3*ecl*ecl - 0.05*t*exp(0.3*ecl))", "exp(0.2*eka - 0.05*tad0())")) {
+      .expectPairs(.run(.mk(c(.lag, paste("f(depot) =", .f))), .p3, .ev))
+    }
+  })
+  test_that("f() under such a lag time where a difference in time would be wrong", {
+    .lag <- "alag(depot) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .f <- function(x) .mk(c(.lag, paste("f(depot) =", x)))
+    # the time after a dose does not change with the landing: the dose times move with it
+    .r0 <- .run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .ev)
+    .expectPairs(.r0)
+    .expectPairs(.run(.f("exp(0.2*eka - 0.05*tafd0())"), .p3, .ev))
+    for (.x in c("tad()", "tlast()", "tfirst()")) {
+      .expectPairs(.run(.f(sprintf("exp(0.2*eka - 0.05*%s)", .x)), .p3, .ev))
+    }
+    # the first dose is one into another compartment, whose lag time is another one (none, or one with directions)
+    .evO <- rbind(data.frame(id = 1:3, time = 0.1, evid = 1, amt = 30, cmt = "central"), .ev[.ev$time > 0.1, ])
+    .evO <- .evO[order(.evO$id, .evO$time), ]
+    for (.o in list(character(0), "alag(central) = exp(-1 - 0.3*eka + 0.2*ecl)")) {
+      for (.x in c("tafd()", "tad(central)")) {
+        .Mo <- .mk(c(.lag, .o, sprintf("f(depot) = exp(0.2*eka - 0.05*%s*exp(ecl))", .x)))
+        .expectPairs(.run(.Mo, .p3, .evO))
+        .expectPairs(.run(.Mo, .p3[1, ], .evO[.evO$id == 1, ], method = "dop853s"), 1e-7)
+      }
+    }
+    # a switch in time right after a landing
+    .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
+    .expectPairs(.run(.f(sprintf("1 - 0.3*(t > %.17g)", 4 + .l1 + 0.003)), .p3, .ev))
+    # step functions of the time, a switch inside && and alone, %% and abs()
+    for (.x in c(
+      "1 - 0.05*floor(t/3) + 0.1*eka",
+      "1 - 0.1*(t > 3 && t < 9) - 0.1*(t > 3)",
+      "1 + 0.1*eka - 0.02*(t %% 5)",
+      "1 + 0.1*eka - 0.02*abs(t - 5)"
+    )) {
+      .expectPairs(.run(.f(.x), .p3, .ev))
+    }
+    # read at the dose's record the time stands still, but the dose times move: NA rows for a rate() or dur(), not
+    # numbers (the forward sensitivities are not right there)
+    .evR <- function(rate) {
+      .e <- .ev
+      .e$rate <- ifelse(.e$amt == 40, rate, 0)
+      .e
+    }
+    .na <- function(M, ev, ...) expect_true(all(is.na(suppressWarnings(.run(M, .p3, ev, ...))$pair[[1]])))
+    .expectPairs(.run(.f("exp(0.2*eka - 0.05*tad0())"), .p3, .evR(20)))
+    .na(.mk(c(.lag, "rate(depot) = 20*exp(0.1*ecl - 0.03*tad0())")), .evR(-1))
+    .na(.mk(c(.lag, "dur(depot) = 1.5*exp(0.1*ecl - 0.03*tad0())")), .evR(-2))
+    # a switch right after a landing, next to an interpolated covariate
+    .evC <- .ev
+    .evC$WT <- 60 + 3 * .evC$time
+    .Ms <- function(at) {
+      .mk(c("alag(depot) = exp(-0.7 + 0.4*eka)", sprintf("f(depot) = exp(0.3*eka*WT/70)*(1 - 0.3*(t > %.17g))", at)))
+    }
+    .l4 <- 4 + exp(-0.7 + 0.4 * .p3$eka[1])
+    .expectPairs(suppressWarnings(.run(.Ms(.l4 + 0.003), .p3, .evC, covsInterpolation = "linear")))
+    .expectPairs(suppressWarnings(.run(.Ms(.l4 + 0.5), .p3, .evC, covsInterpolation = "linear")))
+    # late times
+    .evL <- .ev
+    .evL$time <- .evL$time + 5000
+    .expectPairs(.run(.f("0.7 + 0.3*sin(2*pi*t/24 + eka)"), .p3, .evL))
+    # a covariate that jumps at the record a dose lands on: no derivative there, NA rows as the gradient is declined
+    .p0 <- .p3
+    .p0$eka <- .p0$ecl <- 0
+    .evW <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(3.5, 3.5, 3.5))
+    .evW$WT <- 60 + 3 * .evW$time
+    for (.x in c("exp(0.5*eka*WT/70 - 0.1*WT/70)", "exp(0.5*eka*WT/70 - 0.05*t)")) {
+      .M <- .mk(c("alag(depot) = 0.5*exp(0.4*eka - 0.2*ecl)", paste("f(depot) =", .x)))
+      for (.i in c("locf", "nocb", "midpoint")) {
+        expect_true(all(is.na(suppressWarnings(.run(.M, .p0, .evW, covsInterpolation = .i))$pair[[1]])))
+      }
+    }
   })
   test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
     skip_on_cran()
@@ -271,5 +386,154 @@ rxTest({
         .expectPairs(.run(.M, .p3, .mkEv(function(.i) et(amt = .a, rate = 10, ii = 4, ss = 1, cmt = "central"))))
       }
     }
+  })
+
+  test_that("equations that read the time, or a covariate interpolated in time, under a lag time that reads a direction", {
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot*(1 + 0.3*sin(t))",
+      central = paste0(
+        "exp(tka+eka)*depot*(1 + 0.3*sin(t)) - ",
+        "exp(tcl+ecl-tv)*central*(1 + central/(50 + central))*(1 + 0.2*cos(0.5*t)*exp(ecl))"
+      )
+    ))
+    .lag <- "alag(central) = exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .h$.mk(c(.lag, "f(central) = exp(0.5*eka - 0.3*ecl*ecl)"), third = FALSE)
+    for (.rec in list(c(1, 0), c(1, 20), c(5, 0), c(6, 0))) {
+      .ev <- .ev3(function(t) {
+        data.frame(time = t, evid = .rec[1], amt = if (.rec[1] == 6) 0.6 else 40, cmt = "central")
+      })
+      .ev$rate <- ifelse(.ev$amt == 40 & .ev$evid == 1, .rec[2], 0)
+      .expectPairs(.h$.run(.M, .p3, .ev, fd = TRUE), 1e-7)
+    }
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))*(1 + 0.01*WT*exp(ecl))"
+    ))
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
+    .ev$WT <- 6 + 3 * .ev$time
+    .M <- .h$.mk(.lag, third = FALSE)
+    for (.i in c("linear", "locf")) {
+      .expectPairs(suppressWarnings(.h$.run(.M, .p3, .ev, covsInterpolation = .i, fd = TRUE)), 1e-7)
+    }
+  })
+
+  test_that("more sets in one pass than a byte counts", {
+    # (a multiply that moves gives the model states' costates more than one term)
+    .h <- .adjPairsHarness(c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot*(1 + 0.01*central) - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    ))
+    .M <- .h$.mk("alag(central) = exp(-0.7 + 0.4*eka)")
+    .e <- et(amt = 100, cmt = "depot") |> et(time = 3, amt = 1.6, evid = 6, cmt = "central") |> et(c(1, 2, 5, 9))
+    .e <- as.data.frame(.e)
+    .e$cmt <- ifelse(.e$evid == 0, "central", as.character(.e$cmt))
+    .expectPairs(.h$.run(.M, .p3[1, ], .e, K = 131L))
+  })
+
+  test_that("a right-hand side that counts the doses: each side of a moving dose has its own dose history", {
+    .h <- .adjPairsHarness(
+      c(
+        depot = "-exp(tka+eka)*depot",
+        central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1 + 0.2*NDOSE)*central"
+      ),
+      calls = c(NDOSE = "dosenum()")
+    )
+    .M <- .h$.mk("alag(depot) = 0.5*exp(0.4*eka)", third = FALSE)
+    .p <- .p3[1, ]
+    .d <- data.frame(time = c(0, 4, 4, 6), evid = c(1, 1, 5, 6), amt = c(100, 60, 30, 0.5), cmt = "depot")
+    .d$cmt[3] <- "central"
+    for (.i in list(1:2, 1:4)) {
+      .e <- rbind(.d[.i, ], data.frame(time = c(1, 2, 5, 7, 9), evid = 0, amt = 0, cmt = "central"))
+      .e <- .e[order(.e$time, .e$evid == 0), ]
+      for (.m in c("liblsodaadj", "dop853s", "ros4s")) {
+        .expectPairs(.h$.run(.M, .p, .e, fd = TRUE, method = .m), 1e-7)
+      }
+    }
+  })
+
+  test_that("an f() or rate() at an extremum in the time since another dose", {
+    .lag <- "alag(depot) = 0.5*exp(0.4*eka)"
+    .e <- data.frame(time = c(0, 2.5, 1, 3, 4, 8), evid = c(1, 1, 0, 0, 0, 0), amt = c(100, 50, 0, 0, 0, 0))
+    .e$cmt <- c("depot", rep("central", 5))
+    .e$rate <- 0
+    .e <- .e[order(.e$time), ]
+    .p <- transform(.p3[1, ], eka = 0) # (tad0(depot) is 2 at the second dose)
+    .M <- .mk(c(.lag, "f(central) = 1 + 0.1*(tad0(depot) - 2)^2"), third = FALSE)
+    .Mr <- .mk(c(.lag, "rate(central) = 20*(1 + 0.1*(tad0(depot) - 2)^2)"), third = FALSE)
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, .p, .e, fd = TRUE, method = .m), 1e-6)
+      .r <- suppressWarnings(.run(
+        .Mr,
+        .p,
+        transform(.e, rate = ifelse(time == 2.5, -1, 0)),
+        fd = TRUE,
+        method = .m,
+        rateAtDoseTime = TRUE
+      ))
+      expect_true(all(is.na(.r$pair[[1]])))
+      expect_true(all(.r$ok == 1L)) # (the rest of the subject is served)
+    }
+  })
+
+  test_that("an f() that reads the time of a dose just before it, or the first of two that land together", {
+    .p <- transform(.p3[1, ], eka = 0)
+    .e <- function(time, cmt) {
+      .d <- rbind(
+        data.frame(time = time, evid = 1, amt = 60, cmt = cmt),
+        data.frame(time = c(0.2, 3, 5, 9), evid = 0, amt = 0, cmt = "central")
+      )
+      .d[order(.d$time, .d$evid == 0), ]
+    }
+    # sqrt() has a singularity at 0: the reference is the same f() of a time that is written out
+    .lag <- "alag(depot) = 0.5*exp(0.4*eka)"
+    .M <- .mk(c(.lag, "f(central) = exp(0.1*sqrt(tad0(depot)))"), third = FALSE)
+    .R <- .mk(c(.lag, "f(central) = exp(0.1*sqrt(0.51 - 0.5*exp(0.4*eka)))"))
+    .M1 <- .mk(c(.lag, "f(central) = exp(-0.05*tafd())"), third = FALSE)
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .r <- .run(.M, .p, .e(c(0, 0.51), c("depot", "central")), fd = TRUE, method = .m)
+      .r$ref <- .run(.R, .p, .e(c(0, 0.51), c("depot", "central")), method = .m)$ref
+      .expectPairs(.r, 1e-4)
+      .t <- .e(c(0.5, 1, 4), c("depot", "central", "central"))
+      .r <- suppressWarnings(.run(.M1, .p, .t, fd = TRUE, method = .m))
+      expect_true(all(is.na(.r$pair[[1]])))
+      .t$time[.t$time == 0.5] <- 0.4
+      .expectPairs(.run(.M1, .p, .t, fd = TRUE, method = .m), 1e-6)
+    }
+  })
+
+  test_that("an f() whose value, but not its derivative, stands still with the time since a lagged dose", {
+    .M <- .mk(c("alag(depot) = exp(-0.7 + 0.4*eka)", "f(central) = 1 + ecl*tad(depot)"))
+    .e <- .doseObs(data.frame(time = c(0, 3), evid = 1, amt = 40, cmt = c("depot", "central")))
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, transform(.p3[1, ], eka = 0, ecl = 0), .e, method = .m))
+    }
+  })
+
+  test_that("an f() with an ifelse() whose other branch overflows", {
+    .M <- .mk(c(
+      "alag(central) = exp(-0.7 + 0.4*eka)",
+      "f(central) = ifelse(t > 200, exp(1000*(200 - t)), exp(0.2*ecl))"
+    ))
+    .expectPairs(.run(
+      .M,
+      .p3[1, ],
+      .doseObs(data.frame(time = c(0, 3), evid = 1, amt = 40, cmt = c("depot", "central")))
+    ))
+  })
+
+  test_that("an observation where the last dose lands: the solve holds jumps of the tangents back there", {
+    .M <- .mk("alag(depot) = 0.5*exp(0.4*eka)")
+    .e <- data.frame(time = c(0, 4, 1, 2, 4.5), evid = c(1, 1, 0, 0, 0), amt = c(100, 60, 0, 0, 0))
+    .e$cmt <- ifelse(.e$evid == 1, "depot", "central")
+    .e <- .e[order(.e$time), ]
+    for (.m in c("liblsodaadj", "dop853s")) {
+      .expectPairs(.run(.M, transform(.p3[1, ], eka = 0), .e, method = .m))
+    }
+  })
+})
+
+rxTest({
+  test_that("the lagged steady-state pair rows are reported to nlmixr2est", {
+    expect_true(.rxAdjointDoseFixes()[["sweepLagSs"]])
   })
 })

@@ -141,17 +141,24 @@ rxTest({
     expect_lt(.tjErr(.r$grad, .r$fd), 1e-6)
   })
 
-  test_that("an eta in the lag of a steady-state dose is refused when the equations read the time", {
+  test_that("an eta in the lag of a steady-state dose when the equations read the time (rxode2#3104)", {
     .m <- paste0(sub("cl / v * cent", "cl / v * (1 + 0.3 * sin(t)) * cent", .tjOne, fixed = TRUE), .tjL)
-    .e <- .tjEv(et(amt = 50, cmt = "cent", ss = 1, ii = 6))
-    .tjDeclined(
-      .m,
-      c("eta.cl", "eta.lag"),
-      c("tcl", "tlag", "eta.cl", "eta.lag"),
-      .e,
-      fwd2 = FALSE,
-      why = "read the time"
-    )
+    for (.s in 1:2) {
+      .r <- .tjBoth(
+        .m,
+        c("eta.cl", "eta.lag"),
+        c("tcl", "tlag", "eta.cl", "eta.lag"),
+        .tjEv(et(amt = 50, cmt = "cent") |> et(time = 0.6, amt = 30, cmt = "cent", ss = .s, ii = 6)),
+        fd = TRUE,
+        fwd2 = FALSE,
+        me = c(.tjM, "ros4s", "radauiia5s"),
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 20000L
+      )
+      expect_equal(as.integer(.r$ok), 1L, info = paste("ss", .s))
+      expect_lt(.tjErr(.r$grad, .r$fd), 1e-6, label = paste("ss", .s))
+    }
   })
 
   test_that("a constant steady-state infusion with an eta in its lag", {

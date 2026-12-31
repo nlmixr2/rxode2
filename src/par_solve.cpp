@@ -4547,6 +4547,7 @@ static inline void solveSSCycle(int *neq,
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
+  _rxEsSSClock = xout;
   ind->tlast = tlast;
   if (hasCmt) ind->tlastS[cmt] = tlastS;
 }
@@ -5213,31 +5214,37 @@ static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp,
     _lsSsAll.back() = std::move(S);
   } else _lsSsAll.push_back(std::move(S));
 }
-// the state after an ss dose without what an ss = 2 dose added to: the period's starting state
-static inline void lsSsPeak(std::vector<double> &y, const double *yp, int n) {
+// the state yp with the jumps of the tangents that are held back until the next step
+static void adjWithPending(const rx_solving_options_ind *ind, const double *yp, int n, std::vector<double> &y) {
   rxMemAssign(adjointSsState, y, yp, yp + n);
+  if (ind->esHasPending && ind->esPendingJump != NULL) for (int j = 0; j < n; ++j) y[j] += ind->esPendingJump[j];
+}
+// the state after an ss dose without what an ss = 2 dose added to: the period's starting state, with the jumps of the
+// tangents that the solve holds back until its next step
+static inline void lsSsPeak(const rx_solving_options_ind *ind, std::vector<double> &y, const double *yp, int n) {
+  adjWithPending(ind, yp, n, y);
   if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) y[j] -= _adjSS2add[j];
 }
 // the snapshot just taken keeps its regimen and its period's start
-static inline void lsSsKeepLast(double t, const double *yp, int n) {
+static inline void lsSsKeepLast(const rx_solving_options_ind *ind, double t, const double *yp, int n) {
   if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
   lsSsRegSave(_lsSsAll.back().reg);
-  lsSsPeak(_lsSsAll.back().y0, yp, n);
+  lsSsPeak(ind, _lsSsAll.back().y0, yp, n);
   _lsSsAll.back().search = _adjSSsearch;
 }
-static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
-                                   double amt = 0.0) {
+static inline void lsAdjSnapshotSs(const rx_solving_options_ind *ind, double t, int rec, int ni, const double *yp,
+                                   int n, double ii2 = 0.0, int dcmt = -1, double amt = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
   if (_adjSS2 && (int)_adjSS2peak.size() >= n) lsAdjSnapshotSs2(t, rec, ni, n, ii2, dcmt, amt);
   else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n, dcmt, amt);
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
-    lsSsPeak(_lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
+    lsSsPeak(ind, _lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
     _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
   }
   lsAdjSsKindSet();
-  if (est) lsSsKeepLast(t, yp, n);
+  if (est) lsSsKeepLast(ind, t, yp, n);
 }
 
 // steady-state infusion from the linear solution; returns 1 when it applies
@@ -6573,10 +6580,17 @@ static inline void ssAddSaved(rx_solving_options_ind *ind, int id, int *neq, dou
 static void adjSs2AddLag(rx_solving_options_ind *ind, int id, int cmt, int *neq, double t, const double *yp,
                          const std::vector<double> &rate0, double own, const std::vector<double> &ownS, bool fix) {
   if (!fix || rate0.empty() || !_esOn() || dLagEs == NULL || (int)_adjSS2add.size() < neq[0]) return;
-  std::vector<double> y(yp, yp + neq[0]), ySs(y);
-  for (int j = 0; j < neq[0]; ++j) ySs[j] -= _adjSS2add[j];
-  esSS2LagFix(ind, id, cmt, neq[0], t, ind->solveSave, ySs.data(), y.data(), rate0.data(), own, ownS);
-  for (int j = 0; j < neq[0]; ++j) _adjSS2add[j] += y[j] - yp[j];
+  const int n = neq[0], n1 = _rxEsNState * (1 + _rxEsNParam);
+  std::vector<double> y0, y, ySs(n);
+  adjWithPending(ind, yp, n, y0);
+  // (the second-order terms read the first-order ones of the sum without the lag's: a second pass)
+  for (int pass = 0; pass < (n > n1 ? 2 : 1); ++pass) {
+    for (int j = 0; pass > 0 && j < n1; ++j) y0[j] -= y[j] - y0[j];
+    y = y0;
+    for (int j = 0; j < n; ++j) ySs[j] = y0[j] - _adjSS2add[j];
+    esSS2LagFix(ind, id, cmt, n, t, ind->solveSave, ySs.data(), y.data(), rate0.data(), own, ownS);
+  }
+  for (int j = 0; j < n; ++j) _adjSS2add[j] += y[j] - y0[j];
 }
 
 // dosed copies of the adjoint's tangents among the records (a copy's stop is marked with ii < 0)
@@ -6675,6 +6689,42 @@ static void adjSsStartSet(int *neq, const double *yp, bool ss3, bool reset, t_up
   for (int j = 0; ind->on != NULL && j < n; ++j) if (!ind->on[j]) _adjSSsearch.current[j] = 1;
   rxAdjCovGet(ind, op, _adjSSsearch.par);   // (those x(0) was just read with)
 }
+
+// The cycles of a steady state run on the time since the dose, and the record of a lagged dose leaves them at ii - lag
+// of that clock.  So its doses do not move with alag() (rxEsLag()), and the sensitivities get one shift where the
+// cycles end: those of the state at the time -alag(p), y(-alag(p), p) (_esOnYTotal()), at every order.  A record that
+// moves as a whole with its lag (evid 110, 120, ssAtDoseTime=FALSE) leaves no such state and keeps its jumps
+struct esSSLagShift {
+  rx_solving_options_ind *ind;
+  int *neq;
+  int rec, cmt;
+  double tLag, ssTime;  // the record's time, where alag() is read, and that of its covariates
+  bool armed;
+  esSSLagShift(rx_solving_options_ind *i, int *n, int r, double t, double xp, bool lagged) :
+    ind(i), neq(n), rec(r), cmt(i->cmt), tLag(t), ssTime(xp),
+    armed(lagged && _esOn() && dLagEs != NULL && _rxEsNParam > 0 && _esDense(n[0]) && cmt >= 0 && cmt < _rxEsNState) {
+    _rxEsSSLag = armed;
+  }
+  ~esSSLagShift() { _rxEsSSLag = 0; _rxEsSSClock = NAN; }
+  // the cycles end here: yp is the state they left at `clock` of theirs, and IR the rates there
+  void apply(double *yp, double *IR, double clock) {
+    _rxEsSSClock = NAN;
+    if (!armed) return;
+    armed = false;
+    _rxEsSSLag = 2;
+    int idx = ind->idx;
+    double tlast = ind->tlast, tlastS = ind->tlastS[cmt], time = ind->ssTime;
+    ind->idx = rec;
+    ind->tlast = ind->tlastS[cmt] = ind->curShift;  // as solveSSCycle()
+    ind->ssTime = ssTime;
+    _esOnYTotal(neq[1], clock, tLag, yp, IR, cmt, neq[0], ind, -1.0);
+    ind->idx = idx;
+    ind->tlast = tlast;
+    ind->tlastS[cmt] = tlastS;
+    ind->ssTime = time;
+    _rxEsSSLag = 0;
+  }
+};
 
 // The steady state of a modeled infusion whose window depends on the state
 // (rxode2#2638): the regimen's doses are given one interval at a time from the
@@ -6802,8 +6852,11 @@ struct ssMovingInf {
   // solves to t0 and pushes the stops of the running infusions and the windows
   // still to arrive.  The stop of an unlagged dose's only infusion is kept, not
   // pushed, when keep.
-  bool place(double t0, double lag, int overIi, int regEvid, int extraEvid, bool keep, bool *kept) {
-    if (!(lag > 0 ? cycle(curIi - lag, t0) : start())) return false;
+  bool place(double t0, double lag, int overIi, int regEvid, int extraEvid, bool keep, bool *kept,
+             esSSLagShift &shift) {
+    if (lag > 0 && !cycle(curIi - lag, t0)) return false;
+    shift.apply(yp, InfusionRate, curIi - lag);
+    if (!(lag > 0) && !start()) return false;
     *kept = keep && rate != 0.0 && tStop.size() == 1;
     for (size_t q = 0; !*kept && q < tStop.size(); ++q) {
       pushDosingEvent(t0 + tStop[q], -rates[q], extraEvid, ind);
@@ -7161,9 +7214,8 @@ void handleSS(int *neq,
         infEixds = infBixds+1;
         ignoreDoses[nIgnoredDoses++] = infBixds;
         ignoreDoses[nIgnoredDoses++] = infEixds;
-        dur = getAllTimes(ind, ind->idose[infBixds]);
-        dur2 = getAllTimes(ind, ind->idose[infBixds+1]);
-        dur = dur2-dur;
+        // (the stop's time is that of the start with its lag)
+        dur = getAllTimes(ind, ind->idose[infEixds]) - ind->timeThread[ind->idose[infBixds]];
         dur2 = curIi - dur;
         infSixds = infBixds;
       }
@@ -7228,6 +7280,7 @@ void handleSS(int *neq,
     bool keepStop = false;
     int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     esSSLagScope esLagT(ind, extraN0);
+    esSSLagShift lagShift(ind, neq, *i, xout, xp, isSsLag);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       // a fixed or modeled duration with f() = 0 still pushes infusion windows (rxode2#2355)
@@ -7404,7 +7457,7 @@ void handleSS(int *neq,
         startTimeD;
       bool ok = solveCycles(mv) &&
         mv.place(t0, lagMv, overIi, regEvid, extraEvid,
-                 ssModeledStopKept(rx, ind, !isSsLag, infEixds, op), &keepStop);
+                 ssModeledStopKept(rx, ind, !isSsLag, infEixds, op), &keepStop, lagShift);
       ind->ssTime = NA_REAL;
       if (!ok) {
         badSolveExit(*i);
@@ -7501,6 +7554,7 @@ void handleSS(int *neq,
         double *ssRateYp = ssRateY.empty() ? yp : ssRateY.data();
         double ssRateT = doSSinf ? getAllTimes(ind, ind->idose[infBixds]) : 0.0;
         if (ssModRate) _esSSInfRate(id, ind->cmt, ssRateT, ssRateYp, ind->InfusionRate, neq[0], 1.0);
+        _rxEsSSLag = 0;  // no cycles here, and the end of a continuous infusion moves with alag()
         handleSSinf8(neq,
                      BadDose,
                      InfusionRate,
@@ -7538,6 +7592,7 @@ void handleSS(int *neq,
         }
       }
       if (rateMoved) {
+        _rxEsSSLag = lagShift.armed;
         // solved as an infusion longer than ii
         xp2 = xp;
         dur = curIi;
@@ -7652,6 +7707,7 @@ void handleSS(int *neq,
         solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                       xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
         ind->ssTime = NA_REAL;
+        lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
         if (overIi > 0) {
           // lag > ii: the doses of the overIi earlier intervals arrive in this
           // one, as regular boluses (rateOn/regEvid are only set for infusions)
@@ -7820,6 +7876,7 @@ void handleSS(int *neq,
             pushDosingEvent(startTimeD+curLagExtra,
                             rateOn, extraEvid, ind);
           }
+          lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
           ind->ssTime = NA_REAL;
         } else {
           // infusion without a lag time.
@@ -7827,6 +7884,7 @@ void handleSS(int *neq,
           ind->idx = bi;
           ind->ixds = infBixds;
           // REprintf("Assign ind->ixds to %d (idx: %d) #5\n", ind->ixds, ind->idx);
+          lagShift.apply(yp, InfusionRate, curIi);
           running.startPre(InfusionRate);
           handle_evid(getEvid(ind, ind->idose[infBixds]), neq[0], BadDose, InfusionRate, dose, yp,
                       xout, neq[1], ind);
@@ -8043,11 +8101,13 @@ void handleSS(int *neq,
           } else {
             doNoLag = true;
           }
+          lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
           ind->ssTime = NA_REAL;
         } else {
           doNoLag = true;
         }
         if (doNoLag) {
+          lagShift.apply(yp, InfusionRate, curIi - curLagExtra);  // before the dose given at the record
           // a modeled infusion re-read at each data record (rxode2#1586) ends
           // at its own stop record, which the re-read moves, as when it is not
           // steady state (rxode2#2629)
@@ -8109,6 +8169,7 @@ void handleSS(int *neq,
       armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp,
                 _esOnY(ind, bi, yp, neq[0]));
     }
+    lagShift.apply(yp, InfusionRate, curIi);  // (an unlagged bolus; no-op after the others)
     const int ss2Cmt = ind->cmt;
     double esOwn = 0.0;
     if (doSS2){
@@ -9209,7 +9270,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     if (!localBadSolve){
       ind->idx = i;
       // (the reversal's pair rows of a moving event time read the state before the event)
-      if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0], i);
+      lsAdjPreEvent(xout, yp, neq[0], i);
       const int _lsRaw = ind->ix[i];   // (the record, for lsAdjPostEvent())
       const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
       const double _lsAmt = getDose(ind, ind->ix[i]);   // (and its amount and compartment: the snapshot's regimen)
@@ -9228,7 +9289,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
         if (_lsWasActive) {
           lsAdjSetActive(1);
-          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
+          lsAdjSnapshotSs(ind, xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
         }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
