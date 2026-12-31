@@ -1785,7 +1785,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             // hoist delay() into a common-subexpression assignment -- emitting it
             // into _rxPast would recurse (_rxDelay -> _rxPast -> _rxDelay ...).
             if (!(show_ode == ode_past && strstr(_taLine, "_rxDelay") != NULL)) {
-              appendModelLine(i, _taLine);
+              appendModelLine(i, scCgPartLine(i, _taLine));
             }
           }
           break;
@@ -1816,7 +1816,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           break;
         case TJAC:
           if (show_ode == ode_lhs) sAppend(&sbOut, "  %s", sbPmDt.line[i]);
-          else if (show_ode == ode_jac)  sAppend(&sbOut, "  %s", sbPm.line[i]);
+          else if (show_ode == ode_jac)  sAppend(&sbOut, "  %s", scCgPartLine(i, sbPm.line[i]));
           break;
         case TDDT:
           // d/dt()
@@ -1826,7 +1826,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               show_ode !=10 && show_ode != ode_indLinVec){
             // a d/dt() calling linCmt(): the amounts at t after it, as for TLIN
             if (!linCmtEmitLine(show_ode, i))
-              sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
+              sAppend(&sbOut, "  %s", scCgPartLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]));
           }
           break;
         case PPRN:

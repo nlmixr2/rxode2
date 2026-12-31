@@ -14,6 +14,7 @@
 #define __SUBJCONST_H__
 
 #include "../inst/include/rxMemAlloc.h"
+#include "subjConstHoist.h"
 
 typedef struct {
   int nLine;
@@ -35,6 +36,7 @@ static scInfoT scInfo = {0, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL,
                          NULL, NULL, NULL, NULL};
 
 static inline void scInfoFree(void) {
+  scHoistFree();
   R_Free(scInfo.unit);
   R_Free(scInfo.uStart);
   R_Free(scInfo.uEnd);
@@ -168,6 +170,9 @@ typedef struct {
   unsigned char *cur;  // leaf parameters of the unit being scanned
   char *asg;           // symbols the unit assigns
   char *def;           // symbols the block assigns on every path
+  int *last;           // per symbol: 1 + the last unit assigning it, 0 = none
+  int hoist;           // keep the subject-level parts of the other lines
+  scParT par;
   int outAlloc, outN, leafAlloc, leafN;
 } scWorkT;
 
@@ -207,6 +212,9 @@ static inline void scWorkIni(scWorkT *w, int n, int npar) {
   w->cur  = rxMemTag(fixed, R_Calloc(w->nb, unsigned char));
   w->asg  = rxMemTag(fixed, R_Calloc(NV + 1, char));
   w->def  = rxMemTag(fixed, R_Calloc(NV + 1, char));
+  w->last = rxMemTag(fixed, R_Calloc(NV + 1, int));
+  w->hoist = 0;
+  memset(&w->par, 0, sizeof(w->par));
   w->outAlloc = w->leafAlloc = n + 1;
   w->outN = w->leafN = 0;
 }
@@ -217,6 +225,8 @@ static inline void scWorkFree(scWorkT *w) {
   R_Free(w->cur);
   R_Free(w->asg);
   R_Free(w->def);
+  R_Free(w->last);
+  R_Free(w->par.nd);
 }
 
 // Add what line l reads to the unit's leaf parameters; 0 when it reads a
@@ -301,12 +311,121 @@ static inline void scStoreUnit(scWorkT *w, int u, int a, int b, int cand) {
   for (int k = 0; k < NV; ++k) {
     if (!w->asg[k]) continue;
     w->st[k] = cand ? 1 : 2;
+    w->last[k] = u + 1;
     if (cand) memcpy(w->leaf + (size_t)k * w->nb, w->cur, w->nb);
     scPushOut(w, k);
   }
   scInfo.uOutN[u] = w->outN - scInfo.uOut0[u];
   if (cand) scPushLeaves(w);
   scInfo.uLeafN[u] = w->leafN - scInfo.uLeaf0[u];
+}
+
+// Settle whether node i of a parsed line holds for the subject: a name must be a
+// parameter, or an lhs with a subject-level value this unit does not assign.
+static int scHoistCst(scWorkT *w, int i) {
+  scNodeT *x = &w->par.nd[i];
+  if (x->cst < 0) {
+    int len = x->b - x->a;
+    while (len > 0 && isspace((unsigned char)w->par.s[x->a + len - 1])) len--;
+    int v = scIsStateName(w->par.s + x->a, len) ? -1 : scHoistSym(w->par.s + x->a, len);
+    x->cst = v >= 0 && !w->asg[v] && strncmp(w->par.s + x->a, "rx_", 3) &&
+      (scIsLhsKind(tb.lh[v]) ? w->st[v] == 1 : scInfo.parIdx[v] >= 0);
+    return x->cst;
+  }
+  int c = x->cst;
+  for (int k = x->kid; k >= 0; k = w->par.nd[k].next) c &= scHoistCst(w, k);
+  return w->par.nd[i].cst = c;
+}
+
+// The leaf parameters of node i (into cur) and the last unit assigning a value it reads.
+static int scHoistLeaves(scWorkT *w, int i) {
+  scNodeT *x = &w->par.nd[i];
+  int born = 0;
+  if (x->kid < 0 && x->sym) {
+    int len = x->b - x->a;
+    while (len > 0 && isspace((unsigned char)w->par.s[x->a + len - 1])) len--;
+    int v = scHoistSym(w->par.s + x->a, len);
+    if (scIsLhsKind(tb.lh[v])) {
+      for (int k = 0; k < w->nb; ++k) w->cur[k] |= w->leaf[(size_t)v * w->nb + k];
+      born = w->last[v];
+    } else {
+      w->cur[scInfo.parIdx[v] / 8] |= (unsigned char)(1u << (scInfo.parIdx[v] % 8));
+    }
+  }
+  for (int k = x->kid; k >= 0; k = w->par.nd[k].next) {
+    int b = scHoistLeaves(w, k);
+    if (b > born) born = b;
+  }
+  return born;
+}
+
+// Whether node i holds a call of a costly function.
+static int scHoistCostly(scWorkT *w, int i) {
+  if (w->par.nd[i].root > 1) return 1;
+  for (int k = w->par.nd[i].kid; k >= 0; k = w->par.nd[k].next) {
+    if (scHoistCostly(w, k)) return 1;
+  }
+  return 0;
+}
+
+// Keep the largest subject-level parts below node i that hold a costly call.
+static void scHoistNode(scWorkT *w, int u, int i) {
+  scNodeT *x = &w->par.nd[i];
+  if (!(x->cst && x->sym && x->root && scHoistCostly(w, i))) {
+    for (int k = x->kid; k >= 0; k = w->par.nd[k].next) scHoistNode(w, u, k);
+    return;
+  }
+  const char *s = w->par.s + x->a;
+  int len = x->b - x->a;
+  if (scHoistFind(u, s, len) >= 0) return;
+  memset(w->cur, 0, w->nb);
+  int born = scHoistLeaves(w, i);
+  unsigned int h = scHoistSlot(s, len, born);
+  int k = scHoist.hash[h] - 1;
+  if (k < 0) {
+    if (scHoist.n >= scHMax) return;
+    k = scHoistNew(s, len, u, born);
+    scHoist.hash[h] = k + 1;
+    scHoist.it[k].leaf0 = w->leafN;
+    scPushLeaves(w);
+    scHoist.it[k].leafN = w->leafN - scHoist.it[k].leaf0;
+  }
+  scHoistRef(u, k);
+}
+
+// The parts of the lines of a unit that is not subject-level itself.
+static inline void scHoistUnit(scWorkT *w, int u, int a, int b) {
+  for (int l = a; l <= b; ++l) {
+    if (!scHoistable(sbPm.lType[l])) continue;
+    int r = scParseLine(&w->par, sbPm.line[l]);
+    if (r < 0) continue;
+    scHoistCst(w, r);
+    scHoistNode(w, u, r);
+  }
+}
+
+// A loop assigns values its earlier lines read again: no parts are kept.
+static inline int scHasLoop(void) {
+  for (int i = 0; i < sbPm.n; ++i) {
+    if (sbPm.lType[i] == TLOGIC && strstr(sbPm.line[i], "while") != NULL) return 1;
+  }
+  return 0;
+}
+
+// options(rxode2.subjConstPart = FALSE) keeps whole lines only.
+static inline int scPartEnabled(void) {
+  SEXP o = Rf_GetOption1(Rf_install("rxode2.subjConstPart"));
+  if (o == R_NilValue) return 1;
+  return Rf_asLogical(o) == TRUE;
+}
+
+static inline void scHoistBegin(scWorkT *w, int enable) {
+  w->hoist = enable && scPartEnabled() && !scHasLoop();
+  if (!w->hoist) return;
+  scHoistNames();
+  sIni(&scHoist.txt);
+  scHoist.txtOn = 1;
+  scHoist.hash = rxMemTag(fixed, R_Calloc(4 * scHMax, int));
 }
 
 // Scan the unit starting on line i; returns its last line.
@@ -322,6 +441,7 @@ static inline int scScanUnit(scWorkT *w, int u, int i, int enable) {
     if (!scLineOk(w, l)) cand = 0;
   }
   if (cand && s0 >= 0) cand = scBlockDefOk(w, s0);
+  if (!cand && w->hoist) scHoistUnit(w, u, i, b);
   scStoreUnit(w, u, i, b, cand);
   return b;
 }
@@ -335,6 +455,7 @@ static inline void scClassify(int enable) {
   scWorkIni(&w, n, scParIdx());
   // simeta()/simeps() rewrite the parameters in the middle of the model
   if (tb.simflg != 0) enable = 0;
+  scHoistBegin(&w, enable);
   int u = 0;
   for (int i = 0; i < n; ++i, ++u) {
     i = scScanUnit(&w, u, i, enable);
@@ -383,6 +504,16 @@ static inline void scLayout(int *nKey, int *nCand, int *nVal) {
       }
     }
   }
+  // the parts of the other lines (subjConstHoist.h): a flag and a value each
+  for (int h = 0; h < scHoist.n; ++h) {
+    for (int k = 0; k < scHoist.it[h].leafN; ++k) {
+      int p = scInfo.leafPar[scHoist.it[h].leaf0 + k];
+      nKey[0] += !seen[p];
+      seen[p] = 1;
+    }
+  }
+  nCand[0] += scHoist.n;
+  nVal[0] += scHoist.n;
   R_Free(seen);
 }
 

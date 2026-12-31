@@ -43,6 +43,14 @@
 
 ## New features
 
+- A costly call inside a line that reads a state, such as `km^g` in
+  `cp^g/(km^g + cp^g)` or an `exp()` of parameters in a `d/dt()`, is computed
+  once per subject when it reads only subject-level values, as whole lines
+  already are.  Results are bitwise the same.  The right-hand side of a sigmoid
+  effect model written that way takes about a quarter less time; a model already
+  passed through `rxOptExpr()` is unchanged.  `options(rxode2.subjConstPart =
+  FALSE)` turns this off.
+
 - `rxSolve()` warns once when a supplied value and an assignment of the same
   variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
   assigned twice, `WT` keeps its value from record to record, like the maximum

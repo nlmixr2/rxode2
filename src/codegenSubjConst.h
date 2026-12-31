@@ -29,6 +29,10 @@ static int _scOn = 0;        // this model has subject-level units
 static int _scSize = 0;      // doubles per thread (the int header is in gon)
 static int _scNKey = 0;
 static int _scNCand = 0;
+static int _scNUnit = 0;     // candidate units; the parts (subjConstHoist.h) follow them
+static int _scHVal = 0;      // first value slot of the parts
+static sbuf _scHLine;        // a line with its parts read from the block
+static int _scHLineOn = 0;
 static int *_scKeyPar = NULL; // key j -> its _PP index
 static int *_scKeyOf = NULL;  // _PP index -> key j, -1 when not a key
 static int *_scK = NULL;      // unit -> candidate index, -1 when not one
@@ -46,8 +50,18 @@ static inline void scCgFree(void) {
   R_Free(_scVal);
   R_Free(_scSame);
   scInfoFree();
+  if (_scHLineOn) sFree(&_scHLine);
+  _scHLineOn = 0;
+  _scNUnit = _scHVal = 0;
   _scOn = _scSize = _scNKey = _scNCand = _scFetched = 0;
   _scGroupBreak = -1;
+}
+
+// the key of leaf parameter p, added when it is new
+static inline void scCgAddKey(int p, int *nk) {
+  if (_scKeyOf[p] >= 0) return;
+  _scKeyOf[p] = *nk;
+  _scKeyPar[(*nk)++] = p;
 }
 
 static inline void scCgSetup(void) {
@@ -76,18 +90,67 @@ static inline void scCgSetup(void) {
     _scVal[u] = v;
     v += scInfo.uOutN[u];
     for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
-      int p = scInfo.leafPar[scInfo.uLeaf0[u] + j];
-      if (_scKeyOf[p] < 0) {
-        _scKeyOf[p] = nk;
-        _scKeyPar[nk++] = p;
-      }
+      scCgAddKey(scInfo.leafPar[scInfo.uLeaf0[u] + j], &nk);
     }
     _scSame[u] = 1;
     for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
       if (strcmp(sbPm.line[l], sbPmDt.line[l])) _scSame[u] = 0;
     }
   }
+  _scNUnit = k;
+  _scHVal = v;
+  for (int h = 0; h < scHoist.n; ++h) {
+    for (int j = 0; j < scHoist.it[h].leafN; ++j) {
+      scCgAddKey(scInfo.leafPar[scHoist.it[h].leaf0 + j], &nk);
+    }
+  }
+  sIni(&_scHLine);
+  _scHLineOn = 1;
   _scOn = 1;
+}
+
+// append part h's text
+static inline void scCgPartText(sbuf *sb, int h) {
+  sAppend(sb, "%.*s", scHoist.it[h].len, scHoist.txt.s + scHoist.it[h].a);
+}
+
+// Write [from, node's end) of a parsed line, node i's parts read from the block;
+// returns the position written up to.
+static int scCgPartNode(scParT *P, int u, int i, int from) {
+  scNodeT *x = &P->nd[i];
+  int h = x->root ? scHoistFind(u, P->s + x->a, x->b - x->a) : -1;
+  if (h >= 0) {
+    sAppend(&_scHLine, "%.*s((_sc != NULL && _sc[%d] != 0.0) ? _sc[%d] : (", x->a - from, P->s + from,
+            2 * _scNKey + _scNUnit + h, _scHVal + h);
+    scCgPartText(&_scHLine, h);
+    sAppend(&_scHLine, "%s", "))");
+    return x->b;
+  }
+  // the children are linked last first
+  int n = 0;
+  for (int k = x->kid; k >= 0; k = P->nd[k].next) n++;
+  for (int j = n - 1; j >= 0; --j) {
+    int k = P->nd[i].kid;
+    for (int m = 0; m < j; ++m) k = P->nd[k].next;
+    from = scCgPartNode(P, u, k, from);
+  }
+  return from;
+}
+
+// Line i as this function writes it: its subject-level parts are read from the
+// block, computed in place when the block does not hold them.
+static inline const char *scCgPartLine(int i, const char *line) {
+  if (!_scFetched || scHoist.n == 0 || !scHoistable(sbPm.lType[i]) || !scHoistAny(scInfo.unit[i])) return line;
+  scParT P;
+  memset(&P, 0, sizeof(P));
+  int r = scParseLine(&P, line);
+  if (r >= 0) {
+    sClear(&_scHLine);
+    int at = scCgPartNode(&P, scInfo.unit[i], r, 0);
+    sAppend(&_scHLine, "%s", line + at);
+  }
+  R_Free(P.nd);
+  return r >= 0 ? _scHLine.s : line;
 }
 
 // After the extraC.h include: the slot setter and the slice fetch.
@@ -174,7 +237,7 @@ static inline int scCgNeeded(int show_ode) {
   // the slice this function keeps; the model loop computes the same one
   cslForFunction(show_ode);
   for (int u = 0; u < scInfo.nUnit; ++u) {
-    if (_scK[u] >= 0 && scCgUnitKept(u, show_ode)) return 1;
+    if ((_scK[u] >= 0 || scHoistAny(u)) && scCgUnitKept(u, show_ode)) return 1;
   }
   return 0;
 }
@@ -197,6 +260,12 @@ static inline int *scCgUseFill(void) {
     if (_scK[u] < 0) continue;
     for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) cslMarkLine(l, idf);
   }
+  sClear(&_scHLine);
+  for (int h = 0; h < scHoist.n; ++h) {
+    scCgPartText(&_scHLine, h);
+    sAppend(&_scHLine, "%s", ";");
+  }
+  cslMarkText(_scHLine.s, idf);
   int *use = cslUseOfIds(idf);
   for (int u = 0; u < scInfo.nUnit; ++u) {
     if (_scK[u] < 0) continue;
@@ -295,12 +364,18 @@ static inline void scCgWriteTabs(void) {
   for (int u = 0; u < scInfo.nUnit; ++u) {
     if (_scK[u] >= 0) sAppend(&sbOut, "%d,", scInfo.uLeafN[u]);
   }
+  for (int h = 0; h < scHoist.n; ++h) sAppend(&sbOut, "%d,", scHoist.it[h].leafN);
   sAppend(&sbOut, "0};\n");
   scCgTabOpen("_uKey");
   for (int u = 0; u < scInfo.nUnit; ++u) {
     if (_scK[u] < 0) continue;
     for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
       sAppend(&sbOut, "%d,", _scKeyOf[scInfo.leafPar[scInfo.uLeaf0[u] + j]]);
+    }
+  }
+  for (int h = 0; h < scHoist.n; ++h) {
+    for (int j = 0; j < scHoist.it[h].leafN; ++j) {
+      sAppend(&sbOut, "%d,", _scKeyOf[scInfo.leafPar[scHoist.it[h].leaf0 + j]]);
     }
   }
   sAppend(&sbOut, "0};\n");
@@ -335,9 +410,18 @@ static inline void scCgWriteMarks(void) {
           "      _ok &= (_sc[%d + _uKey[_d]] >= 0.0);\n"
           "      if (_ch != NULL) _new |= _ch[_uKey[_d]];\n    }\n"
           "    _sc[%d + _u] = _ok ? 1.0 : 0.0;\n"
-          "    _all &= _ok;\n"
+          "    if (_u < %d) _all &= _ok;\n"
           "    _rfB[_u] = (char)(_ok && _new);\n  }\n",
-          _scNCand, _scNKey, 2 * _scNKey);
+          _scNCand, _scNKey, 2 * _scNKey, _scNUnit);
+}
+
+// The parts first used by unit u, after every unit before it.
+static inline void scCgFillParts(int u, int *h) {
+  for (; *h < scHoist.n && scHoist.it[*h].unit == u; ++*h) {
+    sAppend(&sbOut, "  if (_rf[%d]) {\n    _sc[%d] = ", _scNUnit + *h, _scHVal + *h);
+    scCgPartText(&sbOut, *h);
+    sAppend(&sbOut, "%s", ";\n  }\n");
+  }
 }
 
 // _rxSubjConst(): fill the subject's slice.
@@ -369,7 +453,9 @@ static inline void scCgWriteFn(void) {
   // only the per-unit blocks may be cut into parts (ckApply): the marks are short loops over tables
   sAppend(&sbOut, "  char *_rf = _rfB;\n");
   _ckBodyAt = sbOut.o;
+  int part = 0;
   for (int u = 0; u < scInfo.nUnit; ++u) {
+    scCgFillParts(u, &part);
     if (_scK[u] < 0) continue;
     int ok = 2 * _scNKey + _scK[u];
     sAppend(&sbOut, "  if (_sc[%d] != 0.0) {\n    if (_rf[%d]) {\n", ok, _scK[u]);

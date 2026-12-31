@@ -1945,6 +1945,9 @@ rxTrans.default <- function(
     if (!isTRUE(getOption("rxode2.subjConstCovKey", TRUE))) {
       .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConstCovKey=0"), serialize = TRUE, algo = "md5")
     }
+    if (!isTRUE(getOption("rxode2.subjConstPart", TRUE))) {
+      .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConstPart=0"), serialize = TRUE, algo = "md5")
+    }
     ## a function registered with rxImpureFun() keeps its lines per call; the
     ## rxode2.fullOpt key already carries the registration unless it is "none"
     if (length(.rxImpureEnv$names) > 0L && identical(fullOptKey, "")) {
