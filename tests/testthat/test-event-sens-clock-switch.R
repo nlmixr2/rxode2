@@ -161,4 +161,99 @@ rxTest({
     expect_no_warning(rxode2(.mod("tad() > 0"), calcSens = "tl"))
     expect_no_warning(rxode2("k <- exp(lk)\nif (tad() > 1) k <- 0.7\nd/dt(cent) <- -k*cent", calcSens = "lk"))
   })
+
+  # the first- and second-order derivative of `st` to p at the last observation
+  .at <- function(txt, p, ev, st = "a") {
+    .m <- rxode2(txt, calcSens = "p", calcSens2 = "p")
+    .s <- .slv(.m, c(p = p), ev)
+    .s <- .s[nrow(.s), ]
+    c(.s[[paste0("rx__sens_", st, "_BY_p__")]], .s[[paste0("rx__sens_", st, "_BY_p_BY_p__")]])
+  }
+
+  test_that("a switch moves with an alag() through the state it reads", {
+    skip_on_cran()
+    # x(1) = p: the dose lands at 1.25 + p and a decays from 2.25 + p on
+    .ev <- et(amt = 1, time = 1, cmt = "a") |> et(4)
+    expect_equal(
+      .at("d/dt(x) = p\nalag(a) = 0.25 + x\nd/dt(a) = -a*(tad(a) > 1)", 0.25, .ev),
+      rep(exp(-1.5), 2),
+      tolerance = 1e-7
+    )
+  })
+
+  test_that("a dose that lands at the time of a switch is in its second order", {
+    skip_on_cran()
+    .ev <- et(amt = 1, cmt = "a") |> et(amt = 1, time = 1, cmt = "b") |> et(2)
+    # a(2) = 2 exp(1 - p) - 1
+    expect_equal(
+      .at("alag(a) = p\nalag(b) = p\nd/dt(a) = b + a*(tad(a) > 1)\nd/dt(b) = 0", 0.5, .ev),
+      c(-2, 2) * exp(0.5),
+      tolerance = 1e-7
+    )
+    # the right-hand side changes at the dose too (tad0() restarts)
+    .txt <- paste(
+      "ka <- 0.5",
+      "if (tad(depot) > 2) ka <- 0.5 + 0.3*exp(-tad0())",
+      "alag(depot) <- exp(tl)",
+      "alag(cent) <- exp(tl)",
+      "d/dt(depot) <- -ka*depot",
+      "d/dt(cent) <- ka*depot - 0.25*cent",
+      sep = "\n"
+    )
+    .check(
+      .txt,
+      et(amt = 70, cmt = "depot") |> et(amt = 25, time = 2, cmt = "cent") |> et(.obs, cmt = "cent"),
+      .p["tl"]
+    )
+  })
+
+  test_that("a threshold on the time and one on the dose clock with the same value are two switches", {
+    skip_on_cran()
+    .ev <- et(amt = 1, time = 0.5) |> et(4)
+    expect_equal(.at("u = tad() > p\nv = t > p\nd/dt(a) = u + v", 1, .ev), c(-2, 0), tolerance = 1e-7)
+    expect_equal(.at("v = t > p\nu = tad() > p\nd/dt(a) = u + v", 1, .ev), c(-2, 0), tolerance = 1e-7)
+  })
+
+  test_that("a steady state keeps the switch that counts from another compartment's lagged dose", {
+    skip_on_cran()
+    .txt <- "alag(a) = p\nd/dt(a) = -a\nd/dt(b) = -(0.1 + 0.2*(tafd() > 1))*b"
+    .ev <- et(amt = 1, cmt = "a") |> et(amt = 1, time = 2, cmt = "b", ss = 1, ii = 4) |> et(3, cmt = "b")
+    # the cycle's clock runs from 0 to 4 and switches at 1 + p; the last hour is all past the switch
+    .b <- function(p) exp(-0.3) / (1 - exp(-0.1 * (1 + p) - 0.3 * (3 - p)))
+    .h <- 1e-3
+    expect_equal(
+      .at(.txt, 0.5, .ev, "b"),
+      c(.b(0.5 + .h) - .b(0.5 - .h), 2 * (.b(0.5 + .h) - 2 * .b(0.5) + .b(0.5 - .h)) / .h) / (2 * .h),
+      tolerance = 1e-5
+    )
+  })
+
+  test_that("a switch that counts from the first dose is still there after a reset", {
+    skip_on_cran()
+    .ev <- et(amt = 1) |> et(time = 1, evid = 3) |> et(3)
+    expect_equal(.at("d/dt(a) = tafd() > p", 2, .ev), c(-1, 0), tolerance = 1e-7)
+    expect_equal(.at("alag(a) = 0.1*p\nd/dt(a) = tafd() > p", 2, .ev), c(-1.1, 0), tolerance = 1e-7)
+  })
+
+  test_that("tlast0() and tfirst0() are 0 before the first dose", {
+    skip_on_cran()
+    for (.f in c("tlast0", "tfirst0")) {
+      .txt <- paste0("d/dt(a) = t > ", .f, "() + p")
+      expect_equal(.at(.txt, 1, et(amt = 1, time = 3) |> et(c(0, 2))), c(-1, 0), tolerance = 1e-7, info = .f)
+      # and again after the dose
+      expect_equal(.at(.txt, 1, et(amt = 1, time = 3) |> et(c(0, 6))), c(-2, 0), tolerance = 1e-7, info = .f)
+    }
+  })
+
+  test_that("the number of mtime() does not limit the switches on the dose clock", {
+    skip_on_cran()
+    .mt <- paste0("mtime(m", 1:90, ") = ", 10 + (1:90) / 10, "\n", collapse = "")
+    .s <- .slv(
+      rxode2(paste0(.mt, "d/dt(a) = -a*(tad() > p)"), calcSens = "p"),
+      c(p = 1),
+      et(amt = 1) |> et(3)
+    )
+    .s <- .s[.s$time == 3, ]
+    expect_equal(c(.s$a, .s$rx__sens_a_BY_p__), rep(exp(-2), 2), tolerance = 1e-7)
+  })
 })

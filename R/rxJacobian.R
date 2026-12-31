@@ -881,7 +881,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .g <- symengine::expand(.clock - .d / .f)
   ## tlast0()/tfirst0() are 0 before the first dose, where `t > tlast0() + g` switches at g; tad0() is 0 until then
   .last <- symengine::Function(
-    if (!.tad) .fn else if (.fn == "tad0") "tlast" else "tfirst"
+    if (!.tad) {
+      .fn
+    } else if (.fn == "tad0") {
+      "tlast"
+    } else {
+      "tfirst"
+    }
   )
   list(
     root = .last(symengine::get_args(.c)[[1L]]) + .g,

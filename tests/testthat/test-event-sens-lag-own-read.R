@@ -95,6 +95,15 @@ rxTest({
       addlKeepsCov = TRUE,
       covsInterpolation = "linear"
     )
+    # nor does a right-hand side that reads t
+    .check(
+      "d/dt(a) <- t - exp(lk)*a\nalag(a) <- exp(ll)*(wt/70)\n",
+      .p,
+      .plain,
+      "a",
+      addlKeepsCov = TRUE,
+      covsInterpolation = "linear"
+    )
     # an adjoint does not carry that jump
     expect_error(suppressWarnings(rxSolveAdjointRk4(
       .txt,
@@ -105,6 +114,23 @@ rxTest({
       addlKeepsCov = TRUE
     )))
   })
+})
+
+test_that("a covariate step or slope next to a lagged dose, in closed form", {
+  .ev <- data.frame(time = c(0, 1, 3), evid = c(0, 1, 0), amt = c(0, 1, 0), wt = c(1, 3, 3))
+  .at <- function(lag, ev, how) {
+    .m <- rxode2(paste0("alag(a) = ", lag, "\nd/dt(a) = wt\n"), calcSens = "p", calcSens2 = "p")
+    .s <- rxSolve(.m, c(p = 0), ev, addlKeepsCov = TRUE, covsInterpolation = how, returnType = "data.frame")
+    c(.s$rx__sens_a_BY_p__[2], .s$rx__sens_a_BY_p_BY_p__[2])
+  }
+  # a(3) = 7 - 2 p^2: the lag is stationary at p = 0, its second derivative is not
+  expect_equal(.at("0.5 + p^2", .ev, "locf"), c(0, -4), tolerance = 1e-6)
+  # a(3) = 5.5 - p: only the slope after the dose changes with the lag
+  .ev$wt <- c(1, 1, 3)
+  expect_error(suppressWarnings(.at("0.5 + p", .ev, "linear")), "could not solve")
+  # constant next to the dose
+  .ev$wt <- 2
+  expect_equal(.at("0.5 + p", .ev, "linear"), c(0, 0), tolerance = 1e-6)
 })
 
 test_that("an adjoint declines an f() reading tlast0() beside an estimated alag()", {

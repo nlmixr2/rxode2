@@ -3916,8 +3916,12 @@ typedef struct {
   rx_solving_options_ind *ind;
 } _esTl;
 
+static inline int _esMtDt(int id, double t, double *y, int neq, const double *v, double *out,
+                          rx_solving_options_ind *ind);
+
 // d(dF)/dt along x' (= rPre) at a fixed dose history; dF = f(x; -) - f(x; +).
-// Each history by a one-sided difference on its own side of the event: forward
+// With a table of moving switches exactly, at the switches' positions at xout (one of them may be there too, and a
+// difference would step over it); else each history by a one-sided difference on its own side of the event: forward
 // for one with a dose at this time (tad() < 0 is not its side), else backward.
 static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
   static const double coef[3] = {-3.0, 4.0, -1.0};
@@ -3926,7 +3930,9 @@ static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
   for (int side = 0; side < 2; side++) {
     if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
     double sg = rxDoseClockAt(s->ind, s->xout + s->ind->curShift) ? 1.0 : -1.0;
-    for (int j = 0; j < 3; j++) {
+    const int exact = _esMtDt(s->id, s->xout, s->yp, s->neq, s->rPre, rS, s->ind);
+    for (int k = 0; exact && k < s->ns; k++) dFt[k] += (side == 1 ? 1.0 : -1.0) * rS[k];
+    for (int j = exact ? 3 : 0; j < 3; j++) {
       memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
       for (int k = 0; k < s->ns; k++) ys[k] += sg * j * eps * s->rPre[k];
       _esRhsFull(s->id, s->xout + sg * j * eps, ys, s->neq, rS, s->ind);
@@ -6226,6 +6232,12 @@ static inline size_t _esMtTimeOff(int nMt) {
   return nMt * np * (1 + np2) + _rxEsNState + np2;
 }
 
+// Doubles of the dMt table with its leading slot
+static inline size_t _esMtTabSize(const rx_solve *rx, int nMt) {
+  return _esMtTimeOff(nMt) + 2 * (size_t)nMt + 2 + 2 * (size_t)rx->npars +
+    (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState;
+}
+
 // The dMt table at t: a dose-clock time is read on the model's clock and used on the solver's
 static inline void _esMtTab(rx_solve *rx, rx_solving_options_ind *ind, int nMt, double t,
                             double *yp, double *b) {
@@ -6239,12 +6251,30 @@ static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int ne
                                double *yp, std::vector<double> &b, int *nMt) {
   *nMt = _esMtN(ind, neq, t, yp);
   if (*nMt <= rx->nMtime) return false;
-  size_t nb = _esMtTimeOff(*nMt) + 2 * (size_t)*nMt + 1 + 2 * (size_t)rx->npars +
-    (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState;
-  rxMemAssign(fixed, b, nb + 1, 0.0);
+  rxMemAssign(fixed, b, _esMtTabSize(rx, *nMt), 0.0);
   b[0] = ind->idx < 0 ? 1.0 : 0.0;
   _esMtTab(rx, ind, *nMt, t, yp, b.data() + 1);
   return true;
+}
+
+// d/dt of the physical right-hand side at t along dy/dt = v (ns), between the switches: f_t of the dMt table + J v.
+// 0 (out untouched) when the model has no table with it.
+static inline int _esMtDt(int id, double t, double *y, int neq, const double *v, double *out,
+                          rx_solving_options_ind *ind) {
+  const int nMt = _esMtN(ind, neq, t, y), np = _rxEsNParam;
+  if (nMt <= 0 || _rxEsNParam2 <= 0) return 0;
+  std::vector<double> b, jv;
+  rxMemAssign(fixed, b, _esMtTabSize(ind->rx ? ind->rx : &rx_global, nMt), 0.0);
+  rxMemAssign(fixed, jv, _rxEsNState, 0.0);
+  if (!_esJv(id, t, y, _rxEsNState, neq, v, jv.data(), NULL, ind)) return 0;
+  b[0] = 1.0;
+  {
+    rxDoseClockScope side(ind, t);
+    dMtEs(id, t, y, b.data() + 1);
+  }
+  const double *ft = b.data() + 1 + (size_t)nMt * np * (1 + _rxEsNParam2);
+  for (int k = 0; k < _rxEsNState; k++) out[k] = ft[k] + jv[k];
+  return 1;
 }
 
 // Whether switch k of the table b moves with a parameter
@@ -6531,7 +6561,8 @@ static inline int isPassObsEs(int evid) {
 // D = f(y, ta) - f(y, tb).  It composes with the dose's own jump, which reads
 // both sides at tau: (tau - d, tau) before the dose and (tau, tau + d) after it.
 // d/dtau of D along the trajectory, which moves with f(ta): (f_t + J fa)(ta)
-// - (f_t + J fa)(tb), f_t by a one-sided difference on its side of the step.
+// - (f_t + J fa)(tb), f_t from the table of moving switches (_esMtDt()), else by a
+// one-sided difference on its side of the step.
 // 0 when J cannot be applied.
 static inline int _esLagCovDt(int id, int neq, double *y0, double ta, double tb, const double *fa,
                               const double *fb, double *dDdt, rx_solving_options_ind *ind) {
@@ -6542,6 +6573,10 @@ static inline int _esLagCovDt(int id, int neq, double *y0, double ta, double tb,
   rxMemAssign(fixed, jb, ns, 0.0);
   rxMemAssign(fixed, fh, neq, 0.0);
   int nj[2]; nj[0] = neq; nj[1] = id;
+  if (_esMtDt(id, ta, y0, neq, fa, ja.data(), ind) && _esMtDt(id, tb, y0, neq, fa, jb.data(), ind)) {
+    for (int k = 0; k < ns; k++) dDdt[k] = ja[k] - jb[k];
+    return 1;
+  }
   if (!_esJv(id, ta, y0, ns, neq, fa, ja.data(), NULL, ind) ||
       !_esJv(id, tb, y0, ns, neq, fa, jb.data(), NULL, ind)) {
     return 0;
@@ -6753,7 +6788,9 @@ static inline int _esLagCovDue(int evid, int neq, double *yp, double xout, int i
   // (a lag that is stationary in p still moves the step at second order)
   if (!_esLagMoves(s->L1.data(), s->L2.data(), s->cmt, np, np2, np2 > 0) &&
       std::all_of(s->LQ.begin() + (s->LQ.empty() ? 0 : s->cmt * np2),
-                  s->LQ.begin() + (s->LQ.empty() ? 0 : (s->cmt + 1) * np2), [](double v) { return v == 0.0; })) return 0;
+                  s->LQ.begin() + (s->LQ.empty() ? 0 : (s->cmt + 1) * np2), [](double v) { return v == 0.0; })) {
+    return 0;
+  }
   if (np2 > 0) s->G = _esRhsQ(id, xout, yp, ns, np2);
   return 1;
 }
