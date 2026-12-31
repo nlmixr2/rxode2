@@ -361,7 +361,10 @@ int getIndCmt(rx_solving_options* op, rx_solving_options_ind* ind, int kk) {
     rxApiError("[getIndCmt]: kk (%d) should be between [0, %d)", kk, ind->n_all_times);
     return 0;
   }
-  double v = ind->cov_ptr[(size_t)ind->n_all_times * (size_t)op->cmtCov + (size_t)kk];
+  // the covariates hold the data rows only: a record a solve pushed has none, and it
+  // does not move the other columns
+  if (kk >= ind->n_all_times_orig) return 1;
+  double v = ind->cov_ptr[(size_t)ind->n_all_times_orig * (size_t)op->cmtCov + (size_t)kk];
   if (ISNA(v) || ISNAN(v)) return NA_INTEGER;
   return (int) v;
 }
@@ -382,7 +385,8 @@ void setIndCmt(rx_solving_options* op, rx_solving_options_ind* ind, int kk, int 
   // finite value that ISNA() does not recognize and that covariate interpolation would
   // treat as a real compartment number.  Round-trip it as the double NA instead, which
   // is what getIndCmt() reads back as NA_INTEGER.
-  ind->cov_ptr[(size_t)ind->n_all_times * (size_t)op->cmtCov + (size_t)kk] =
+  if (kk >= ind->n_all_times_orig) return;
+  ind->cov_ptr[(size_t)ind->n_all_times_orig * (size_t)op->cmtCov + (size_t)kk] =
     (cmt == NA_INTEGER) ? NA_REAL : (double) cmt;
 }
 

@@ -98,4 +98,27 @@ rxTest({
       geom_cens(ggplot2::aes(cens = cens, limit = limit))
     expect_no_warning(suppressMessages(ggplot2::ggplot_build(p2)))
   })
+
+  test_that("geom_cens transforms `limit` with the y axis (#3188)", {
+    d <- data.frame(
+      x = 1:6,
+      y = c(8, 5, 3, 1.5, 0.5, 0.5),
+      cens = c(0, 0, 0, 0, 1, 1),
+      limit = c(NA, NA, NA, NA, 0.1, 0.1)
+    )
+    p <- ggplot2::ggplot(d, ggplot2::aes(x = x, y = y)) +
+      ggplot2::geom_point() +
+      geom_cens(ggplot2::aes(cens = cens, limit = limit))
+    expect_equal(range(10^ggplot2::layer_data(p + ggplot2::scale_y_log10(), 2)$y), c(0.1, 0.5))
+    expect_equal(range(ggplot2::layer_data(p, 2)$y), c(0.1, 0.5))
+
+    d$cens <- -d$cens
+    d$limit <- d$limit * 100
+    p <- ggplot2::ggplot(d, ggplot2::aes(x = x, y = y)) +
+      ggplot2::geom_point() +
+      geom_cens(ggplot2::aes(cens = cens, limit = limit)) +
+      ggplot2::facet_wrap(~cens) +
+      ggplot2::scale_y_log10()
+    expect_equal(range(10^ggplot2::layer_data(p, 2)$y), c(0.5, 10))
+  })
 })
