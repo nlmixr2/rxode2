@@ -1891,11 +1891,14 @@ static inline int etTransPromotedDoseRow(int idxIn, int cur) {
 // record, by input row and, when cmt is given, by input row and compartment.
 // Not the time knot (evid 8) carrying its covariates, which can sort before
 // it with tieOrder = "data" (#2619).
+// `wanted` marks the input rows some link names; the rest are never looked up,
+// so inserting them only costs a map node apiece
 static void etTransLinkInputRows(const std::vector<int>& outPre,
                                  const std::vector<int>& idxInput,
                                  const std::vector<char>& recImplied,
                                  const std::vector<int>& evid,
                                  const std::vector<int>& cmt,
+                                 const std::vector<char>& wanted,
                                  std::unordered_map<int, int>& inputRow,
                                  std::map<std::pair<int, int>, int>& inputRowCmt) {
   bool hasImplied = recImplied.size() == idxInput.size();
@@ -1903,6 +1906,7 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int q = outPre[r];
     if (idxInput[q] < 0 || (hasImplied && recImplied[q]) || evid[q] == 8) continue;
+    if ((size_t)idxInput[q] >= wanted.size() || !wanted[idxInput[q]]) continue;
     inputRow.emplace(idxInput[q], r);
     if (hasCmt) inputRowCmt.emplace(std::make_pair(idxInput[q], cmt[q]), r);
   }
@@ -1922,16 +1926,22 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& evid,
                                         const std::vector<int>& cmt) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
-  if (std::find_if(link.begin(), link.end(),
-                   [](int v) { return v >= 0; }) == link.end()) {
-    return IntegerVector(0);
+  // the input rows the links name, which are the only ones looked up below
+  int maxP = -1;
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] > maxP) maxP = link[i];
+  }
+  if (maxP < 0) return IntegerVector(0);
+  std::vector<char> wanted((size_t)maxP + 1, 0);
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] >= 0) wanted[link[i]] = 1;
   }
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
   bool hasCmt = cmt.size() == idxInput.size();
   std::unordered_map<int, int> inputRow;
   std::map<std::pair<int, int>, int> inputRowCmt;
-  etTransLinkInputRows(outPre, idxInput, recImplied, evid, cmt,
+  etTransLinkInputRows(outPre, idxInput, recImplied, evid, cmt, wanted,
                        inputRow, inputRowCmt);
   std::vector<int> ret;
   for (int r = 0; r < (int)outPre.size(); ++r) {
