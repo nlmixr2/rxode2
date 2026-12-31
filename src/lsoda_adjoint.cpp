@@ -2112,24 +2112,44 @@ static size_t lsSsRecAt(const std::vector<int> &snapRec, bool is2, double t, int
     if (snapRec[q] >= 0 && _lsSsAll[q].ss2 == is2 && fabs(_lsSsAll[q].t - t) < 1e-8) r = (size_t)snapRec[q];
   return r;
 }
+// The vectors of a plan with every set and every block (mkPlan's arguments): by block, their level and their states
+template <class X>
+static void lsAdjFullSets(const X &xk, int nSet, std::vector<int> &aOf, std::vector<int> &lev,
+                          std::vector<std::vector<char> > &def) {
+  const int n = xk.n, nBk = xk.nBk;
+  std::vector<int> bl(nBk, 0);
+  for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb)
+    if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
+  aOf.resize((size_t)nSet * nBk); lev.resize(aOf.size());
+  def.assign(aOf.size(), std::vector<char>(n, 1));
+  for (size_t q = 0; q < aOf.size(); ++q) {
+    const int b = (int)(q % nBk);
+    aOf[q] = (int)q; lev[q] = bl[b];
+    for (int i = 0; i < n; ++i) def[q][i] = xk.st[(size_t)b * n + i] >= 0;
+  }
+}
+
 // The period of a steady state as a matrix on one set's states (its blocks of n; st: their base states, -1: none).
 // The period is linear in the costate and the same for every set, so it is transposed once from each unit costate:
 // nSet of them in a pass, each in a set of its own of the plan with every vector (aOf: the vector of (set, block), of
-// nT entries).  reverse(e, mq): the period transposed on e, its sums added to mq (nSet rows, then nSet for F_p's)
+// nT entries).  reverse(e, mq, end): the period transposed on e, its sums added to mq (nSet rows, then nSet for
+// F_p's) and those of its infusions to end
 template <class Rev>
 static void lsSsPeriodFill(rxAdjSsPeriod &pm, const std::vector<int> &aOf, int nT, const std::vector<int> &st, int nSet,
                            int n, int nMu, Rev reverse) {
   const int D = (int)st.size(), nBk = D / n;
   pm.n = D; pm.nMu = 2 * nMu;
   std::vector<double> e(nT), image(D), sums((size_t)2 * nMu);
-  std::vector<std::vector<double> > mq;
+  std::vector<std::vector<double> > mq, end;
   for (int j0 = 0; j0 < D; j0 += nSet) {
     const int nk = std::min(nSet, D - j0);
     auto at = [&](int k, int b) { return (size_t)aOf[(size_t)k * nBk + b] * n; };
     std::fill(e.begin(), e.end(), 0.0);
     mq.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
     for (int k = 0; k < nk; ++k) if (st[j0 + k] >= 0) e[at(k, (j0 + k) / n) + (j0 + k) % n] = 1.0;
-    reverse(e.data(), mq);
+    end.assign((size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    reverse(e.data(), mq, end);
+    for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
     for (int k = 0; k < nk; ++k) {
       for (int b = 0; b < nBk; ++b) std::copy_n(&e[at(k, b)], n, &image[(size_t)b * n]);
       std::copy(mq[k].begin(), mq[k].end(), sums.begin());
@@ -2164,11 +2184,11 @@ static void lsSsPeriodStep(const rxAdjSsPeriod &pm, const Plan &P, const std::ve
   std::copy(next.begin(), next.end(), nu);
 }
 
-// sum_j (M^T)^j nu over the periods, its parameter sums into muS, with the same end as the loop over the period's steps.
-// > 0: the costate is gone
+// sum_j (M^T)^j nu over the periods, its parameter sums into muS, with the same end as the loop over the period's
+// steps.  > 0: the costate is gone
 template <class Plan, class Val>
-static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n, int nMu,
-                            int maxPer, Val val, double *nu, std::vector<std::vector<double> > &muS) {
+static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n,
+                            int nMu, int maxPer, Val val, double *nu, std::vector<std::vector<double> > &muS) {
   const int D = (int)st.size();
   std::vector<double> w(P.T, 0.0), z(D);
   rk4sSsSettle settle;
@@ -3684,15 +3704,9 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       };
       // every set with every block, nothing shared
       auto fullPlan = [&](XPlan &P) {
-        std::vector<int> aOf((size_t)nSet * nBk), lev((size_t)nSet * nBk, 0), bl(nBk, 0), perm;
-        for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb)
-          if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
-        std::vector<std::vector<char> > def((size_t)nSet * nBk, std::vector<char>(n, 1));
-        for (int k = 0; k < nSet; ++k) for (int b = 0; b < nBk; ++b) {
-          const size_t q = (size_t)k * nBk + b;
-          aOf[q] = (int)q; lev[q] = bl[b];
-          for (int i = 0; i < n; ++i) def[q][i] = xk.st[(size_t)b * n + i] >= 0;
-        }
+        std::vector<int> aOf, lev, perm;
+        std::vector<std::vector<char> > def;
+        lsAdjFullSets(xk, nSet, aOf, lev, def);
         mkPlan(P, aOf, lev, def, perm);
       };
       // set k's value on base state c in the vectors V (0 where the set has no vector there)
@@ -4183,12 +4197,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         XPlan U;
         fullPlan(U);
         for (XQ &q : U.qd) if (q.e0 == xk.fp.data()) q.k += nSet;
-        lsSsPeriodFill(R.pm, U.aOf, U.T, xk.st, nSet, n, nMu, [&](double *e, std::vector<std::vector<double> > &mq) {
-          std::vector<std::vector<double> > end(muS.size(), std::vector<double>(nMu, 0.0));
+        lsSsPeriodFill(R.pm, U.aOf, U.T, xk.st, nSet, n, nMu,
+                       [&](double *e, std::vector<std::vector<double> > &mq, std::vector<std::vector<double> > &end) {
           jl.perClear(R.per, nSet);
           ssBack(U, R, e, &mq);
-          muS.swap(end); ssEnd(R); muS.swap(end);   // (the sums of its infusions)
-          for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
+          muS.swap(end); ssEnd(R); muS.swap(end);
         });
         jl.perClear(R.per, nSet);
       };
