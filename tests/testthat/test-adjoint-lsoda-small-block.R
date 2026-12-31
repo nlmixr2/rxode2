@@ -265,14 +265,16 @@ rxTest({
     expect_identical(.g(1L), .g(4L))
   })
 
-  # the fast-absorption cell (ka = 2000) at 1e-6: liblsoda runs chord passes on steps it labels Adams, and
-  # takes steps past the stability limit of the formula on the absorbed depot
+  # the first dose of subject i: at 3 for the even ones.  The state is at rest (exactly 0) before it, so liblsoda's Adams
+  # steps grow far past the stability limit of the formula: these subjects need the check, the odd ones do not
+  .t0 <- function(i) if (i %% 2 == 0) 3 else 0
+  # the fast-absorption cell (ka = 2000) at 1e-6
   .fast <- local({
     .md <- list(txt = .mods$oral$txt, cs = .mods$oral$cs, p = c(lka = log(2000), lcl = log(3), lv = log(30)))
     .s <- .setup(.md)
     .s$ev <- .mkev(
       function(i) {
-        et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |>
+        et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = .t0(i)) |>
           et(c(0.5, 1, 2, 3, 4, 6, 8, 10, 12, 16, 24))
       },
       4L
@@ -306,16 +308,17 @@ rxTest({
 
   test_that("the recorded corrector kind (miter) is the one liblsoda executed", {
     # replaying the recorded passes reproduces liblsoda's states and the reversal is the exact transpose of the same
-    # steps; the label of the step (Adams / BDF) is not the corrector kind: chord passes run on Adams-labelled steps
+    # steps; the recorded solve restarts with the method's own corrector, so no Adams step has chord passes
     for (.id in 1:2) {
       .r <- .selfchk("executed", .id)
-      expect_gt(.r$chordAdams, 10L)
+      expect_equal(.r$chordAdams, 0L)
       expect_lt(.r$primal, 1e-6)
       expect_lt(.r$adj, 1e-6)
     }
-    # the converged-corrector model of the same steps is not what liblsoda ran (on at least one of the subjects)
+    # and the converged-corrector model of the same steps stays close to what liblsoda ran (chord passes on Adams steps
+    # past their stability limit used to take it 1e-3 and more away)
     .c <- vapply(1:4, function(.id) .selfchk("converged", .id)$primal, 0)
-    expect_gt(max(.c), 1e-3)
+    expect_lt(max(.c), 1e-3)
   })
 
   test_that("both branches of the step rule are exercised", {
@@ -379,7 +382,7 @@ rxTest({
     .evz <- do.call(
       rbind,
       lapply(seq_len(.nz), function(i) {
-        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = .t0(i)) |> et(.obs))
         .d$id <- i
         .d
       })
@@ -427,7 +430,7 @@ rxTest({
     .evz <- do.call(
       rbind,
       lapply(seq_len(.nz), function(i) {
-        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = .t0(i)) |> et(.obs))
         .d$id <- i
         .d
       })
@@ -480,7 +483,7 @@ rxTest({
     .evz <- do.call(
       rbind,
       lapply(seq_len(.nz), function(i) {
-        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = .t0(i)) |> et(.obs))
         .d$id <- i
         .d
       })
@@ -527,7 +530,7 @@ rxTest({
     do.call(
       rbind,
       lapply(seq_len(6L), function(i) {
-        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = .t0(i)) |> et(.obs))
         .d$id <- i
         .d
       })
@@ -689,12 +692,13 @@ rxTest({
     # The step rule's scan reads the companion's per-state diagonal over its own nB states.  A solve with trailing
     # states the companion does not cover (nlmixr2est's expanded model: 20 states, a 6-state companion) used to read
     # that table past its end (heap-buffer-overflow, found with AddressSanitizer); a decoupled trailing state with a
-    # zero cover must leave every subject's gradients and diagnostics as they are without it.
+    # zero cover must leave every subject's gradients and diagnostics as they are without it.  (Every subject has a
+    # step past the limit: the first dose is at 3; check = FALSE returns the values.)
     .nz <- 6L
     .evz <- do.call(
       rbind,
       lapply(seq_len(.nz), function(i) {
-        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1, time = 3) |> et(.obs))
         .d$id <- i
         .d
       })
@@ -725,7 +729,8 @@ rxTest({
         atol = 1e-4,
         rtol = 1e-4,
         passes = list(list(cv)),
-        jac = jl
+        jac = jl,
+        check = FALSE
       ))
     }
     .a <- .go(.Z$m, .Z$jl, .Z$x$np, .c1)
@@ -734,7 +739,9 @@ rxTest({
     expect_true(any(.a$info[, 3] > 0))
     expect_equal(.b$ok, .a$ok)
     expect_equal(.b$info[, c(1, 3, 5, 8)], .a$info[, c(1, 3, 5, 8)])
-    expect_equal(.b$grad[[1]][[1]], .a$grad[[1]][[1]], tolerance = 1e-10)
+    # (the increments of liblsoda's finite-difference Jacobian depend on the number of states, so the iterates of the
+    # stiff steps differ by far less than the tolerance of the solve, 1e-4, but not only by round-off)
+    expect_equal(.b$grad[[1]][[1]], .a$grad[[1]][[1]], tolerance = 1e-6)
     # ... and every subject alone gives its row of the joint call (the classification of its steps, its info row)
     for (.i in seq_len(.nz)) {
       .o <- .go(.m2, .jl2, .x2$np, .c2[.i], .evz[.evz$id == .i, ])
