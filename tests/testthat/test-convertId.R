@@ -118,9 +118,7 @@ rxTest({
       convertId_(c("b", "a", "b", NA)),
       structure(c(1L, 2L, 1L, 3L), levels = c("b", "a", NA), class = "factor")
     )
-    expect_identical(
-      convertId_(c(TRUE, FALSE, TRUE, NA)),
-      convertId_(c(TRUE, FALSE, TRUE, NA))
-    )
+    # a logical column is not an id type
+    expect_null(convertId_(c(TRUE, FALSE, TRUE, NA)))
   })
 })
