@@ -293,8 +293,11 @@ rxTest({
   })
 
   test_that("a contracted set: a mixed fourth derivative of an f() that reads the time is refused by the model", {
-    # at .conP's first subject the dose lands at t = 1, where d2f/deka2 and every derivative that the rows have are 0,
-    # and d4 / dth2 deka2 is not
+    # with every parameter 0 the dose lands at t = 1, where every derivative that the rows have is 0, and
+    # d4 / dth2 deka2 is not
+    .p <- .conP
+    on.exit(assign(".conP", .p, envir = environment(.conSweep)))
+    assign(".conP", .p * 0 + rep(c(0.3, 1, 3, 0, 0, 0), each = 3), envir = environment(.conSweep))
     .refused <- function(M, ev) {
       .r <- .conSweep(M, ev)
       expect_true(any(grepl("with an f() that reads the time", .r$warn, fixed = TRUE)))
@@ -302,11 +305,11 @@ rxTest({
       expect_true(all(is.finite(unlist(.r$pair[1:2]))))
     }
     .dirs <- function(...) .conModel(c(...), f = .fc, eta = "eka", theta = c("th", "ecl"), ref = FALSE)
-    .M <- .dirs("alag(central) = 1 + (th - 0.1) + (ecl + 0.05)", "f(central) = 1 + (eka - 0.1)^2*(t - 1)^2")
+    .M <- .dirs("alag(central) = 1 + th + ecl", "f(central) = 1 + eka^2*(t - 1)^2")
     .refused(.M, .conEv(time = 0, amt = 100, cmt = "central", n = 1L, obs = list(c(0.5, 2, 3))))
     # ... also in the time of another dose, that a lag moves
     .M <- .conModel(
-      c("alag(depot) = 0.5 + (th - 0.1)", "f(central) = 1 + (eka - 0.1)^2*(tad(depot) - 1)^2"),
+      c("alag(depot) = 0.5 + th", "f(central) = 1 + eka^2*(tad(depot) - 1)^2"),
       f = c(depot = "-depot", central = "depot - exp(tcl - tv)*central"),
       eta = "eka",
       theta = "th",
