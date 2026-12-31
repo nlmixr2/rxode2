@@ -1306,11 +1306,67 @@ static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt
   free(_esPD);
 }
 
+// The dose clock (tad(), tlast(), tafd(), ...) next to an event, as the time switches read t on both sides of theirs:
+// a dose given at t has just been given (tad() = +0, not 0), and an older one is read from the left (tad() < 5 with
+// doses 5 apart).  For what a jump and its reverse evaluate only: the solve's own clock is unchanged.
+static inline double rxDoseClockGap(double t) {
+  return 1024.0 * DBL_EPSILON * (fabs(t) > 1.0 ? fabs(t) : 1.0);
+}
+
+static inline double rxDoseClockSide1(double c, double t, double gap) {
+  if (ISNAN(c)) return c;
+  return c >= t - gap ? t - gap : c + gap;
+}
+
+// Moves every dose time of ind (nc compartments) to the side of the model time t
+static inline void rxDoseClockSide(rx_solving_options_ind *ind, int nc, double t) {
+  double gap = rxDoseClockGap(t);
+  ind->tlast = rxDoseClockSide1(ind->tlast, t, gap);
+  ind->tfirst = rxDoseClockSide1(ind->tfirst, t, gap);
+  for (int i = 0; i < nc; i++) {
+    ind->tlastS[i] = rxDoseClockSide1(ind->tlastS[i], t, gap);
+    ind->tfirstS[i] = rxDoseClockSide1(ind->tfirstS[i], t, gap);
+  }
+}
+
+// Whether a dose was given at the model time t
+static inline int rxDoseClockAt(const rx_solving_options_ind *ind, double t) {
+  return !ISNAN(ind->tlast) && ind->tlast >= t - rxDoseClockGap(t);
+}
+
+// rxDoseClockSide() at the solve's time t of subject ind, while this lives
+struct rxDoseClockScope {
+  rx_solving_options_ind *ind;
+  double tlast, tfirst;
+  std::vector<double> was;
+  rxDoseClockScope(rx_solving_options_ind *i, double t) : ind(i), tlast(i->tlast), tfirst(i->tfirst) {
+    if (ind->tlastS == NULL) {
+      ind = NULL;
+      return;
+    }
+    const rx_solving_options *o = ind->op != NULL ? ind->op : &op_global;
+    int nc = o->neq + o->extraCmt;
+    was.assign(ind->tlastS, ind->tlastS + nc);
+    was.insert(was.end(), ind->tfirstS, ind->tfirstS + nc);
+    rxDoseClockSide(ind, nc, t + ind->curShift);
+  }
+  rxDoseClockScope(const rxDoseClockScope &) = delete;
+  ~rxDoseClockScope() {
+    if (ind == NULL) return;
+    size_t nc = was.size() / 2;
+    ind->tlast = tlast;
+    ind->tfirst = tfirst;
+    memcpy(ind->tlastS, was.data(), nc * sizeof(double));
+    memcpy(ind->tfirstS, was.data() + nc, nc * sizeof(double));
+  }
+};
+
 // The right-hand side with its sensitivity rows at a record, which the list of applied doses of an adjoint's solve is
 // told (its covariates are those of the steps next to it: rxAdjEsRhs())
 static inline void _esDydt(int *neq, double t, double *y, double *f) {
   rxApplied *log = rx_global.subjects[neq[1]].applied;
   if (log != NULL) log->rhs++;
+  rxDoseClockScope side(&rx_global.subjects[neq[1]], t);
   dydtEs(neq, t, y, f);
   if (log != NULL) log->rhs--;
 }
@@ -1654,6 +1710,7 @@ static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2) {
                                   sizeof(double));
   if (_esG == NULL) return NULL;
   for (int _q = 0; _q < np2; _q++) _esG[_n + _q] = -1.0;
+  rxDoseClockScope side(&rx_global.subjects[id], xout);
   dLagJacEs(id, xout, y, _esG);
   return _esG;
 }
@@ -3836,21 +3893,24 @@ typedef struct {
   rx_solving_options_ind *ind;
 } _esTl;
 
-// d(dF)/dt along x' (= rPre) at a fixed dose history, central difference;
-// dF = f(x; -) - f(x; +).
+// d(dF)/dt along x' (= rPre) at a fixed dose history; dF = f(x; -) - f(x; +).
+// Each history by a one-sided difference on its own side of the event: forward
+// for one with a dose at this time (tad() < 0 is not its side), else backward.
 static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
+  static const double coef[3] = {-3.0, 4.0, -1.0};
   double at = s->xout < 0 ? -s->xout : s->xout;
   double eps = 6e-6 * (at > 1.0 ? at : 1.0);
-  for (int sg = -1; sg <= 1; sg += 2) {
-    memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
-    for (int k = 0; k < s->ns; k++) ys[k] += sg * eps * s->rPre[k];
-    for (int side = 0; side < 2; side++) {
-      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
-      _esRhsFull(s->id, s->xout + sg * eps, ys, s->neq, rS, s->ind);
-      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
-      double w = (side == 1 ? 0.5 : -0.5) * sg / eps;
+  for (int side = 0; side < 2; side++) {
+    if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+    double sg = rxDoseClockAt(s->ind, s->xout + s->ind->curShift) ? 1.0 : -1.0;
+    for (int j = 0; j < 3; j++) {
+      memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+      for (int k = 0; k < s->ns; k++) ys[k] += sg * j * eps * s->rPre[k];
+      _esRhsFull(s->id, s->xout + sg * j * eps, ys, s->neq, rS, s->ind);
+      double w = (side == 1 ? 0.5 : -0.5) * sg * coef[j] / eps;
       for (int k = 0; k < s->ns; k++) dFt[k] += w * rS[k];
     }
+    if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
   }
 }
 

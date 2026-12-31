@@ -1074,6 +1074,7 @@ rxGetModel <- function(
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .rxDoseClockSwitchCheck(.s, .s$..mv, unique(c(calcSens, calcSens2, calcSens3)))
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
@@ -1655,6 +1656,19 @@ rxStripModelSrc <- function(mod) {
 
 .md5Rx <- NULL
 
+#' Is this string the name of a model file, and not model text?
+#'
+#' `file.exists()` of a string of exactly `PATH_MAX` bytes (1024 on macOS, 4096
+#' on linux) warns and can answer `TRUE` when a warning handler runs before it
+#' returns (#3161); model text with more than one line is never a file name.
+#'
+#' @param x length one character: model text or a file name
+#' @return logical scalar
+#' @noRd
+.rxIsModelFile <- function(x) {
+  !grepl("\n", x, fixed = TRUE, useBytes = TRUE) && suppressWarnings(file.exists(x))
+}
+
 #' Return the md5 of an rxode2 object or file
 #'
 #' This md5 is based on the model and possibly the extra c code
@@ -1688,7 +1702,7 @@ rxMd5 <- function(
     return(rxode2.md5)
   } else if (is(model, "character")) {
     if (length(model) == 1) {
-      if (file.exists(model)) {
+      if (.rxIsModelFile(model)) {
         .ret <- readLines(model, warn = FALSE)
       } else {
         .ret <- model
@@ -1890,7 +1904,7 @@ rxTrans.default <- function(
   if (!is.null(.pde)) {
     model <- .pde
   }
-  if (file.exists(model)) {
+  if (.rxIsModelFile(model)) {
     .isStr <- 0L
   } else {
     .isStr <- 1L
@@ -3280,17 +3294,8 @@ rxNorm <- function(obj, condition = NULL, removeInis, removeJac, removeSens) {
   .oldEventSensKey <- .rxState$eventSensCacheKey
   on.exit(.rxState$eventSensCacheKey <- .oldEventSensKey, add = TRUE)
   if (length(obj) == 1) {
-    .exists <- try(file.exists(obj), silent = TRUE)
-    if (inherits(.exists, "try-error")) {
-      .exists <- FALSE
-    } else {
-      .exists <- TRUE
-    }
-    if (.exists) {
-      .parseModel <- obj
-    } else {
-      .parseModel <- paste(obj, collapse = "\n")
-    }
+    .exists <- .rxIsModelFile(obj)
+    .parseModel <- obj
     ## The prefix has to be unique per model, and it used to be made unique per
     ## CALL with `tempfile("parseModel4")`.  Deriving it from the model keeps
     ## it unique per model -- all it has to be, since for a model given as text

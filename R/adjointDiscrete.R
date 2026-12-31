@@ -33,6 +33,7 @@
     stop("discrete adjoint requires a model with ODE states", call. = FALSE)
   }
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
+  .model$..followBy <- .rxSEres(c(.st, calcSens)) # .rxSEfollow()
   ## bind each symengine object to a local before rxFromSE (NSE gotcha)
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
@@ -73,6 +74,8 @@
   .env <- new.env(parent = baseenv())
   assign("Rx_pow_di", function(a, b) a^b, .env)
   assign("Rx_pow", function(a, b) a^b, .env)
+  assign("round", .rxCRound, .env)
+  assign("%%", .rxCFmod, .env)
   assign("expit", function(x, a = 0, b = 1) a + (b - a) / (1 + exp(-x)), .env)
   assign("logit", function(x, a = 0, b = 1) log((x - a) / (b - x)), .env)
   # model defaults such as `k <- 0.5` stay symbolic; supplied params override
@@ -284,7 +287,7 @@
 ## method
 
 ## a symbolic value the expansion model environment holds under the pasted name (NULL when absent)
-.rxAdjointGet <- function(model, ...) get0(paste0(...), envir = model, inherits = FALSE)
+.rxAdjointGet <- function(model, ...) .rxSEfollow(model, get0(paste0(...), envir = model, inherits = FALSE))
 
 ## d(se)/d(wrt) as rxode2 text; "0" when the expression is absent (NB: rxFromSE is NSE, so assign the derivative first;
 ## `parent` is the caller's frame so each call does not add a new frame to the bounded UDF search list)
@@ -293,6 +296,15 @@
     return("0")
   }
   .d <- symengine::D(se, .rxSEres(wrt))
+  # read at events: comparisons (max() in a divisor) have their locally constant derivative
+  .old <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$stepZeroD <- TRUE
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .old
+    .rxSEstate$parHistD <- .oldHist
+  })
   rxode2::rxFromSE(.d, parent = parent)
 }
 
@@ -404,12 +416,16 @@
   .mtOut[.mtOde] <- sub("^mtime[(]([^)]*)[)]=.*$", "\\1=\\1", .mtime[.mtOde])
   .mtOut <- .mtOut[!.mtOde | !grepl("^mtime[(][^)]*[)]~", .mtime)]
   list(
-    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    # as in the sensitivity model, a lagged variable is defined ahead of the d/dt lines that read it
+    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr]), .rxLhsPre(model, FALSE)),
     mtime = sub("^(mtime[(][^)]*[)])=", "\\1~", .mtime[.mtOde]),
     mtAt = unname(.mtAt[.mtOde]),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
-      .rxAdjointOutputLines(c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
+      .rxAdjointOutputLines(
+        c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, .rxLhsPost(model, FALSE)),
+        mv
+      ),
       model$..restoreLines,
       .state[c("statef", "dvid")]
     )
@@ -710,6 +726,9 @@
   outputs1 = character(0),
   stiffSp = FALSE
 ) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
     calcSens,
@@ -723,7 +742,7 @@
   # assignments, each activated only when the data flags that dose.  A numeric
   # default such as `k <- 0.5` stays symbolic so the solve can override it;
   # other constants (`z <- 5; if (t > 1) z <- 2`) are substituted.
-  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities", par = FALSE)
   .model <- .rxLoadPrune(object, doConst = rxode2::rxModelVars(object)$params, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   .ns <- length(.st)
@@ -732,7 +751,9 @@
     stop("discrete adjoint requires a model with ODE states", call. = FALSE)
   }
   .carry <- .rxAdjointCarryLines(.model, rxode2::rxModelVars(object), .st)
+  .rxDoseClockSwitchCheck(.model, rxode2::rxModelVars(object), calcSens, "adjoint sensitivities")
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
+  .model$..followBy <- .rxSEres(c(.st, calcSens)) # .rxSEfollow()
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
     if (.rxSEisZero(.d) || identical(.d, 0)) {
@@ -1638,6 +1659,7 @@
       prefix,
       isTRUE(getOption("rxode2.symengineC", TRUE)),
       isTRUE(.rxSEstate$stepZeroD),
+      isTRUE(.rxSEstate$parHistD),
       # (rxD() / rxFun() / rxRmFun() change how a derivative is written)
       .rxSEstate$dGen,
       # (the C user functions registered: rxFun() / rxRmFun() change what a function call is written as)
