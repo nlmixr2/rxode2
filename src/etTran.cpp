@@ -650,9 +650,20 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
   std::vector<int> newCmt;
   newCmt.reserve(iCmt.size());
   int k = 0;
+  // R interns a character vector's strings, so equal names share a CHARSXP and
+  // each distinct compartment is read, copied and looked up only the once
+  std::unordered_map<SEXP, int> seen;
   for (int i = 0; i < iCmt.size(); i++){
-    newCmt.push_back(toCmtCharOne(as<std::string>(iCmt[i]), state, extraCmt, k, cmt1,
-                                  CharacterVector::is_na(iCmt[i]), inId, idLvl, i));
+    SEXP cur = STRING_ELT(SEXP(iCmt), i);
+    std::unordered_map<SEXP, int>::iterator it = seen.find(cur);
+    if (it != seen.end()) {
+      newCmt.push_back(it->second);
+      continue;
+    }
+    int cmtI = toCmtCharOne(as<std::string>(iCmt[i]), state, extraCmt, k, cmt1,
+                            CharacterVector::is_na(iCmt[i]), inId, idLvl, i);
+    seen.emplace(cur, cmtI);
+    newCmt.push_back(cmtI);
   }
   if (iCmt.size() > 0) cmtInfo = as<RObject>(toCmtNames(state, extraCmt));
   IntegerVector ret = wrap(newCmt);
@@ -3525,7 +3536,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // after the row before it.
   std::vector<double> addlCap;
   std::vector<char> addlCapStrict;
-  if (resetCancelsPending && hasEvid && !evidIsMDV && addlCol != -1) {
+  // only a reset caps a repeat, so without a reset record there is nothing to
+  // cap: addlCap stays empty, which its reader takes as no cap -- the same as
+  // the R_PosInf every entry would otherwise hold
+  bool hasResetRow = false;
+  if (hasEvid && !evidIsMDV) {
+    for (int i = 0; i < inTime.size(); ++i) {
+      if (inEvid[i] == 3 || inEvid[i] == 4) {
+        hasResetRow = true;
+        break;
+      }
+    }
+  }
+  if (resetCancelsPending && hasEvid && !evidIsMDV && addlCol != -1 && hasResetRow) {
     int nIn = inTime.size();
     bool capDataOrder = (tieOrder == "data");
     addlCap.assign(nIn, R_PosInf);
