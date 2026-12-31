@@ -56,4 +56,19 @@ rxTest({
       expect_equal(.adjoint(.txt)$rx__sens_cent_BY_tl__, .fd, tolerance = 1e-6, info = .ka)
     }
   })
+
+  test_that("a switch at a fixed time after a moved dose warns (#3251)", {
+    skip_on_cran()
+    for (.ka in c("if (tad() > 1) ka <- 0.7", "tv <- tad()\nif (tv < 2) ka <- 0.7", "if (t > tlast() + 1) ka <- 0.7")) {
+      expect_warning(rxode2(.mod(.ka), calcSens = "tl"), "has no jump", info = .ka)
+      expect_warning(.adjoint(.mod(.ka)), "has no jump", info = .ka)
+    }
+    for (.txt in c(
+      .mod("if (tad() > 0) ka <- 0.7"),
+      .mod("if (t > tlast()) ka <- 0.7"),
+      "ka <- exp(tl)\nif (tad() > 1) ka <- 0.7\nd/dt(cent) <- -ka*cent"
+    )) {
+      expect_no_warning(rxode2(.txt, calcSens = "tl"))
+    }
+  })
 })

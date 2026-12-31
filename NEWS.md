@@ -1031,6 +1031,9 @@
 
 ### Plotting
 
+- The adjoint expansion of a model with `w <- lag0(wt)` (or `lag()`, `diff0()`) read by `d/dt()` no longer
+  stops with "parameters required: w".
+
 - `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
   was drawn over the wrong interval (#3188).
 
@@ -1273,6 +1276,9 @@
   there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;
   second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
   message (#3224).
+
+- A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
+  sensitivity jump; building the sensitivities (forward or adjoint) now warns (#3251).
 
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
