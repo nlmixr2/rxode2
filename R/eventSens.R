@@ -2745,7 +2745,7 @@
   .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
   .txt <- if (is.null(.mv)) "" else .mv$model[["normModel"]]
   .clock <- (length(map$lagCmt) > 0L || grepl("rx_tswc_", .txt, fixed = TRUE)) &&
-    grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast)0?[(]", .txt)
+    grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst)0?[(]", .txt)
   if (!.clock && !isTRUE(as.integer(.mv$nMtime) > 0L)) {
     return(.ret)
   }
