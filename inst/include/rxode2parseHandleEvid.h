@@ -6257,14 +6257,30 @@ static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int ne
   return true;
 }
 
+// Is covariate c read between records (linear, spline, pchip)?
+static inline int _esCovSlopes(const rx_solving_options *op, int c) {
+  const int how = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
+  return how == 0 || how == 4 || how == 5;
+}
+
+// Whether the right-hand side reads one (`reads`: the flags of the dMt table): its dc/dt is not in f_t
+static inline int _esMtReadsSlope(const rx_solving_options *op, const double *reads, int npar) {
+  for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
+    const int pj = op->par_cov[c] - 1;
+    if (pj >= 0 && pj < npar && _esCovSlopes(op, c) && reads[pj] != 0.0) return 1;
+  }
+  return 0;
+}
+
 // d/dt of the physical right-hand side at t along dy/dt = v (ns), between the switches: f_t of the dMt table + J v.
-// 0 (out untouched) when the model has no table with it.
+// 0 (out untouched) when the model has no table that holds all of it.
 static inline int _esMtDt(int id, double t, double *y, int neq, const double *v, double *out,
                           rx_solving_options_ind *ind) {
   const int nMt = _esMtN(ind, neq, t, y), np = _rxEsNParam;
   if (nMt <= 0 || _rxEsNParam2 <= 0) return 0;
   std::vector<double> b, jv;
-  rxMemAssign(fixed, b, _esMtTabSize(ind->rx ? ind->rx : &rx_global, nMt), 0.0);
+  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  rxMemAssign(fixed, b, _esMtTabSize(rx, nMt), 0.0);
   rxMemAssign(fixed, jv, _rxEsNState, 0.0);
   if (!_esJv(id, t, y, _rxEsNState, neq, v, jv.data(), NULL, ind)) return 0;
   b[0] = 1.0;
@@ -6273,6 +6289,8 @@ static inline int _esMtDt(int id, double t, double *y, int neq, const double *v,
     dMtEs(id, t, y, b.data() + 1);
   }
   const double *ft = b.data() + 1 + (size_t)nMt * np * (1 + _rxEsNParam2);
+  const double *reads = b.data() + 1 + _esMtTimeOff(nMt) + nMt + 1 + (size_t)np * _rxEsNParam2 * _rxEsNState;
+  if (_esMtReadsSlope(ind->op ? ind->op : &op_global, reads, rx->npars)) return 0;
   for (int k = 0; k < _rxEsNState; k++) out[k] = ft[k] + jv[k];
   return 1;
 }
@@ -6485,15 +6503,10 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   }
   double *dDdt = a1; // reused below once J f- is known
   if (needDt) {
-    for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
-      int pj = op->par_cov[c] - 1;
-      int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
-      // linear, spline and pchip vary between records (dc/dt is not in f_t)
-      if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && b[o8 + pj] != 0.0) {
-        _esMtRefuse(ind, op);
-        free(b0);
-        return;
-      }
+    if (_esMtReadsSlope(op, b + o8, npar)) {
+      _esMtRefuse(ind, op);
+      free(b0);
+      return;
     }
     double *jmv = (double*) rxMemCalloc(fixed, 2 * (size_t)ns, sizeof(double));
     if (jmv == NULL) { free(b0); return; }
@@ -6651,8 +6664,7 @@ static inline void _esLagCovSwitch(int id, int neq, double *yp, double ta, doubl
 // A covariate read between records that changes within the subject
 static inline int _esLagCovVaries(rx_solving_options *op, rx_solving_options_ind *ind) {
   for (int c = 0; op->do_par_cov && ind->cov_ptr != NULL && c < op->ncov; c++) {
-    const int how = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
-    if (how != 0 && how != 4 && how != 5) continue;
+    if (!_esCovSlopes(op, c)) continue;
     const double *y = ind->cov_ptr + (size_t)ind->n_all_times_orig * c;
     double v0 = NA_REAL;
     for (int r = 0; r < ind->n_all_times_orig; r++) {
@@ -6723,7 +6735,8 @@ static inline int _esLagCovSloped(int id, int neq, const double *yp, double xout
     const double t = xout + (k + 0.5) / 16.0 * (knot - xout);
     _esLagCovRhs(id, neq, t, y.data(), near, f0.data(), ind);
     _esLagCovRhs(id, neq, t, y.data(), half, f1.data(), ind);
-    sloped = !std::equal(f0.begin(), f0.begin() + _rxEsNState, f1.begin());
+    sloped = !std::equal(f0.begin(), f0.begin() + _rxEsNState, f1.begin(),
+                         [](double a, double b) { return a == b || (ISNAN(a) && ISNAN(b)); });
   }
   std::copy(par.begin(), par.end(), ind->par_ptr);
   return sloped;
