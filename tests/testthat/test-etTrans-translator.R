@@ -148,7 +148,9 @@ rxTest({
     ## and 836 are etTrans()-side model validation.
     expect_identical(.nAgree + .nKnown + .nEtErr, 4832L)
     expect_identical(.nKnown, 0L)
-    expect_gte(.nAgree, 3996L)
-    expect_gte(.nEtErr, 836L)
+    ## an rxode2lincmt that holds a turned-off compartment accepts 4 records that are errors otherwise
+    .off <- if (rxode2:::.rxLinCmtHoldsOff()) 4L else 0L
+    expect_gte(.nAgree, 3996L + .off)
+    expect_gte(.nEtErr, 836L - .off)
   })
 })
