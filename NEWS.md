@@ -21,6 +21,12 @@
 
 ## Internal
 
+- `rxSolve()` decides whether a character `cmt` column holds compartment
+  numbers from the distinct names rather than every record.  A model with
+  named compartments ran `as.integer()` over the whole column, discarded the
+  result and left the column alone, at least twice per solve.
+
+
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
   and compared it against a freshly built string per model state; R interns a
