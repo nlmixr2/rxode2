@@ -2105,6 +2105,35 @@
   sym
 }
 
+#' Does an f() read the arrival so that the history its alag() reads is missing?
+#'
+#' The shift d of an f() row does not carry the history an alag() reads.  A
+#' tad()/tafd() of that f() alone reads the dose's own time, which does not
+#' change it, so it is left to move with nothing; `t`, or a tad()/tafd() beside
+#' a tlast()/tfirst(), has no such rule and stops.
+#'
+#' @param sym symbolic f() expression.
+#' @param follow,model the symbolic model and its follower.
+#' @param nm Compartment name.
+#' @param lagged Compartments whose f() moves with their alag().
+#' @return `TRUE` when the history calls of the f() are to be left alone.
+#' @noRd
+.rxEventSensFLagHist <- function(sym, follow, model, nm, lagged) {
+  if (!(nm %in% lagged) || length(.rxTlCalls(follow(get(paste0("rx_lag_", nm, "_"), envir = model)))) == 0L) {
+    return(FALSE)
+  }
+  .calls <- names(.rxTlCalls(sym))
+  .tad <- grepl("^(tad|tafd)0?\\(", .calls)
+  if ("t" %in% .rxEventSensFreeSyms(sym) || (any(.tad) && !all(.tad))) {
+    stop(
+      "event sensitivities are not supported for an alag() that reads the dose history together with an f() of ",
+      "the same compartment that reads t, or tad()/tafd() beside tlast()/tfirst(); use eventSens = \"fd\"",
+      call. = FALSE
+    )
+  }
+  any(.tad)
+}
+
 #' alag() text of each compartment whose f() reads the time, the dose history
 #' or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
@@ -2284,13 +2313,10 @@
   .symOf <- function(symName, nm, kind, slots = TRUE) {
     .sym <- .follow(get(symName, envir = .model))
     if (kind != "f") {
-      return(list(sym = .sym, tz = .tlZ(.sym, kind)))
+      ## (third order, `slots` = FALSE: only an alag() is refused there; rate()/dur() carry no dose-time term)
+      return(list(sym = .sym, tz = if (slots || kind == "lag") .tlZ(.sym, kind)))
     }
-    ## the shift d below is differentiated with the history of the dose's own
-    ## time, so an alag() that reads the history moves only t in f()
-    .lagHist <- nm %in%
-      names(.fLag) &&
-      length(.rxTlCalls(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)))) > 0L
+    .lagHist <- .rxEventSensFLagHist(.sym, .follow, .model, nm, names(.fLag))
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
     .tz <- if (!.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params, ownOf = if (!slots) nm)
     if (!is.null(.tz)) {
@@ -2346,10 +2372,10 @@
     list(sym = .sym, tz = .tz)
   }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  ## an alag() that reads tlast()/tfirst() also moves with the earlier doses'
-  ## lag (.rxEventSensTlZ())
+  ## an alag(), rate() or dur() that reads tlast()/tfirst() also moves with the
+  ## earlier doses' lag (.rxEventSensTlZ())
   .tlZ <- function(sym, kind) {
-    if (kind == "lag") .rxEventSensTlZ(.model, sym, .states, .params)
+    if (kind != "f") .rxEventSensTlZ(.model, sym, .states, .params)
   }
   .tlD <- function(sym, tz, kind, p, q = NULL) {
     if (is.null(tz)) {
