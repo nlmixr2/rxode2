@@ -101,6 +101,23 @@ rxTest({
     }
   })
 
+  test_that("a jump at every record does not add up the errors of the restarts", {
+    set.seed(5)
+    n <- 1440
+    d <- data.frame(
+      time = (0:n) / 60,
+      evid = c(1, rep(0, n)),
+      amt = c(100, rep(0, n)),
+      WT = 70 + cumsum(rnorm(n + 1)) / 5
+    )
+    m <- rxode2("d/dt(depot) = -1.2 * depot; d/dt(center) = 1.2 * depot - 2.7 * (WT / 70)^0.75 / 31 * center")
+    one <- function(...) rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame", ...)
+    ref <- one(method = "dop853", atol = 1e-13, rtol = 1e-13, maxsteps = 500000L)
+    s <- one()
+    k <- ref$center > 1
+    expect_lt(max(abs(s$center[k] / ref$center[k] - 1)), 5e-5)
+  })
+
   test_that("only covariates the solve reads stop the solver", {
     vars <- function(m) attr(rxModelVars(m)$flags, "solveVars")
     used <- vars(rxode2("
