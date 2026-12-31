@@ -37,12 +37,13 @@ method, and drops the internal \verb{rx__adj*} lhs, returning the full-trajector
 emitted into the expansion automatically, inferred from \code{method}.  For a
 model with \code{delay()}, the adjoint is the exact transpose of the steps'
 history lookups and the steps land on the delay breakpoints;
-\code{"liblsodaadj"} does not support \code{delay()}.  Where
-the state sits at an equilibrium while its sensitivity does not (eg an
-\code{ss = 1} infusion whose duration is a multiple of \code{ii}, with \code{f()}), the
-error control does not see the sensitivity either: \code{"liblsodaadj"} then
-runs at order 2, so its error falls only as \code{hmax^2}, and \code{"dop853s"} needs
-a finite \code{hmax}; \code{"ros4s"} and \code{"radauiia5s"} are not affected.
+\code{"liblsodaadj"} does not support \code{delay()}.  The one-step methods with an
+error test (\code{"ros4s"}, \code{"dop853s"}, ...) always have a sensitivity in it, so
+the error of the result follows \code{atol} and \code{rtol} also where the state sits
+at an equilibrium while its sensitivity does not (eg a dose with
+\code{f() = 0}, a state at its baseline).  \code{"liblsodaadj"} solves a subject with
+such a state a second time, with steps that a small displacement of the state
+controls.  With \code{delay()} or \code{linCmt()} the error test sees the states only.
 }
 \examples{
 \donttest{
