@@ -315,12 +315,34 @@
 
 #' Register `.rxIniDropOnError()` on the exit of the first of `callers`
 #'
+#' `on.exit()` on a frame an eval() sits on lands on the eval(), whose
+#' `returnValue()` gives the default even when it succeeds (#2802).  Register
+#' on the eval() or evalq() closure below it instead, and come back to the
+#' frame once that returns.
+#'
 #' @param callers the frames of the call chain, innermost first
 #' @param token the token of the stashed ini()
 #' @return nothing, called for its side effect
 #' @noRd
 #' @author Matthew L. Fidler
 .rxIniOnExit <- function(callers, token) {
+  .env <- callers[[1L]]
+  .next <- callers[-1L]
+  .on <- which(vapply(sys.frames(), identical, logical(1), .env))
+  .primitive <- vapply(
+    .on,
+    function(i) is.primitive(sys.function(i)),
+    logical(1)
+  )
+  if (length(.on) > 0L && .primitive[length(.on)]) {
+    .env <- sys.frame(.on[length(.on)] - 1L)
+    # a local() environment has no frame of its own to come back to
+    if (!all(.primitive)) {
+      .next <- callers
+    }
+    # it cannot take a handler while running one, so do not hand on to it
+    .next <- .next[!vapply(.next, identical, logical(1), .env)]
+  }
   do.call(
     base::on.exit,
     list(
@@ -328,13 +350,13 @@
         .rxIniDropOnError,
         as.call(list(base::returnValue, .rxIniNoReturn)),
         token,
-        callers[-1L]
+        .next
       )),
       add = TRUE,
       # unwind the stashes of several ini() calls last in, first out
       after = FALSE
     ),
-    envir = callers[[1L]]
+    envir = .env
   )
   invisible()
 }
