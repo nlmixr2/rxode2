@@ -522,10 +522,12 @@
 
 #' Refuse a `rate()` or `dur()` that reads the dose history of a dose that `alag()` moves: it is read at the
 #' data time, so
-#' the lag is in it, and no row has that derivative
+#' the lag is in it, and no row has that derivative.  An f() reading tlast0()/tfirst0() of a compartment whose
+#' alag() depends on a sensitivity parameter gave NaN: refused the same way
 #' @noRd
-.rxAdjointHistoryRate <- function(model, st) {
+.rxAdjointHistoryRate <- function(model, st, calcSens) {
   for (.s in st) {
+    .rxAdjointHistoryF(model, .s, calcSens)
     for (.w in c("rate", "dur")) {
       .e <- .rxAdjointGet(model, "rx_", .w, "_", .s, "_")
       if (
@@ -540,5 +542,23 @@
         )
       }
     }
+  }
+}
+
+#' @noRd
+.rxAdjointHistoryF <- function(model, .s, calcSens) {
+  .f <- .rxAdjointGet(model, "rx_f_", .s, "_")
+  .lag <- .rxAdjointGet(model, "rx_lag_", .s, "_")
+  if (
+    inherits(.f, "Basic") &&
+      !is.null(.lag) &&
+      length(.rxSeCalls(.f, c("tlast0", "tfirst0"))) > 0L &&
+      any(vapply(calcSens, function(.p) .rxAdjointDStr(.lag, .p) != "0", NA))
+  ) {
+    stop(
+      sprintf("the discrete adjoint does not support a f(%s) that reads tlast0()/tfirst0() ", .s),
+      "together with an alag() that depends on a sensitivity parameter; use sensMethod=\"forward\"",
+      call. = FALSE
+    )
   }
 }

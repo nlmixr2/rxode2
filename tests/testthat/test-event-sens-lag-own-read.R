@@ -106,3 +106,14 @@ rxTest({
     )))
   })
 })
+
+test_that("an adjoint declines an f() reading tlast0() beside an estimated alag()", {
+  .m <- "d/dt(a) <- -exp(lk)*a\nalag(a) <- exp(ll)\nf(a) <- 1+0.001*tlast0()\n"
+  .e <- et(amt = 100) |>
+    et(amt = 100, time = 6) |>
+    et(c(1, 3, 8, 10))
+  expect_error(
+    rxSolveAdjointRk4(.m, .e, params = c(lk = -1.5, ll = -0.1), calcSens = c("lk", "ll"), method = "dop853s"),
+    "tlast0"
+  )
+})

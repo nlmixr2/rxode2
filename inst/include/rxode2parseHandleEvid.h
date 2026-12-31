@@ -6412,6 +6412,15 @@ static inline void _esLagCovPairs(double *yp, int q, int qp, double tq, int cmt,
   }
 }
 
+// S^p of the switch: (fa - fb) dtau_p
+static inline void _esLagCovFirst(double *yp, int cmt, const double *L1, const double *fa, const double *fb) {
+  const int ns = _rxEsNState, np = _rxEsNParam;
+  for (int p = 0; p < np; p++) {
+    const double tp = L1[cmt * np + p];
+    for (int k = 0; k < ns; k++) yp[ns + p * ns + k] += (fa[k] - fb[k]) * tp;
+  }
+}
+
 static inline void _esLagCovSwitch(int id, int neq, double *yp, double ta, double tb, int cmt,
                                    const double *L1, const double *L2, const double *LQ,
                                    double *G, rx_solving_options_ind *ind) {
@@ -6430,10 +6439,7 @@ static inline void _esLagCovSwitch(int id, int neq, double *yp, double ta, doubl
     return;
   }
   std::copy(yp, yp + neq, y0);
-  for (int p = 0; p < np; p++) {
-    const double tp = L1[cmt * np + p];
-    for (int k = 0; k < ns; k++) yp[ns + p * ns + k] += (fa[k] - fb[k]) * tp;
-  }
+  _esLagCovFirst(yp, cmt, L1, fa, fb);
   if (np2 <= 0) return;
   _esDydt(nj, tb, yp, fbPost);
   if (!_esLagCovDt(id, neq, y0, ta, tb, fa, fb, dDdt, ind)) return;
@@ -6496,15 +6502,25 @@ typedef struct {
   int cmt;
 } _esLagCovT;
 
+// Are the switch's jumps served for this solve at all?
+static inline int _esLagCovActive(int neq, rx_solving_options_ind *ind) {
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  if (!_esOn() || !rx->addlKeepsCov || !(rx->needSort & needSortAlag)) return 0;
+  if (dLagEs == NULL || dydtEs == NULL || _rxEsUseCalcJac) return 0;
+  return _rxEsNParam > 0 && _esDense(neq);
+}
+
+// Is an earlier dose record at the same time (that one carries the switch)?
+static inline int _esLagCovLater(rx_solving_options_ind *ind) {
+  return ind->idx > 0 && ind->timeThread[ind->ix[ind->idx - 1]] == ind->timeThread[ind->ix[ind->idx]] &&
+    isDose(getEvid(ind, ind->ix[ind->idx - 1]));
+}
+
 // The compartment of the dose record being handled when alag() can have moved
 // it with its covariates and it is the first of the doses arriving at its
 // time, else -1
 static inline int _esLagCovCmt(int evid, int neq, rx_solving_options_ind *ind) {
-  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  if (!_esOn() || !rx->addlKeepsCov || !(rx->needSort & needSortAlag) || dLagEs == NULL || dydtEs == NULL) {
-    return -1;
-  }
-  if (_rxEsUseCalcJac || _rxEsNParam <= 0 || !_esDense(neq)) return -1;
+  if (!_esLagCovActive(neq, ind)) return -1;
   if (ind->idx < 0 || ind->idx >= ind->n_all_times || !isDose(evid) || evid == 3 ||
       isIgnoredDose(ind, ind->ixds)) {
     return -1;
@@ -6512,11 +6528,7 @@ static inline int _esLagCovCmt(int evid, int neq, rx_solving_options_ind *ind) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (wh0 > EVID0_REGULAR || cmt >= _rxEsNState || getDoseIndex(ind, ind->idx) < 0) return -1;
-  if (ind->idx > 0 && ind->timeThread[ind->ix[ind->idx - 1]] == ind->timeThread[ind->ix[ind->idx]] &&
-      isDose(getEvid(ind, ind->ix[ind->idx - 1]))) {
-    return -1;
-  }
-  return cmt;
+  return _esLagCovLater(ind) ? -1 : cmt;
 }
 
 static inline int _esLagCovDue(int evid, int neq, double *yp, double xout, int id,
