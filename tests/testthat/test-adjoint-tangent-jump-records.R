@@ -138,4 +138,53 @@ rxTest({
       )
     )
   })
+
+  test_that("states that keep their total from before a lagged classic steady state, whose lag has an eta", {
+    .x <- paste(
+      "ka <- exp(tka)\n cl <- exp(tcl+eta)\n d/dt(depot) <- -ka*depot\n d/dt(cent) <- ka*depot - cl*cent",
+      "d/dt(a) <- -exp(eta)*a + 0.3*b\n d/dt(b) <- exp(eta)*a - 0.3*b",
+      "a(0) <- exp(1+tka+0.5*eta)\n b(0) <- 2*exp(-0.3*eta)\n",
+      sep = "\n"
+    )
+    .s <- paste(
+      "d/dt(rx_as_depot_eta) <- -ka*rx_as_depot_eta",
+      "d/dt(rx_as_cent_eta) <- ka*rx_as_depot_eta - cl*rx_as_cent_eta - cl*cent",
+      "d/dt(rx_as_a_eta) <- -exp(eta)*rx_as_a_eta - exp(eta)*a + 0.3*rx_as_b_eta",
+      "d/dt(rx_as_b_eta) <- exp(eta)*rx_as_a_eta + exp(eta)*a - 0.3*rx_as_b_eta",
+      "rx_as_a_eta(0) <- 0.5*exp(1+tka+0.5*eta)\n rx_as_b_eta(0) <- -0.6*exp(-0.3*eta)\n",
+      sep = "\n"
+    )
+    .lag <- "alag(depot) <- exp(tl+eta)"
+    .m <- rxode2(paste0(.x, .lag), calcSens = "eta")
+    .z <- c("depot", "cent", "a", "b")
+    .z <- c(.z, paste0("rx__sens_", .z, "_BY_eta__"))
+    .p <- c(tka = 0.2, tcl = -1.5, tl = -0.7, eta = 0.2)
+    .o <- c(1, 2, 4, 6, 9)
+    .e <- data.frame(id = 1, time = c(0, 3, .o), evid = c(1, 110, rep(0, 5)), amt = c(100, 60, rep(0, 5)))
+    .e$ii <- ifelse(.e$evid == 110, 6, 0)
+    .e$cmt <- ifelse(.e$evid > 0, "depot", "cent")
+    .e <- .e[order(.e$time, .e$evid == 0), ]
+    .w <- matrix(cos(seq_len(40)), 5)
+    .tol <- c("atol", "rtol", "atolSens", "rtolSens", "ssAtol", "ssRtol", "ssAtolSens", "ssRtolSens")
+    .tol <- stats::setNames(as.list(rep(1e-13, 8)), .tol)
+    .y <- function(p) {
+      .r <- do.call(rxSolve, c(list(.m, .e, params = p, method = "liblsoda", maxSS = 50000L), .tol))
+      sum(.w * as.matrix(as.data.frame(.r)[, .z]))
+    }
+    .f <- .adjFdOf(.y, .p)
+    for (.me in c("liblsodaadj", "dop853s", "ros4s")) {
+      .g <- rxSolveAdjointSeeded(
+        paste0(.x, .s, .lag),
+        .e,
+        .p,
+        names(.p),
+        list(list(.w)),
+        method = .me,
+        atol = 1e-11,
+        rtol = 1e-11,
+        maxSS = 50000L
+      )$grad[[1]][1, ]
+      expect_equal(unname(.g), unname(.f), tolerance = 1e-7)
+    }
+  })
 })

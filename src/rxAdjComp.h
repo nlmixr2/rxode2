@@ -12,6 +12,7 @@
 // step formula.
 #ifndef RX_ADJ_COMP_H
 #define RX_ADJ_COMP_H
+#include <cmath>
 #include <functional>
 // d is tested against this many times the tolerances: a gradient's error then stays near the one of the states, for
 // about 1.5 times the work of the states' own steps (1: three times more accurate, twice the work)
@@ -23,6 +24,18 @@ struct rxAdjComp {
   double atol = 0.0, rtol = 0.0;      // the solve's
   std::function<rxAdjDeriv(double t, double *y)> jac;       // of the engine that records
   std::vector<double> d, w, s, z, c;  // d, the weights, the states' scales, a solver's (y, d), the parameters' c
+  // With a companion jac returns its nJ values as J, and row i of (J, F_p) is the entries rs[i] .. rs[i + 1] of (col,
+  // slot), a column n + p the parameter p's.  A step's stage values (jv) are the ones the reversal reads: they go into
+  // the record with the step.
+  std::vector<int> rs, col, slot;
+  const int *on = NULL;               // the compartments' on flags: the row of one that is off is zero
+  int nJ = 0; const double *val = NULL;
+  std::vector<double> jv, v;
+  void takeStage(int i) {
+    if (nJ == 0) return;
+    if (jv.size() < (size_t)(i + 1) * nJ) rxMemResize(adjointSweep, jv, (size_t)(i + 1) * nJ);
+    std::copy(val, val + nJ, jv.begin() + (size_t)i * nJ);
+  }
   // the size from which on the solver resolves a state relatively; 1 when it only tests absolutely (rtol = 0)
   double relFloor() const { return rtol > 0.0 && R_FINITE(atol / rtol) ? atol / rtol : 1.0; }
   // The displacement of a state is what the subject brings into it: its value, its largest dose (an f() of 0 leaves it
@@ -58,10 +71,23 @@ struct rxAdjComp {
     return z.data();
   }
   // dd = d' at (y, d0)
-  void rhs(double t, double *y, const double *d0, double *dd) const {
+  void rhs(double t, double *y, const double *d0, double *dd) {
     const rxAdjDeriv D = jac(t, y);
-    const double *J = D.J, *Fp = D.Fp;
+    const double *J = val = D.J, *Fp = D.Fp;
     const int np = (int)c.size();
+    if (!rs.empty()) {
+      if (v.size() < (size_t)n + np) rxMemResize(adjointSweep, v, (size_t)n + np);
+      const int *cl = col.data(), *sl = slot.data();
+      double *vp = v.data();
+      for (int i = 0; i < n; ++i) vp[i] = d0[i] + w[i] * y[i];
+      std::copy(c.begin(), c.end(), vp + n);
+      for (int i = 0, e = 0; i < n; ++i) {
+        double a = 0.0;
+        for (const int e1 = rs[i + 1]; e < e1; ++e) a += J[sl[e]] * vp[cl[e]];
+        dd[i] = (on == NULL || on[i]) && std::isfinite(a) ? a : 0.0;
+      }
+      return;
+    }
     for (int i = 0; i < n; ++i, J += n, Fp += np) {
       double a = 0.0;
       for (int j = 0; j < n; ++j) a += J[j] * (d0[j] + w[j] * y[j]);
@@ -76,7 +102,8 @@ struct rxAdjComp {
     for (int i = 0; i < n; ++i) m = std::max(m, fabs(d0[i] + w[i] * y[i]) / (fabs(y[i]) + yMin));
     return m > 0.0 && R_FINITE(m) ? sqrt(DBL_EPSILON) / m : 0.0;
   }
-  // what an error of d_i is measured by; dMax: the largest |d_i| of the step
+  // what an error of d_i is measured by (dop853's own norm: the tolerances themselves); dMax: the largest |d_i| of
+  // the step
   double scale(double dMax) const { return rxAdjCompTol * (atol + rtol * dMax); }
 };
 #endif

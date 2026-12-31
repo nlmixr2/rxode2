@@ -286,6 +286,15 @@ static inline void rxSubjectSolveStart(int solveid, rx_solving_options_ind *ind)
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
+	// The calculated variables before the first record of a subject
+	static inline void rxLhsIni(rx_solving_options_ind *ind, rx_solving_options *op) {
+		for (int j = op->nlhs; j--;) {
+			// the default of a string is its first level
+			ind->lhs[j] = (op->lhs_str[j] == 1) ? 1.0 : NA_REAL;
+		}
+	}
+
+
   // Records, for the adjoint, the covariates the call of u_inis() just above read
   // (reset: the next set; else the first of a new solve).  par_solve.cpp
   void rxAdjIniKeep(rx_solving_options_ind *ind, rx_solving_options *op, bool reset);
@@ -391,13 +400,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
 		}
 		ind->infDurOnN = 0;
 		ind->inLhs = inLhs;
-		for (int j = op->nlhs; j--;) {
-      if (op->lhs_str[j] == 1) {
-        ind->lhs[j] = 1.0; // default is first string defined
-      } else {
-        ind->lhs[j] = NA_REAL;
-      }
-    }
+		rxLhsIni(ind, op);
 		if ((inLhs == 0 && op->neq > 0) ||
 				(inLhs == 1 && op->neq == 0 && (rx->nIndSim > 0 || (rx->simflg & 1) != 0 ))) {
       if (u_inis != NULL) {

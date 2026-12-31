@@ -8590,11 +8590,15 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       int _lay[RXADJ_LAY_N];
       int _why = 0;
       int _rc;
-      if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
+      if (_rxAdjAllBase) {   // every state a recorded base state, no parameter of its own
         int _nBase, _nSens, _nLin;
         rxAdjCountStates(rxSolveDat->mv, _nBase, _nSens, _nLin);
         const int _n = _nBase + _nSens;
-        const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
+        int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, method, -1};
+        if (method != 202) {   // (a one-step method: the blocks of the Jacobian companion, F_X, F_p and dJ/dy)
+          const int _o = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_lhs));   // (behind the model's own lhs)
+          _l[0] = 2; _l[3] = _o; _l[4] = _l[7] = _o + _n * _n;
+        }
         std::copy(_l, _l + RXADJ_LAY_N, _lay);
         _rc = 0;
       } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);

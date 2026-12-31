@@ -153,8 +153,28 @@
   mix of dose kinds into one compartment is served, and infusion stops, replace, multiply, compartment-off and reset
   records at one time, or at the last observation, are taken in record order.  An `f()` or a right-hand side that
   changes in time (time itself, a covariate) next to a lag is served too.  What the jumps do not cover yet is declined
-  with a reason: with an eta in a modifier, second-order rows, an ODE that reads the dose history (`tad()`, `tlast()`,
+  with a reason: with an eta in a modifier, an ODE that reads the dose history (`tad()`, `tlast()`,
   ...) with an eta in the lag, and two lagged infusions whose forward sensitivities are not right.
+
+- The second-order rows of the seeded adjoint (`pairs` of `.rxAdjointSeeded()`, the sweep Hessian of nlmixr2est) take
+  the dosing records from the same list as the gradient and have one rule for all of them, the derivative of the
+  first-order jump.  New are rows for steady-state doses (`ss = 1`, `2`, `3`, bolus or infusion) and for multiply
+  records whose `f()`, `alag()`, `rate()` or `dur()` reads a direction, for any mix of records at one time, for
+  equations and an `f()` that read the time or an interpolated covariate under such a lag (written derivatives, no
+  differences in time), for an `f()` that reads the times of other doses (`tad()`, `tafd()`, `tlast()`, `tfirst()`,
+  also of a named compartment), for a lagged dose that switches on a compartment with inflow, and with parameters in
+  the layout.  The one-step methods (`"dop853s"`, `"radauiia5s"`,
+  `"ros4s"`, ...) form the rows too.  A set whose rows cannot be formed has `NA`
+  with a warning that says why; the other sets and the gradient keep theirs.
+
+- The one-step adjoints give the gradient at a classic steady-state record (`evid` 110, 210) that lands later as a
+  whole when a state keeps its value from before it (`d/dt(x) = 0`, a conserved total) and an eta is in the lag; they
+  returned `NaN`.
+
+- An `f()`, `alag()`, `rate()` or `dur()` with `tad(<compartment>)` and the like is no longer taken for one that depends
+  on that compartment's state: the adjoints refused it, and a model with tangent states did not compile.
+- The adjoint methods solved a lagged steady-state infusion in classic form with a modeled `rate()` or `dur()`
+  (`evid` 90210 or 80210) with a duration that was too long by the lag; the period did not close and was refused.
 
 - Steady-state doses go through the same rule in every adjoint method: one interval of the regimen is a list of ordinary
   starts, stops and boluses, and the lag is one term of the state that the record leaves.  An eta in `f()`, `alag()`,
@@ -271,6 +291,12 @@
   fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
   which makes the gradient of a stiff model faster.  Results are bit-identical.
 
+- `.rxAdjointDoseFixes()` reports `sweepLagSs` (the sweep's pair rows of a lagged `ss = 1` or `ss = 3` dose, #2420;
+  not of an infusion longer than `ii`), so nlmixr2est can tell this build from an older one with the same version number.
+
+- The backward sweep of the exact outer Hessian (`liblsoda`) sums each second-derivative entry once, for
+  one of its two variables, instead of twice.  Several seed sets (a Laplace fit) are summed the same way, one after the
+  other, instead of through a table of all pairs of directions per equation.  Values agree to round-off.
 - The pure `linCmt()` solve can record the tape of rxode2lincmt's costate sweep and hand each solved subject to a
   registered callback after its last record: `rxode2LinCmtAdjArm()` (pointer table entry 149, header
   `rxode2LinCmtAdj.h`) arms it.  Nothing is armed by default and the solve is unchanged.  Needs an rxode2lincmt with
@@ -1057,6 +1083,16 @@
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
 
+- The second-order sensitivity to the `f()`, `rate()` or `dur()` parameter of a steady-state dose (and its mixed
+  terms) is now right when the right-hand side reads `t`.  It was off, without a message, by 7 to 16 % in the example of
+  the issue and by more than 40 % in others; the derivatives of the right-hand side were read at the record's time
+  instead of the time of the steady-state cycle (#3135).
+
+- Forward sensitivities of the lag time of a steady-state dose (bolus, `rate`, `dur`, modeled rate or duration,
+  `ss = 1` and `2`, default `ssAtDoseTime`) are now right when the right-hand side reads `t`.  They were off, without a message, by up to
+  40 %, as were the second-order columns with the lag.  The adjoint methods now serve an eta in such a lag instead of
+  declining it (#3104).
+
 - The adjoint methods (`liblsodaadj` and the one-step `s` methods) evaluate the derivative of a modeled `alag()` as the
   solve read it for each dose and infusion stop: at that record (covariates, `newind`), at that time and with that dose
   history.  Wrong or refused before: `alag()` that reads `dose()`, `dosenum()`, `tad()` or `t` when doses overtake each
@@ -1289,6 +1325,14 @@
   `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
+
+- `lag()` and the other backward reads of a calculated variable are right in `d/dt()` after a steady-state dose.
+  Solving the steady state cleared the calculated variables, so during the solve the dose's record read a missing
+  previous value (0 with `lag0()`), while the output columns showed the right one.  The steady state itself is now
+  solved with the previous record's values too.
+
+- A `linCmt()` model solved beside a model with covariate-carry states (nlmixr2est's `est = "nlm"` and the other
+  nlm-family methods with a covariate) no longer crashes R at a steady-state dose.
 
 - Event sensitivities with a modeled lag time: an infusion, `replace` or `multiply` record that switches a
   compartment back on now has the sensitivity of the right-hand side that starts with it, at the state the
