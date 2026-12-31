@@ -475,20 +475,23 @@ static const char *linCmtSkipArgs(const char *q, int n) {
   return arg < n ? NULL : q;
 }
 
-// Does line i give rxode2lincmt the derivative of a dose parameter along a direction:
-// linCmtB() with which1 = -37 and which2 < 0?  It solves nothing.  f(), alag(), rate()
+// Does line i give rxode2lincmt derivatives of dose parameters along directions, each
+// linCmtB() of it with which1 = -37 and which2 < 0?  It solves nothing.  f(), alag(), rate()
 // and dur() run it too, so that the derivative is of the covariates the parameter
 // itself is read with, which can be others on the row where the dose acts
 // (rxode2lincmt#86)
 static inline int cslDoseWeight(int show_ode, int i) {
   if (show_ode != ode_fbio && show_ode != ode_lag && show_ode != ode_rate && show_ode != ode_dur) return 0;
+  if (strstr(sbPmDt.line[i], "linCmtA(") != NULL) return 0;
   const char *a = strstr(sbPmDt.line[i], "linCmtB(");
-  if (a == NULL || strstr(a + 8, "linCmtA(") != NULL || strstr(a + 8, "linCmtB(") != NULL) return 0;
-  const char *q = linCmtSkipArgs(a + 8, 6);
-  if (q == NULL) return 0;
-  char *e;
-  if (strtol(q, &e, 10) != -37 || *e != ',') return 0;
-  return strtol(e + 1, NULL, 10) < 0;
+  if (a == NULL) return 0;
+  for (; a != NULL; a = strstr(a + 8, "linCmtB(")) {
+    const char *q = linCmtSkipArgs(a + 8, 6);
+    if (q == NULL) return 0;
+    char *e;
+    if (strtol(q, &e, 10) != -37 || *e != ',' || strtol(e + 1, NULL, 10) >= 0) return 0;
+  }
+  return 1;
 }
 
 // Would codegen() emit line i into function show_ode?  Mirrors the switch in
