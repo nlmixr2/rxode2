@@ -283,8 +283,9 @@
 #'
 #' Without this a model function that errors between `ini({})` and
 #' `model({})` leaves its ini for the next model without one (#2703).  A
-#' caller that returns with the ini still unclaimed hands the check on to
-#' its own caller.
+#' caller that returns the unclaimed ini (a helper running `ini()` for its
+#' caller) hands the check on to its own caller; one that returns anything
+#' else drops it (#2785).
 #'
 #' @param value `returnValue()` of the exiting caller
 #' @param token the token of the ini() the caller stashed
@@ -298,7 +299,8 @@
     token$dead <- TRUE
     return(invisible())
   }
-  if (identical(value, .rxIniNoReturn)) {
+  if (!identical(value, token$ini)) {
+    # an error, or a return of something other than the ini (#2785):
     # restore the newest ini() this one replaced that still has a handler
     .prev <- token$prev
     while (!is.null(.prev) && isTRUE(.prev$dead)) {

@@ -160,4 +160,56 @@ rxTest({
     .ui <- 1 %>% .gen()
     expect_equal(.ui$iniDf$name, "tka")
   })
+
+  test_that("an ini() a function returns without model() is dropped (#2785)", {
+    .noIni <- function() {
+      model({
+        b <- 1
+      })
+    }
+    # a function that runs ini() and returns something else abandons it
+    .iniOnly <- function() {
+      ini({
+        tka <- 0.45
+      })
+      1
+    }
+    expect_equal(.iniOnly(), 1)
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+    # so does a function that calls a helper running ini() and returns
+    .helper <- function() {
+      ini({
+        tka <- 0.45
+      })
+    }
+    .callsHelper <- function() {
+      .helper()
+      2
+    }
+    expect_equal(.callsHelper(), 2)
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+    # an ini() helper and a model() helper of the same function still pair up
+    .modelHelper <- function() {
+      model({
+        ka <- exp(tka)
+      })
+    }
+    .bothHelpers <- function() {
+      .helper()
+      .modelHelper()
+    }
+    expect_equal(.bothHelpers()$iniDf$name, "tka")
+    # a helper returning its ini() through another helper keeps it
+    .helper2 <- function() {
+      .helper()
+    }
+    .withHelper2 <- function() {
+      .helper2()
+      model({
+        ka <- exp(tka)
+      })
+    }
+    expect_equal(.withHelper2()$iniDf$name, "tka")
+    expect_equal(nrow(.noIni()$iniDf), 0L)
+  })
 })
