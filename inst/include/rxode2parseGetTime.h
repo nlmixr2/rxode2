@@ -127,6 +127,13 @@ static inline double *lagStateOf(rx_solving_options_ind *ind, int raw) {
   return ISNAN(y[0]) ? NULL : y;
 }
 
+// The state the derivatives of the current record's alag() are read at: for one that reads a state, the states and
+// their sensitivities of the read that timed the record, else `y`
+static inline double *lagStateRead(rx_solving_options_ind *ind, double *y) {
+  double *kept = ind->idx >= 0 && ind->idx < ind->n_all_times ? lagStateOf(ind, ind->ix[ind->idx]) : NULL;
+  return kept != NULL ? kept : y;
+}
+
 // Keep `y` as that state (NULL: none)
 static inline void lagStateKeep(rx_solving_options_ind *ind, int raw, const double *y) {
   const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
