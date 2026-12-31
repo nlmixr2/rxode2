@@ -134,7 +134,7 @@ extern D_ParserTables parser_tables_rxode2parse;
 
 unsigned int found_jac = 0, nmtime=0;
 int rx_syntax_allow_ini = 1,
-  maxSumProdN = 0, SumProdLD = 0, good_jac=1, jac_sens=0, extraCmt=0,
+  maxSumProdN = 0, SumProdLD = 0, good_jac=1, jac_sens=0, jac_sensRow=0, extraCmt=0,
   maxUdf=0;
 
 sbuf s_inits;
@@ -706,6 +706,7 @@ void reset(void) {
   tb.hasDelay   = 0;
   tb.nCross     = 0;
   tb.doseHist   = 0;
+  tb.histRec    = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
   tb.strCmpCurType = -1;
@@ -717,6 +718,7 @@ void reset(void) {
   // reset globals
   good_jac = 1;
   jac_sens = 0;
+  jac_sensRow = 0;
   found_jac = 0;
   rx_syntax_error = 0;
   rx_suppress_syntax_info=0;
@@ -1097,6 +1099,11 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   trans_internal(in, isStr);
   if (foundLag && !rx_syntax_error && rxAlagReadsState()) {
     needSort |= needSortAlagState;
+  }
+  if (!rx_syntax_error && tb.de.n > 0) {
+    int hist = tb.lagTime;
+    for (int i = 0; i < NV && !hist; i++) hist = tb.lag[i] != 0;
+    tb.histRec = hist && rxDdtReadsHist();
   }
   if (foundF && !rx_syntax_error && rxFReadsState()) {
     needSort |= needSortFState;

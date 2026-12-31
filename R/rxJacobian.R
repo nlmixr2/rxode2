@@ -90,11 +90,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'
 #' @param model symengine environment
 #' @param vars Variables
+#' @param by for `vars = FALSE`: the states to differentiate by (all by default)
+#' @param sens names of the sensitivity states whose couplings keep a term with
+#'   a zero sensitivity at 0
 #' @return Jacobian information
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxJacobian <- function(model, vars = TRUE) {
+.rxJacobian <- function(model, vars = TRUE, by = NULL, sens = NULL) {
   # the columns are parameters: their history moves with them (.rxSEparHistD())
   .oldHist <- .rxSEstate$parHistD
   .rxSEstate$parHistD <- TRUE
@@ -114,9 +117,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
       )
     } else {
       .pars <- NULL
+      # `by`: only the columns of these states (the grid itself is states x states)
       .jac <- rxExpandGrid(
         rxStateOde(model),
-        rxStateOde(model),
+        if (is.null(by)) rxStateOde(model) else intersect(rxStateOde(model), by),
         1L
       )
     }
@@ -158,11 +162,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
   rxProgress(sum(.keep))
   on.exit(.rxProgressExit(), add = TRUE)
   .se <- rep("0", nrow(.jac))
-  .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
-    .l <- eval(parse(text = x["line"]))
-    rxTick()
-    as.character(.l)
-  })
+  .guard <- vector("list", nrow(.jac)) # the terms of a coupling with a sensitivity factor, see .rxJacZeroTerms()
+  .se[.keep] <- vapply(
+    which(.keep),
+    function(.k) {
+      .l <- eval(parse(text = .jac[.k, "line"]))
+      rxTick()
+      if (.jac[.k, 1L] %in% sens) {
+        .g <- .rxJacZeroTerms(.l, sens, unique(.y))
+        if (!is.null(.g)) .guard[[.k]] <<- .g
+      }
+      as.character(.l)
+    },
+    ""
+  )
   ## a symengine zero (as D() gives), assigned after the kept rows so that, as
   ## when every row was evaluated in order, the last row of a name wins
   .zero <- !.keep & !duplicated(.jac[, "sym"], fromLast = TRUE)
@@ -171,11 +184,99 @@ rxExpandGrid <- function(x, y, type = 0L) {
     envir = model
   )
   .se[.keep] <- .rxFromSEvec(.se[.keep])
+  for (.k in which(lengths(.guard) > 0L)) {
+    .g <- .guard[[.k]]
+    .txt <- .rxFromSEvec(.g$term)
+    # one branch for the terms with the same condition
+    .sum <- vapply(split(paste0("(", .txt, ")"), .g$zero), paste, "", collapse = "+")
+    .w <- nzchar(names(.sum))
+    .sum[.w] <- paste0("ifelse(", names(.sum)[.w], ",0,", .sum[.w], ")")
+    .se[.k] <- paste(.sum, collapse = "+")
+  }
   .ret <- paste0(.jac[, "rx"], "=", .se)
   names(.ret) <- names(.se)
   assign("..jacobian", .ret, envir = model)
   rxProgressStop()
   return(.ret)
+}
+
+#' The additive terms of a coupling, those with a sensitivity factor marked
+#'
+#' The coupling `d(s')/dy` of a sensitivity equation is a sum of a derivative of
+#' the model's `f` times sensitivities.  Where the derivative is infinite and the
+#' sensitivity 0 (`x^1.5` at `x = 0`), the product has to be 0, not `0 * Inf`.
+#'
+#' @param e symengine expression
+#' @param sens names of the sensitivity states in `e`
+#' @param states names of the states of the model's own, as in `e`
+#' @return `NULL` when no term needs it; else a list with the `term`s (text) and
+#'   for each the condition `zero` under which it is 0 (`""`: none)
+#' @noRd
+.rxJacZeroTerms <- function(e, sens, states) {
+  .syms <- function(x) vapply(symengine::free_symbols(x), as.character, "")
+  if (!inherits(e, "Basic") || !any(.syms(e) %in% sens)) {
+    return(NULL)
+  }
+  .split <- function(x) {
+    .type <- symengine::get_type(x)
+    if (.type == "Add") {
+      return(unlist(lapply(as.list(symengine::get_args(x)), .split), recursive = FALSE))
+    }
+    if (.type == "Mul") {
+      .a <- as.list(symengine::get_args(x))
+      .w <- which(vapply(.a, function(a) symengine::get_type(a) == "Add" && any(.syms(a) %in% sens), NA))
+      if (length(.w) > 0L) {
+        .rest <- Reduce(`*`, .a[-.w[1L]])
+        return(unlist(
+          lapply(as.list(symengine::get_args(.a[[.w[1L]]])), function(a) .split(a * .rest)),
+          recursive = FALSE
+        ))
+      }
+    }
+    list(x)
+  }
+  # an infinite derivative of a finite f: a fractional or symbolic power, a log
+  .canBlow <- function(x) {
+    .type <- symengine::get_type(x)
+    if (.type %in% c("Symbol", "Integer", "Rational", "RealDouble", "Constant")) {
+      return(FALSE)
+    }
+    .a <- as.list(symengine::get_args(x))
+    # a whole exponent, also written -2.0 (Rx_pow_di()), is a pole of f itself
+    .pow <- if (.type == "Pow") suppressWarnings(as.numeric(as.character(.a[[2L]]))) else 0
+    if ((is.na(.pow) || .pow != round(.pow)) && any(.syms(.a[[1L]]) %in% states)) {
+      return(TRUE)
+    }
+    (.type == "Log" && any(.syms(x) %in% states)) || any(vapply(.a, .canBlow, NA))
+  }
+  .term <- .split(e)
+  .zero <- vapply(
+    .term,
+    function(x) {
+      .a <- if (symengine::get_type(x) == "Mul") as.list(symengine::get_args(x)) else list(x)
+      .isSens <- vapply(
+        .a,
+        function(a) {
+          if (symengine::get_type(a) == "Pow") {
+            a <- as.list(symengine::get_args(a))[[1L]]
+          }
+          as.character(a) %in% sens
+        },
+        NA
+      )
+      # other coefficients (rational in the states) are finite where dydt() is
+      if (!any(.isSens) || !any(vapply(.a[!.isSens], .canBlow, NA))) {
+        return("")
+      }
+      .s <- vapply(.a[.isSens], function(a) .syms(a)[1L], "")
+      paste0(.s, "==0", collapse = "||")
+    },
+    ""
+  )
+  if (!any(nzchar(.zero))) {
+    return(NULL)
+  }
+  list(term = vapply(.term, as.character, ""), zero = .zero)
 }
 
 #' Full-system Jacobian for a first-order forward-sensitivity model, reusing F_X

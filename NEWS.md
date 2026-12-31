@@ -21,6 +21,17 @@
 
 ## Internal
 
+- `etTrans()` reads a character `cmt` column once per compartment rather than
+  once per record.  Each record built a `std::string` of its compartment name
+  and compared it against a freshly built string per model state; R interns a
+  character vector's strings, so the name is now resolved once per distinct
+  compartment.
+
+- `etTrans()` runs the reset pre-pass of `resetCancelsPending` only when the
+  data holds a reset record.  Only a reset caps an `addl` repeat, so data with
+  an `addl` column and no `evid` 3 or 4 no longer builds the five
+  record-length vectors and four hash containers that pass needs.
+
 - `etTrans()` builds the row-link attributes from the rows that need them.  A
   single infusion anywhere in the data made every record 2.3 times more
   expensive to translate: `etTransRowLinkAttr()` keyed a hash map and a
@@ -58,6 +69,21 @@
 - `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9002); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
 
 ## New features
+
+- `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
+  `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
+  gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.
+- A power with a positive base and a fractional exponent, such as `cp^gamma` or
+  `(WT/70)^0.75`, calls the C library's `pow()` directly in a generated model
+  instead of going through R's `R_pow()`.  Results are bitwise the same.  The
+  right-hand side of a sigmoid effect model takes about a fifth less time.
+  Windows is unchanged.
+
+- The values a model computes once per subject are checked per call against the
+  time-varying covariates only, instead of testing every parameter those values
+  read.  Results are bitwise the same.  The right-hand side of a model with 30
+  parameters and time-varying covariates takes about a fifth less time; a model
+  with few parameters is about unchanged.
 
 - `rxSolve()` warns once when a supplied value and an assignment of the same
   variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
@@ -226,10 +252,11 @@
 - Fits with `ros4`, `ros43`, `ros6`, `radauiia5` and the other implicit methods are set up about as fast as with
   `liblsoda` (#3134), and models with hundreds of sensitivity states now work.  The symbolic Jacobian of a model with
   sensitivities has the lines of the model's own states only; every sensitivity block has that same diagonal block, so
-  one small factorization per step solves them all, and the couplings between the blocks come from differences of the
-  right-hand side.  A model with sensitivity states whose equations do not have this form, or
+  one small factorization per step solves them all.  The couplings between the blocks are exact: they are the columns
+  of the model's own states in the same symbolic Jacobian (a term with a zero sensitivity is 0, also where its
+  derivative is infinite).  The `df()/dy()` lines a model has for its own states stay in use.  A model with sensitivity states whose equations do not have this form, or
   with a state in a comparison, `if`, `abs()`, `max()` or the like, keeps the whole Jacobian.
-  `rxModelVars()$trans["jac"]` is `"plain"` for a model with the lines of its own states only.  Models without sensitivities solve as before, bit for bit.
+  `rxModelVars()$trans["jac"]` is `"coupled"` for a model with such a block Jacobian.  Models without sensitivities solve as before, bit for bit.
 - Shorter C compile of generated models: the subject-level constants function tests its lines' parameters in one loop over
   a table instead of one written-out condition per line.  The values are the same.
 - `rxOptExpr()`: a model with a number of 15 significant digits that ends in 1 or 9 (`0.892198252055701`, common after a
@@ -2566,6 +2593,15 @@
   (`evid = 2`, negative `cmt`) and of its sensitivities, as the model's
   `d/dt()` already does, so `method = "ros4"` keeps its accuracy while a
   compartment is off.
+
+- A `d/dt()` that reads `lag()`, `diff()`, `lead()`, `first()`, `last()` (or
+  their `0` forms) of a variable, covariate or time steps at every record, so
+  `liblsoda`, `lsoda`, `lsode`, `bdf`, `cvode` and the `dense = TRUE` solvers
+  now stop and restart there.  They stepped past observation records, giving a
+  wrong solve that was not smooth in the parameters (#2792).
+- A model object parsed by an earlier rxode2 (saved or cached) has no record of
+  whether it reads that history; its stored model text is now reparsed at solve
+  setup, so it gets the same restarts without being rebuilt (#2819).
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,

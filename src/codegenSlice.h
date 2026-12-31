@@ -815,6 +815,22 @@ static inline int cslIsMath(const char *s, int len) {
   return 0;
 }
 
+// Is the identifier s[k .. k+len) a call to a record-history function
+// (lag/lead/diff/first/last and their 0 forms) that codegen spells
+// <fun>_<var>[1](...)?
+static inline int cslIsHistCall(const char *s, int k, int len) {
+  static const char *pre[] = {"lag_", "lag0_", "lead_", "lead0_", "diff_", "diff0_",
+                              "first_", "last_"};
+  int m = k + len;
+  while (s[m] == ' ' || s[m] == '\t') m++;
+  if (s[m] != '(') return 0;
+  for (int p = 0; p < (int)(sizeof(pre) / sizeof(pre[0])); ++p) {
+    int n = (int)strlen(pre[p]);
+    if (len > n && !strncmp(s + k, pre[p], n)) return 1;
+  }
+  return 0;
+}
+
 // the row a rate() / dur() line assigns: _rate[__DDTn__] = ...
 static inline int cslIsDoseRow(const char *s, int len) {
   return !strncmp(s, "__DDT", 5) || (len == 5 && !strncmp(s, "_rate", 5)) ||
@@ -882,6 +898,44 @@ static inline int cslModeledOfParams(void) {
   if (!_csl.ok) return 0;
   int *known = cslKnownIds();
   int ret = cslTypeOfParams(RATE, known) && cslTypeOfParams(DUR, known);
+  cslReset();
+  return ret;
+}
+
+static inline int cslLineReadsHist(const char *s) {
+  if (s == NULL) return 0;
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    if (!cslIsMember(s, k) && cslIsHistCall(s, k, len)) return 1;
+  }
+  return 0;
+}
+
+// Does a line d/dt() depends on read a record-history function?  Its value
+// then steps at every record.  1 when the model or the impure names cannot be
+// read.
+static inline int cslDdtReadsHist(void) {
+  cslReset();
+  cslLoadInfo();
+  if (_cslImpure.cap == 0) {
+    cslReset();
+    return 1;
+  }
+  cslBuild();
+  if (!_csl.ok) {
+    cslReset();
+    return 1;
+  }
+  cslWork w;
+  cslWorkInit(&w, ode_dydt);
+  for (int i = 0; i < _csl.n; ++i) {
+    if (w.emit[i] && (!_csl.slice[i] || cslRootLine(ode_dydt, i))) cslKeepLine(&w, i);
+  }
+  cslClosure(&w);
+  int ret = 0;
+  for (int i = 0; i < _csl.n && !ret; ++i) {
+    ret = w.keep[i] && cslLineReadsHist(sbPm.line[i]);
+  }
   cslReset();
   return ret;
 }
