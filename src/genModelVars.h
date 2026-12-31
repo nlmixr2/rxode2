@@ -26,7 +26,6 @@
 #include "readFirst.h"
 
 extern int foundPast;
-int rxgUsesTime(const char *s);
 
 // 1 when the model's d/dt() can run as device (OpenCL) code: every
 // function it calls is registered gpuSafe and it has none of these
@@ -37,9 +36,19 @@ static inline int calcGpuSafe(void) {
   return (tb.isMexp == 0 && tb.matn == 0 && tb.matnf == 0);
 }
 
+// 1 when the model reads lag(), lead(), diff(), first() or last() of a
+// parameter, covariate or time, which count data records (not of an lhs)
+static inline int calcRecLag(void) {
+  if (tb.lagTime) return 1;
+  for (int i = 0; i < NV; i++) {
+    if (tb.lag[i] != 0 && tb.lag[i] != RX_LAG_SLOPE && (tb.lh[i] <= 0 || tb.lh[i] == isLHSparam)) return 1;
+  }
+  return 0;
+}
+
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,25));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,27));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -71,7 +80,7 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[19] = tb.linCmtCarryN;
   INTEGER(sLinCmt)[20] = calcGpuSafe();
   // 1 when d/dt() can change with time at fixed states and parameters
-  INTEGER(sLinCmt)[21] = (tb.hasDelay || tb.linCmt || rxgUsesTime(sbNrm.s)) ? 1 : 0;
+  INTEGER(sLinCmt)[21] = pkTimeDdt(1);
   // doubles per subject for the values computed once per subject (#1726)
   scClassify(scEnabled());
   INTEGER(sLinCmt)[22] = scSubjSize();
@@ -80,8 +89,11 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[23] = tb.nCross;
   // reads a dose history that changes with every dose (not tafd()/tfirst())
   INTEGER(sLinCmt)[24] = tb.doseHist;
+  INTEGER(sLinCmt)[25] = calcRecLag();
+  // 1 when d/dt() reads the clock (not only delay()): a steady state then depends on when it is solved
+  INTEGER(sLinCmt)[26] = pkTimeDdt(0);
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 25));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 27));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -107,6 +119,8 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
   SET_STRING_ELT(sLinCmtN, 23, Rf_mkChar("nCross"));
   SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
+  SET_STRING_ELT(sLinCmtN, 25, Rf_mkChar("recLag"));
+  SET_STRING_ELT(sLinCmtN, 26, Rf_mkChar("clockDep"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);
@@ -756,7 +770,7 @@ static inline void paramSubThetaEtaToBufw(char *buf) {
 }
 
 static inline void assertLhsAndDualLhsDiffNotLegal(int islhs, int i, char *buf) {
-  if (tb.lag[i] != 0){
+  if (tb.lag[i] != 0 && tb.lag[i] != RX_LAG_SLOPE){   // (rxCovSlope() reads the data, not the variable)
     if (islhs == isLHSparam){
       sPrint(&_bufw, _("redefined '%s': 'lag', 'lead', 'first', 'last', 'diff' not legal"), buf);
       trans_syntax_error_report_fn0(_bufw.s);

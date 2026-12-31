@@ -898,9 +898,8 @@ rxTest({
   test_that("replacement event jump (dp_j -> 0) matches finite differences", {
     # Replace central with a constant (50) at t=5 via an evid=5 event.  The
     # replaced state's value no longer depends on eta_ka, so d(central)/d(eta_ka)
-    # must jump to 0 at the event and rebuild afterwards.  The analytic jump must
-    # match a central difference of the solution; the fd-mode sensitivity ODE
-    # (which never zeroes the sens compartment) must NOT.
+    # must jump to 0 at the event and rebuild afterwards.  The sensitivity of
+    # both "jump" and "fd" models must match a central difference of the solution.
     .mod <- "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl); v <- exp(tv)
@@ -925,15 +924,14 @@ rxTest({
     # observations at/after the replace must match FD (analytic jump correct)
     .post <- sj$time >= 5
     expect_equal(sj[["rx__sens_central_BY_eta_ka__"]][.post], fd[.post], tolerance = 1e-4)
-    # fd-mode sens ODE alone never zeroes the replaced state's sens -> differs
+    # "fd" mode resets the sensitivity compartments at this record too
     sfd <- .central(pars, "fd")[["rx__sens_central_BY_eta_ka__"]]
-    expect_gt(max(abs(sfd[.post] - fd[.post])), 1)
+    expect_equal(sfd[.post], fd[.post], tolerance = 1e-4)
   })
 
   test_that("multiplicative event jump (dp_j *= alpha) matches finite differences", {
     # Multiply central by alpha=0.5 at t=5 via an evid=6 event.  d(central)/deta
-    # must be scaled by the same 0.5 at the event.  Analytic jump matches FD; the
-    # fd-mode sens ODE (no scaling of the sens compartment) does not.
+    # must be scaled by the same 0.5 at the event, in "jump" and in "fd" mode.
     .mod <- "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl); v <- exp(tv)
@@ -957,8 +955,9 @@ rxTest({
     fd <- (.central(pp, "fd")$central - .central(pm, "fd")$central) / (2 * h)
     .post <- sj$time >= 5
     expect_equal(sj[["rx__sens_central_BY_eta_ka__"]][.post], fd[.post], tolerance = 1e-4)
+    # "fd" mode resets the sensitivity compartments at this record too
     sfd <- .central(pars, "fd")[["rx__sens_central_BY_eta_ka__"]]
-    expect_gt(max(abs(sfd[.post] - fd[.post])), 0.1)
+    expect_equal(sfd[.post], fd[.post], tolerance = 1e-4)
   })
 
   test_that("replace/multiply zero the 2nd-order (Hessian) compartment too", {

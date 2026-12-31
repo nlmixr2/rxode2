@@ -539,7 +539,8 @@ rxode2 <- # nolint
     if (length(.env$.mv$sens) > 0L || grepl("rx__sensEvFp__", .env$.mv$model["normModel"], fixed = TRUE)) {
       .rxSensEventFpCheck(.env$.mv)
     }
-    .eventSensDefault <- missing(eventSens) && length(.env$.mv$sens) > 0L
+    .eventSensDefault <- missing(eventSens) &&
+      (length(.env$.mv$sens) > 0L || any(startsWith(.env$.mv$state, "rx_as_")))
     if (.eventSensActiveReq || .indLinSens || .eventSensDefault) {
       .eventSensEffectiveMode <- .rxEventSensModeForMap(.eventSensEffectiveMode, .env$.mv)
     }
@@ -602,6 +603,8 @@ rxode2 <- # nolint
     ## Phase-A event-sensitivity metadata (index map + dosing-parameter total
     ## derivatives); NULL for mode "fd" or models without sensitivities.
     .env$eventSensInfo <- if (.eventSensActive) .rxEventSensInfo(.env$.mv, .eventSensEffectiveMode) else NULL
+    ## "fd" still resets the sensitivities at replace / multiply / turn-off records
+    .env$eventSensReset <- if (identical(.eventSensEffectiveMode, "fd")) .rxEventSensReset(.env$.mv) else NULL
     .env$collapseModel <- collapseModel
 
     .env$wd <- wd

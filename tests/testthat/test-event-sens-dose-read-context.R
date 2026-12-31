@@ -3,7 +3,7 @@ rxTest({
   .ctl <- list(method = "dop853", atol = 1e-12, rtol = 1e-12)
   .obs <- c(0.4, 1.13, 2.21, 3.33, 4.71, 6.17, 8.23, 10.41, 13.7)
   # first-order sensitivity of `out` against central differences of the plain solve
-  .check <- function(txt, p, ev, out, tol = 1e-6, ...) {
+  .check <- function(txt, p, ev, out, tol = 1e-6, h = 1e-5, ...) {
     .n <- rxode2(txt)
     .s <- rxode2(txt, calcSens = names(p), eventSens = "jump")
     .sv <- function(m, v) do.call(rxSolve, c(list(m, v, ev, returnType = "data.frame", ...), .ctl))
@@ -11,8 +11,8 @@ rxTest({
     expect_equal(.a[[out]], .sv(.n, p)[[out]], tolerance = 1e-9)
     for (.p in names(p)) {
       .h <- p * 0
-      .h[.p] <- 1e-5
-      .fd <- (.sv(.n, p + .h)[[out]] - .sv(.n, p - .h)[[out]]) / 2e-5
+      .h[.p] <- h
+      .fd <- (.sv(.n, p + .h)[[out]] - .sv(.n, p - .h)[[out]]) / (2 * h)
       expect_equal(.a[[paste0("rx__sens_", out, "_BY_", .p, "__")]], .fd, tolerance = tol)
     }
   }
@@ -55,7 +55,9 @@ rxTest({
       c(k = -0.7, tl = -0.5),
       et(amt = 10, time = 2, cmt = "y") |> et(.obs),
       "y",
-      tol = 1e-5
+      # (the history is read with the accuracy of the steps, which a difference over 2e-5 shows)
+      tol = 1e-4,
+      h = 1e-4
     )
   })
 

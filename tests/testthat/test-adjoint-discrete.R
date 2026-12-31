@@ -389,17 +389,38 @@ rxTest({
       }
       expect_equal(sL[[paste0("rx__sens_center_BY_", n, "__")]], (4 * dL(1e-4) - dL(2e-4)) / 3, tolerance = 1e-6)
     }
-    # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
+    # several ss = 1 doses, on liblsodaadj too
+    evT <- et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
+      et(amt = 70, cmt = "depot", ss = 1, ii = 12, time = 24) %>%
+      et(c(1, 12, 30))
+    aT <- rxode2::rxSolve(
+      madj,
+      evT,
+      params = p,
+      method = "liblsodaadj",
+      cores = 1,
+      atol = 1e-11,
+      rtol = 1e-11,
+      ssAtol = 1e-12,
+      ssRtol = 1e-12
+    )
+    bT <- rxode2::rxSolve(
+      madj,
+      evT,
+      params = p,
+      method = "dop853s",
+      cores = 1,
+      atol = 1e-11,
+      rtol = 1e-11,
+      ssAtol = 1e-12,
+      ssRtol = 1e-12
+    )
+    for (n in grep("^rx__sens_", names(aT), value = TRUE)) {
+      expect_equal(aT[[n]], bT[[n]], tolerance = 1e-6)
+    }
+    # no steady-state term: an error
     expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
-          et(amt = 100, cmt = "depot", ss = 1, ii = 24, time = 24) %>%
-          et(c(1, 12, 30)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
+      rxode2::rxSolve(madj, evSS, params = p, method = "cvodesadj", cores = 1),
       "steady-state"
     )
   })
