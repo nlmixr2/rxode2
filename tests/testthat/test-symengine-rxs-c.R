@@ -45,6 +45,24 @@ rxTest({
     })
   }
 
+  test_that("rxS(bindLagged = TRUE) loads the same environment with the C path", {
+    for (.h in c(
+      "lag(a)",
+      "lag0(a, 1)",
+      "diff(a)",
+      "diff0(a)",
+      "2 + lag(a)*a",
+      "lead(w)",
+      "lag(w, 2)*a",
+      "first(w) - a"
+    )) {
+      .m <- paste0("a = THETA[1]*t\nb = ", .h, "\na = 2*a + b\nc = a + b\nd/dt(x) = -b*x*a")
+      .b <- .both(.m, bindLagged = TRUE)
+      expect_identical(.b$c, .b$r, info = .h)
+    }
+    expect_match(.both("a = THETA[1]*t\nb = lag(a)", bindLagged = TRUE)$c[["..lagVal_a"]], "THETA_1_")
+  })
+
   test_that("rxS() is unchanged for a pruned model shaped like #1682", {
     .f <- function() {
       ini({
