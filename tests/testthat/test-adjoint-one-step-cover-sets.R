@@ -1,13 +1,8 @@
-# One-step adjoint with .rxOneStepCtl() on: several cover sets reversed in one pass per stage.
-test_that("one-step adjoint: several cover sets share one pass per stage (option on, n = 2 and n = 3)", {
+# One-step adjoint: several cover sets reversed in one pass per stage.
+test_that("one-step adjoint: several cover sets share one pass per stage (n = 2 and n = 3)", {
   skip_on_cran()
-  skip_if_not(exists(".rxOneStepCtl"))
   .old <- options(rxode2.useLinCmt = FALSE)
-  .ctl0 <- .rxOneStepCtl()
-  on.exit({
-    .rxOneStepCtl(.ctl0)
-    options(.old)
-  })
+  on.exit(options(.old))
   .sn <- function(s, e) sprintf("rx_as_%s_%s", s, e)
   .zModel <- function(st, rhs, et, pars) {
     .ex <- lapply(rhs, function(r) parse(text = r)[[1]])
@@ -105,7 +100,6 @@ test_that("one-step adjoint: several cover sets share one pass per stage (option
     }
     .ref <- lapply(1:3, .refSet)
     for (.m in c("dop853s", "ros4s", "radauiia5s")) {
-      .rxOneStepCtl(1L)
       .stf <- .rxAdjointMethodStiff(.m)
       .x <- .rxAdjointExpand(.txt, .cs, stiff = .stf, slots = FALSE, jac = FALSE, stiffSp = .stf)
       .mod <- rxode2(.x$text)
@@ -143,5 +137,46 @@ test_that("one-step adjoint: several cover sets share one pass per stage (option
       }
       expect_identical(.run(.sets, cores = 2L)$grad, .r$grad)
     }
+  }
+})
+
+test_that("one-step adjoint: a seed set that differs from another in a small component is swept on its own", {
+  skip_on_cran()
+  .old <- options(rxode2.useLinCmt = FALSE)
+  on.exit(options(.old))
+  .txt <- paste0(
+    "param(p, eta1)\nd/dt(x) = eta1\nd/dt(y) = eta1*p\n",
+    "d/dt(rx_as_x_eta1) = 1\nd/dt(rx_as_y_eta1) = p"
+  )
+  .cs <- c("eta1", "p")
+  .ev <- as.data.frame(et(1))
+  .ev$id <- 1L
+  # 1e15 beside 0 and beside 1: proportional to rounding relative to the larger component only
+  .sets <- lapply(c(0, 1), function(s) list(matrix(c(0, 0, 1e15, s), 1)))
+  for (.m in c("dop853s", "ros4s", "radauiia5s")) {
+    .stf <- .rxAdjointMethodStiff(.m)
+    .x <- .rxAdjointExpand(.txt, .cs, stiff = .stf, slots = FALSE, jac = FALSE, stiffSp = .stf)
+    .mod <- rxode2(.x$text)
+    .jl <- list(
+      model = .rxAdjointVjpModel(.mod, .x$jacComp$text),
+      row = .x$jacComp$row,
+      col = .x$jacComp$col,
+      val = .x$jacComp$val,
+      h2 = .x$jacComp$h2
+    )
+    .r <- suppressWarnings(.rxAdjointSeeded(
+      .mod,
+      c(p = 0, eta1 = 0),
+      .ev,
+      NULL,
+      .x$np,
+      passes = list(.sets),
+      method = .m,
+      atol = 1e-8,
+      rtol = 1e-8,
+      jac = .jl
+    ))
+    expect_equal(.r$grad[[1]][[1]][1, 2], 0, label = .m)
+    expect_equal(.r$grad[[1]][[2]][1, 2], 1, label = .m)
   }
 })

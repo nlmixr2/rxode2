@@ -124,7 +124,8 @@ unbounded side; use \code{NA} on both for observed (non-censored) rows.
 \item \code{cens} (with optional \code{limit}) gives the censoring indicator
 (\code{-1} right censored, \code{0} not censored, \code{1} left censored) and, when
 \code{limit} is also supplied, the associated limit value. Internally
-converted to \code{lower}/\code{upper}.
+converted to \code{lower}/\code{upper}.  \code{limit} is given on the data scale and
+follows the transformation of the \code{y} axis.
 }
 
 Will add boxes representing the areas of the fit that were censored.
