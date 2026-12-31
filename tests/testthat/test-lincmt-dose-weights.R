@@ -66,9 +66,10 @@ rxTest({
         collapse = "\n"
       )
     }
-    .sort <- function(k) rxModelVars(rxode2(.txt(k)))$flags[["needSort"]]
+    .sort <- function(k) rxModelVars(rxode2(.txt(k)))$needSort
     rxode2("d/dt(a)=-k*a")
     .first <- .sort(0.51)
+    expect_type(.first, "integer")
     expect_equal(.sort(0.52), .first)
   })
 
