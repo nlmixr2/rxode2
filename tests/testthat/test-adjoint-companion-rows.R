@@ -16,6 +16,19 @@ rxTest({
   .p <- c(tka = 0.3, tcl = 1, tv = 3, tf = 0.4, tlag = -1, tb = 0.5)
   .jac <- function(m, x) c(list(model = .rxAdjointVjpModel(m, x$jacComp$text)), x$jacComp[c("row", "col", "val", "h2")])
 
+  test_that("a parameter name with a dot, in an expansion with second derivatives", {
+    .base <- "d/dt(a) = -exp(tXk)*a - vm*a/(3 + a)\nf(a) = exp(tXf)\nalag(a) = exp(tXl)"
+    .dot <- function(x) gsub("tX", "t.", x, fixed = TRUE)
+    .one <- function(txt, cs, ...) {
+      .x <- .rxAdjointExpand(rxode2(txt), cs, slots = FALSE, hvp = cs[c(1, 3, 4)], ...)
+      c(.x$text, .x$vjpText, .x$jacComp$text)
+    }
+    .cs <- c("tXk", "vm", "tXf", "tXl")
+    for (.a in list(list(vjp = TRUE), list(jac = FALSE))) {
+      expect_equal(do.call(.one, c(list(.dot(.base), .dot(.cs)), .a)), .dot(do.call(.one, c(list(.base, .cs), .a))))
+    }
+  })
+
   test_that("a companion-only expansion has one adjoint lhs and its dose blocks as companion rows", {
     .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE, outputs1 = c("central/exp(tv)", "log(1 + central^2)"))
     .l <- strsplit(.x$text, "\n", fixed = TRUE)[[1]]
