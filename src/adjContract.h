@@ -120,7 +120,7 @@ struct lsAdjCon {
   void thirds() {
     std::vector<char> seen;
     for (const Ent &e : ex) {
-      if (e.k >= (int)seen.size()) seen.resize(e.k + 1, 0);
+      if (e.k >= (int)seen.size()) rxMemResize(adjointSweep, seen, e.k + 1, 0);
       if (seen[e.k]) continue;
       seen[e.k] = 1;
       for (int t = pr->eM[16]; t < pr->eM[17]; ++t) {
