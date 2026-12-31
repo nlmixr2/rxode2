@@ -136,7 +136,8 @@
 <span>  promoteLinSens <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sys.parent.html" class="external-link">parent.frame</a></span><span class="op">(</span><span class="op">)</span>,</span>
 <span>  pkTime <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  timeSwitch <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  timeSwitch <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  bindLagged <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Logic.html" class="external-link">isTRUE</a></span><span class="op">(</span><span class="va">pkTime</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -178,6 +179,13 @@ internal variable <code>rx_tsw_&lt;k&gt;_</code> holding that expression, so a s
 model can declare it <code>mtime()</code> and add the exact jump at the switch (see
 <code><a href="dot-rxTimeSwitchLines.html">.rxTimeSwitchLines()</a></code>).  <code>"check"</code> only records such comparisons.  Only
 for callers that write those declarations into the model they build.</p></dd>
+
+
+<dt id="arg-bindlagged">bindLagged<a class="anchor" aria-label="anchor" href="#arg-bindlagged"></a></dt>
+<dd><p>When <code>TRUE</code>, a variable read by <code><a href="https://rdrr.io/r/stats/lag.html" class="external-link">lag()</a></code>, <code>lead()</code> or
+<code><a href="https://rdrr.io/r/base/diff.html" class="external-link">diff()</a></code> is bound to its defining expression (so a derivative through it
+is not lost) instead of a bare symbol.  For loads that differentiate the
+model; defaults to <code>pkTime</code>, which those loads set.</p></dd>
 
 </dl></div>
     <div class="section level2">

@@ -205,12 +205,6 @@ integer keeps only the leading <code>hess</code> base states and also returns
 <code>pairXText</code>, the x-only companion over them (their VJP and scalar Hessian).</p></dd>
 
 
-<dt id="arg-outputs-">outputs1<a class="anchor" aria-label="anchor" href="#arg-outputs-"></a></dt>
-<dd><p>further output expressions whose gradients alone (over the base states and <code>calcSens</code>) join
-the Jacobian companion (<code>jacComp</code>), after those of <code>outputs</code>: an engine then forms a seed set's cover and
-explicit terms from output seeds</p></dd>
-
-
 <dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
 <dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with
 <code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
@@ -219,6 +213,12 @@ Without <code>vjp</code> as well (the expansion liblsodaadj reverses through <co
 block is an lhs: the dose and initial-condition blocks are rows of <code>jacComp$h2</code> (nonzero
 entries only, rows <code>.rxAdjDoseRow</code> + block), and the one marker lhs is
 <code>rx__adjVjp_&lt;np&gt;_&lt;spMask&gt;__</code> (<code>spMask</code>: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with <code>stiffSp</code>).</p></dd>
+
+
+<dt id="arg-outputs-">outputs1<a class="anchor" aria-label="anchor" href="#arg-outputs-"></a></dt>
+<dd><p>further output expressions whose gradients alone (over the base states and <code>calcSens</code>) join
+the Jacobian companion (<code>jacComp</code>), after those of <code>outputs</code>: an engine then forms a seed set's cover and
+explicit terms from output seeds</p></dd>
 
 
 <dt id="arg-stiffsp">stiffSp<a class="anchor" aria-label="anchor" href="#arg-stiffsp"></a></dt>

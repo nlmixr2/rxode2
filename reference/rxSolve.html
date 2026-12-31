@@ -1713,7 +1713,8 @@ solved ODE (otherwise stopping can crash R)</p></li>
 than its record's (an additional dosing item or a dose moved by
 <code>alag()</code>) takes the time-varying covariates imputed at its actual
 dosing time (<code>FALSE</code>) or keeps the covariates at the record of the
-dose (<code>TRUE</code>, as NONMEM does).  By default <code>FALSE</code>, or <code>TRUE</code> with
+dose (<code>TRUE</code>, as NONMEM does); the stop record of a repeated infusion
+has none, like the stop of a dose written as a row.  By default <code>FALSE</code>, or <code>TRUE</code> with
 <code>nonmem = TRUE</code>.  With <code>FALSE</code> under <code>nocb</code>, an <code>addl</code> repeat's
 <code>alag()</code> reads the dose record it repeats, which schedules the repeat
 (NONMEM's <code>ALAG1</code>), while its <code>f()</code>, <code>dur()</code> and <code>rate()</code> read the

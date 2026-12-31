@@ -453,6 +453,15 @@ appear in the model. Prefix with <code>-</code>
 or turn-on (<code>evid=2</code>) acts at its data time:
 <code>alag()</code> moves doses only, as <code>ALAG</code> does in
 NONMEM.</p>
+<p>A classic <code>EVID</code> (101 and up) names its own compartment: a
+<code>CMT</code> in the same row is ignored, with a warning when it
+names another one. In a model with <code><a href="../reference/splitBolus.html">splitBolus()</a></code> or another
+split directive, a translated table says in the column
+<code>.rxAdded</code> which doses are split already; keep the column
+when you store or edit such a table. A table split by a directive of
+another kind or with other compartments is refused: translate the
+original data instead. A table without the mark is read as data, where a
+dose with all its copies at its time is taken as split already.</p>
 </div>
 <div class="section level3">
 <h3 id="dur-column">

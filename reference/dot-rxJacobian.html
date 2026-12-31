@@ -130,7 +130,7 @@
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxJacobian</span><span class="op">(</span><span class="va">model</span>, vars <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxJacobian</span><span class="op">(</span><span class="va">model</span>, vars <span class="op">=</span> <span class="cn">TRUE</span>, by <span class="op">=</span> <span class="cn">NULL</span>, sens <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -143,6 +143,15 @@
 
 <dt id="arg-vars">vars<a class="anchor" aria-label="anchor" href="#arg-vars"></a></dt>
 <dd><p>Variables</p></dd>
+
+
+<dt id="arg-by">by<a class="anchor" aria-label="anchor" href="#arg-by"></a></dt>
+<dd><p>for <code>vars = FALSE</code>: the states to differentiate by (all by default)</p></dd>
+
+
+<dt id="arg-sens">sens<a class="anchor" aria-label="anchor" href="#arg-sens"></a></dt>
+<dd><p>names of the sensitivity states whose couplings keep a term with
+a zero sensitivity at 0</p></dd>
 
 </dl></div>
     <div class="section level2">

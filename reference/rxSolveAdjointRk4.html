@@ -5,23 +5,25 @@ rx__sens_&amp;lt;state&amp;gt;_BY_&amp;lt;param&amp;gt;__ columns.  The stiff an
 emitted into the expansion automatically, inferred from method.  For a
 model with delay(), the adjoint is the exact transpose of the steps'
 history lookups and the steps land on the delay breakpoints;
-&quot;liblsodaadj&quot; does not support delay().  Where
-the state sits at an equilibrium while its sensitivity does not (eg an
-ss = 1 infusion whose duration is a multiple of ii, with f()), the
-error control does not see the sensitivity either: &quot;liblsodaadj&quot; then
-runs at order 2, so its error falls only as hmax^2, and &quot;dop853s&quot; needs
-a finite hmax; &quot;ros4s&quot; and &quot;radauiia5s&quot; are not affected."><meta property="og:description" content="Applies the (cached) adjoint expansion, solves with the requested adjoint
+&quot;liblsodaadj&quot; does not support delay().  The one-step methods with an
+error test (&quot;ros4s&quot;, &quot;dop853s&quot;, ...) always have a sensitivity in it, so
+the error of the result follows atol and rtol also where the state sits
+at an equilibrium while its sensitivity does not (eg a dose with
+f() = 0, a state at its baseline).  &quot;liblsodaadj&quot; solves a subject with
+such a state a second time, with steps that a small displacement of the state
+controls.  With delay() or linCmt() the error test sees the states only."><meta property="og:description" content="Applies the (cached) adjoint expansion, solves with the requested adjoint
 method, and drops the internal rx__adj* lhs, returning the full-trajectory
 rx__sens_&amp;lt;state&amp;gt;_BY_&amp;lt;param&amp;gt;__ columns.  The stiff analytic Jacobian is
 emitted into the expansion automatically, inferred from method.  For a
 model with delay(), the adjoint is the exact transpose of the steps'
 history lookups and the steps land on the delay breakpoints;
-&quot;liblsodaadj&quot; does not support delay().  Where
-the state sits at an equilibrium while its sensitivity does not (eg an
-ss = 1 infusion whose duration is a multiple of ii, with f()), the
-error control does not see the sensitivity either: &quot;liblsodaadj&quot; then
-runs at order 2, so its error falls only as hmax^2, and &quot;dop853s&quot; needs
-a finite hmax; &quot;ros4s&quot; and &quot;radauiia5s&quot; are not affected."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+&quot;liblsodaadj&quot; does not support delay().  The one-step methods with an
+error test (&quot;ros4s&quot;, &quot;dop853s&quot;, ...) always have a sensitivity in it, so
+the error of the result follows atol and rtol also where the state sits
+at an equilibrium while its sensitivity does not (eg a dose with
+f() = 0, a state at its baseline).  &quot;liblsodaadj&quot; solves a subject with
+such a state a second time, with steps that a small displacement of the state
+controls.  With delay() or linCmt() the error test sees the states only."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -153,12 +155,13 @@ method, and drops the internal <code>rx__adj*</code> lhs, returning the full-tra
 emitted into the expansion automatically, inferred from <code>method</code>.  For a
 model with <code><a href="delay.html">delay()</a></code>, the adjoint is the exact transpose of the steps'
 history lookups and the steps land on the delay breakpoints;
-<code>"liblsodaadj"</code> does not support <code><a href="delay.html">delay()</a></code>.  Where
-the state sits at an equilibrium while its sensitivity does not (eg an
-<code>ss = 1</code> infusion whose duration is a multiple of <code>ii</code>, with <code>f()</code>), the
-error control does not see the sensitivity either: <code>"liblsodaadj"</code> then
-runs at order 2, so its error falls only as <code>hmax^2</code>, and <code>"dop853s"</code> needs
-a finite <code>hmax</code>; <code>"ros4s"</code> and <code>"radauiia5s"</code> are not affected.</p>
+<code>"liblsodaadj"</code> does not support <code><a href="delay.html">delay()</a></code>.  The one-step methods with an
+error test (<code>"ros4s"</code>, <code>"dop853s"</code>, ...) always have a sensitivity in it, so
+the error of the result follows <code>atol</code> and <code>rtol</code> also where the state sits
+at an equilibrium while its sensitivity does not (eg a dose with
+<code>f() = 0</code>, a state at its baseline).  <code>"liblsodaadj"</code> solves a subject with
+such a state a second time, with steps that a small displacement of the state
+controls.  With <code><a href="delay.html">delay()</a></code> or <code>linCmt()</code> the error test sees the states only.</p>
     </div>
 
     <div class="section level2">

@@ -253,7 +253,8 @@ unbounded side; use <code>NA</code> on both for observed (non-censored) rows.</p
 <li><p><code>cens</code> (with optional <code>limit</code>) gives the censoring indicator
 (<code>-1</code> right censored, <code>0</code> not censored, <code>1</code> left censored) and, when
 <code>limit</code> is also supplied, the associated limit value. Internally
-converted to <code>lower</code>/<code>upper</code>.</p></li>
+converted to <code>lower</code>/<code>upper</code>.  <code>limit</code> is given on the data scale and
+follows the transformation of the <code>y</code> axis.</p></li>
 </ul><p>Will add boxes representing the areas of the fit that were censored.</p>
     </div>
     <div class="section level2">
