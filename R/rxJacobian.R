@@ -848,6 +848,46 @@ rxExpandGrid <- function(x, y, type = 0L) {
   acc
 }
 
+# The switch of `d` = a - b (a comparison `a op b`) on the dose clock: the time-free
+# root tlast(x) + g of an expression linear in tad(x) or t - tlast(x) (tfirst() too, and the
+# 0 forms).  A list with the root, g, the `clock` as the comparison reads it and the sign
+# of its factor; NULL when `d` is not of that shape.
+.rxClockRoot <- function(d) {
+  .c <- .rxTlCalls(d)
+  if (length(.c) != 1L) {
+    return(NULL)
+  }
+  .c <- .c[[1L]]
+  .fn <- symengine::get_name(.c)
+  .tad <- .fn %in% c("tad0", "tafd0")
+  .z <- symengine::Symbol("rx_tlZ_")
+  .d <- symengine::subs(d, .c, .z)
+  .t <- intersect(c("t", "time", "rx_time_pk"), .rxEventSensFreeSyms(.d))
+  if (length(.t) != !.tad) {
+    return(NULL)
+  }
+  .f <- symengine::D(.d, .z)
+  if (!.tad) {
+    .f <- -.f
+    if (paste(symengine::expand(symengine::D(.d, symengine::S(.t)) - .f)) != "0") {
+      return(NULL)
+    }
+  }
+  .m <- suppressWarnings(as.numeric(as.character(.f)))
+  if (is.na(.m) || .m == 0) {
+    return(NULL)
+  }
+  .clock <- if (.tad) .z else symengine::S(.t) - .z
+  .g <- symengine::expand(.clock - .d / .f)
+  .last <- symengine::Function(if (.fn %in% c("tad0", "tlast", "tlast0")) "tlast" else "tfirst")
+  list(
+    root = .last(symengine::get_args(.c)[[1L]]) + .g,
+    g = .g,
+    clock = if (.tad) as.character(.c) else paste0("(", .t, "-", as.character(.c), ")"),
+    sign = sign(.m)
+  )
+}
+
 # The tlast()/tfirst() calls of the right-hand side whose dose time moves with
 # a calcSens parameter through a modeled alag().  Their sensitivities are the
 # dose-time slots `rx__tls_<i>__` the solver sets at each dose (_rxTlS() in
@@ -929,10 +969,31 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(calls = .ret, ns = .ns, params = params)
 }
 
-# d(expr)/d(call) for a tlast()/tfirst() call
+# The comparisons and logical functions in a symengine expression (the outermost ones)
+.rxTlCmp <- function(e) {
+  if (is.numeric(e)) {
+    return(list())
+  }
+  if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% .rxSEstepFun) {
+    return(list(e))
+  }
+  unlist(lapply(as.list(symengine::get_args(e)), .rxTlCmp))
+}
+
+# d(expr)/d(call) for a tlast()/tfirst() call.  A comparison is constant between its
+# switches (the jump there is a separate term, .rxEventSensMtime()), so its derivative is 0
 .rxTlD <- function(expr, call) {
   .z <- symengine::Symbol("rx_tlZ_")
-  symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  .cmp <- .rxTlCmp(expr)
+  .cz <- lapply(seq_along(.cmp), function(.i) symengine::Symbol(paste0("rx_tlC", .i, "_")))
+  for (.i in seq_along(.cmp)) {
+    expr <- symengine::subs(expr, .cmp[[.i]], .cz[[.i]])
+  }
+  .d <- symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  for (.i in seq_along(.cmp)) {
+    .d <- symengine::subs(.d, .cz[[.i]], .cmp[[.i]])
+  }
+  .d
 }
 
 # First-order slot symbol of call `.c` for parameter index p (0-based); with

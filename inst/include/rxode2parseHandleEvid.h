@@ -6168,11 +6168,140 @@ static inline int _esMtSameD(double a, double b) {
   return fabs(a - b) <= 1e-10 * m;
 }
 
+// Switches k >= rx->nMtime are thresholds on the dose clock (`tad() > 1`,
+// tau_k = tlast() + g): _esClockArm() pushes their event after each dose.
+
+// Number of switches in the dMt table, 0 when this solve has none to jump at
+static inline int _esMtN(rx_solving_options_ind *ind, int neq, double t, double *yp) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (!_esOn() || dMtEs == NULL || dydtEs == NULL || _rxEsUseCalcJac ||
+      ns <= 0 || np <= 0 || ns * (1 + np) > neq || ind->inLhs) return 0;
+  double q[2] = {2.0, 0.0};
+  dMtEs(ind->id, t, yp, q + 1);
+  return (int) q[1];
+}
+
+// First-order derivatives, second-order ones and times of nMt switches
+static inline size_t _esMtTimeOff(int nMt) {
+  size_t np = _rxEsNParam, np2 = _rxEsNParam2;
+  return nMt * np * (1 + np2) + _rxEsNState + np2;
+}
+
+// The dMt table at t: a dose-clock time is read on the model's clock and used on the solver's
+static inline void _esMtTab(rx_solve *rx, rx_solving_options_ind *ind, int nMt, double t,
+                            double *yp, double *b) {
+  dMtEs(ind->id, t, yp, b);
+  double *tau = b + _esMtTimeOff(nMt);
+  for (int j = rx->nMtime; j < nMt; j++) tau[j] -= ind->curShift;
+}
+
+// The table of the dose-clock switches at t, with a leading slot as _esMtJump()'s; false when the model has none
+static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t,
+                               double *yp, std::vector<double> &b, int *nMt) {
+  *nMt = _esMtN(ind, neq, t, yp);
+  if (*nMt <= rx->nMtime) return false;
+  size_t nb = _esMtTimeOff(*nMt) + 2 * (size_t)*nMt + 1 + 2 * (size_t)rx->npars +
+    (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState;
+  rxMemAssign(fixed, b, nb + 1, 0.0);
+  b[0] = ind->idx < 0 ? 1.0 : 0.0;
+  _esMtTab(rx, ind, *nMt, t, yp, b.data() + 1);
+  return true;
+}
+
+// Whether switch k of the table b moves with a parameter
+static inline int _esMtMoves(const double *b, int k, int nMt) {
+  size_t np = _rxEsNParam, n2 = np * _rxEsNParam2, o2 = nMt * np;
+  for (size_t p = k * np; p < (k + 1) * np; p++) if (b[p] != 0.0) return 1;
+  // tau may be stationary in p (tau_p = 0) and still curve (tau_pq != 0)
+  for (size_t r = o2 + k * n2; r < o2 + (k + 1) * n2; r++) if (b[r] != 0.0) return 1;
+  return 0;
+}
+
+// In a steady-state cycle: the first time in [xp, xout) that a dose-clock switch has, past the
+// time `done` whose switches have jumped; xout when there is none
+static inline double _esClockNext(rx_solve *rx, rx_solving_options_ind *ind, int neq, double xp,
+                                  double xout, double done, double *yp) {
+  std::vector<double> b;
+  int nMt;
+  if (!_esClockTab(rx, ind, neq, xp, yp, b, &nMt)) return xout;
+  const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
+  double next = xout;
+  for (int k = rx->nMtime; k < nMt; k++) {
+    if (!_esMtMoves(tab, k, nMt) || !(tau[k] < next) || isSameTime(tau[k], xout)) continue;
+    if (tau[k] <= done || (tau[k] < xp && !isSameTime(tau[k], xp))) continue;
+    next = tau[k];
+  }
+  return next;
+}
+
+extern "C" void updateExtraDoseGlobals(rx_solving_options_ind* ind); // rxData.cpp: the pool may have moved
+
+// After a dose at t: pushes the event (EVID 10 + k) of every dose-clock switch still to come.
+static inline void _esClockArm(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t, double *yp) {
+  std::vector<double> b;
+  int nMt;
+  if (ind->doSS || !_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
+  const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
+  for (int k = rx->nMtime; k < nMt; k++) {
+    if (tau[k] > t && !isSameTime(tau[k], t) && _esMtMoves(tab, k, nMt)) {
+      pushUniqueDosingEvent(tau[k], 0.0, 10 + k, ind);
+      updateExtraDoseGlobals(ind);
+    }
+  }
+}
+
+// Whether a reset or a steady-state dose cancelled record raw (a pushed one: raw < 0)
+static inline int _esClockIgnored(rx_solving_options_ind *ind, int raw) {
+  for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
+    int d = ind->ignoredDoses[i];
+    if (d == raw && raw < 0) return 1;
+    if (raw >= 0 && d >= 0 && d < ind->ndoses && ind->idose[d] == raw) return 1;
+  }
+  return 0;
+}
+
+// Whether record raw (a pushed one: raw < 0) at t restarts the clock of switch k, whose time was tau
+static inline int _esClockRestarts(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t,
+                                   double *yp, int raw, int k, double tau) {
+  int wh, cmt, wh100, whI, wh0, evid = getEvid(ind, raw);
+  if (evid == 3) return 1;
+  if (!isDose(evid) || _esClockIgnored(ind, raw)) return 0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (cmt < 0 || cmt >= neq || wh0 == EVID0_RATEADJ || whI == EVIDF_MODEL_RATE_OFF ||
+      whI == EVIDF_MODEL_DUR_OFF || copysign(1.0, getDose(ind, raw)) < 0) return 0;
+  double last = ind->tlast, lastS = ind->tlastS[cmt];
+  ind->tlast = ind->tlastS[cmt] = t + ind->curShift;
+  std::vector<double> b;
+  int nMt, moved = _esClockTab(rx, ind, neq, t, yp, b, &nMt) && b[1 + _esMtTimeOff(nMt) + k] != tau;
+  ind->tlast = last;
+  ind->tlastS[cmt] = lastS;
+  return moved;
+}
+
+// Whether switch k is no longer (a later dose restarted the clock) or not at t: with a dose at the same time
+// the dose comes first (`tad() > 24` with doses 24 apart never switches between them).
+static inline int _esClockOvertaken(rx_solve *rx, rx_solving_options_ind *ind, int neq, double t,
+                                    double *yp, int k) {
+  std::vector<double> b;
+  int nMt;
+  if (!_esClockTab(rx, ind, neq, t, yp, b, &nMt) || k >= nMt) return 1;
+  double tau = b[1 + _esMtTimeOff(nMt) + k];
+  if (!(fabs(tau - t) <= 1e-10 * (fabs(t) > 1.0 ? fabs(t) : 1.0))) return 1;
+  for (int j = 0; j < ind->n_all_times; j++) {
+    double tj = ind->timeThread[ind->ix[j]];
+    if (isSameTime(tj, t) && _esClockRestarts(rx, ind, neq, t, yp, ind->ix[j], k, tau)) return 1;
+  }
+  for (int j = 0; j < ind->extraDoseN[0]; j++) {
+    if (isSameTime(ind->extraDoseTime[j], t) &&
+        _esClockRestarts(rx, ind, neq, t, yp, -1 - j, k, tau)) return 1;
+  }
+  return 0;
+}
+
 static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
                              int neq, double *yp, double xout, int k) {
-  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = rx->nMtime;
-  if (!_esOn() || dMtEs == NULL || dydtEs == NULL || _rxEsUseCalcJac ||
-      ns <= 0 || np <= 0 || k < 0 || k >= nMt || ns * (1 + np) > neq) return;
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = _esMtN(ind, neq, xout, yp);
+  if (k < 0 || k >= nMt) return;
   int npar = rx->npars;
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
@@ -6187,15 +6316,10 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq, *cM = a0 + neq;
   for (int q = 0; q < np2; q++) b[o4 + q] = -1.0;
   for (size_t r = o7; r < o8; r++) b[r] = -1.0;
-  dMtEs(id, xout, yp, b);
+  b[-1] = ind->idx < 0 ? 1.0 : 0.0; // (a pushed event is no record)
+  _esMtTab(rx, ind, nMt, xout, yp, b);
   double tau = b[o5 + k];
-  // tau may be stationary in p (tau_p = 0) and still curve (tau_pq != 0)
-  int any = 0;
-  for (int p = 0; p < np; p++) any |= (b[(size_t)k * np + p] != 0.0);
-  for (size_t r = o2 + (size_t)k * np * np2; r < o2 + (size_t)(k + 1) * np * np2; r++) {
-    any |= (b[r] != 0.0);
-  }
-  if (b[o6] != 1.0 || !any) { free(b0); return; }
+  if (b[o6] != 1.0 || !_esMtMoves(b, k, nMt)) { free(b0); return; }
   // a covariate in a moving modeled time must be constant within the subject:
   // otherwise tau and its derivatives depend on where they are read
   for (int c = 0; c < ncov && ind->cov_ptr != NULL; c++) {
@@ -6220,7 +6344,9 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   }
   // beyond every solver's same-time tolerance (isSameTimeDop), so tau -/+
   // reads the covariates there and not the record's
-  double dlt = 64.0 * DBL_EPSILON * atau, gLo = tau, gHi = tau;
+  // (and, with a dose clock in it, past the gap that rxDoseClockSide() moves the doses by)
+  double dlt = nMt > rx->nMtime ? 4.0 * rxDoseClockGap(fabs(tau) + fabs(ind->curShift)) : 64.0 * DBL_EPSILON * atau,
+    gLo = tau, gHi = tau;
   if (b[o10 + k] != 0.0) {
     _esMtRefuseBit(ind, op, rxExtErrMtimeSame);
     free(b0);
@@ -6262,9 +6388,9 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   double tm = gLo - dlt, tp = gHi + dlt;
   bM[-1] = bP[-1] = 1.0;
   for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
-  dMtEs(id, tm, yp, bM);
+  _esMtTab(rx, ind, nMt, tm, yp, bM);
   for (int c = 0; c < ncov; c++) cM[c] = ind->par_ptr[op->par_cov[c] - 1];
-  dMtEs(id, tp, yp, bP);
+  _esMtTab(rx, ind, nMt, tp, yp, bP);
   // a right-hand-side covariate that steps at tau would add its own jump
   for (int c = 0; c < ncov; c++) {
     int pj = op->par_cov[c] - 1;
@@ -6357,6 +6483,17 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   free(b0);
 }
 
+// The jumps of the dose-clock switches at t of a steady-state cycle
+static inline void _esClockJump(rx_solve *rx, rx_solving_options_ind *ind, int id, int neq,
+                                double *yp, double t) {
+  std::vector<double> b;
+  int nMt;
+  if (!_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
+  for (int k = rx->nMtime; k < nMt; k++) {
+    if (isSameTime(b[1 + _esMtTimeOff(nMt) + k], t)) _esMtJump(rx, ind, id, neq, yp, t, k);
+  }
+}
+
 // An observation record a dense driver may interpolate over.  An mtime()
 // record (EVID 10-99) of an event-sensitivity solve is not one: _esMtJump()
 // must run there (handleEvid1()) and the integration must restart from the
@@ -6372,13 +6509,22 @@ static inline int isPassObsEs(int evid) {
 static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
                                 double *yp, double xout, int id, rx_solving_options_ind *ind) {
   // a pushed dose arrives at its own time, not at the next record's (as handle_evid())
-  if (ind->idx < 0 && !isObs(evid)) xout = getAllTimes(ind, ind->idx);
+  if (ind->idx < 0) xout = getAllTimes(ind, ind->idx);
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  if (ind->idx < 0 && evid >= 10 && evid <= 99) {
+    // a switch on the dose clock (_esClockArm())
+    if (!_esClockOvertaken(rx, ind, neqTl, xout, yp, evid - 10)) {
+      _esMtJump(rx, ind, id, neqTl, yp, xout, evid - 10);
+    }
+    return 0;
+  }
   double *defer = _esTlPre(evid, neqTl, yp, xout, id, ind);
   int he = handle_evid(evid, neq, BadDose, InfusionRate, ind->dose, yp, xout, id, ind);
   if (defer != NULL) {
     _esMoveDeferredToPending(ind, yp, defer, _rxEsNState, _rxEsNParam, xout);
     free(defer);
   }
+  if (isDose(evid)) _esClockArm(rx, ind, neqTl, xout, yp);
   return he;
 }
 

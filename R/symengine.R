@@ -1921,6 +1921,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   .da <- .deps(.ta)
   .db <- .deps(.tb)
+  if (!record && (grepl(.timeFun, .ta) || grepl(.timeFun, .tb))) {
+    .clk <- .rxToSEDoseClock(.ta, .tb, envir)
+    if (!is.null(.clk)) {
+      return(.clk)
+    }
+  }
   if (.side == 0L) {
     if (.hasTime(.ta, .da) || .hasTime(.tb, .db)) {
       return(.refuse("shape", setdiff(c(.da, .db), .tm)))
@@ -1969,6 +1975,45 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     assign(.f, symengine::Symbol(.nm), envir = envir)
   }
   if (.side == 3L) list(.ta, .f) else list(.f, .tb)
+}
+
+## A comparison of the dose clock with an expression g of the parameters
+## (tad() > exp(tp), t > tlast() + exp(tp), 2 * tad() - g > 0): the internal
+## variable rx_tswc_<k>_ = g holds the threshold, so the comparison has no
+## derivative; the switch itself is an event .rxEventSensClock() finds in the
+## right-hand side.  NULL: the comparison is not of that shape, or g reads a state.
+.rxToSEDoseClock <- function(ta, tb, envir) {
+  .val <- function(txt) {
+    .v <- try(eval(parse(text = paste0("with(envir,", txt, ")"))), silent = TRUE)
+    if (is.numeric(.v)) symengine::S(as.character(.v)) else .v
+  }
+  .a <- .val(ta)
+  .b <- .val(tb)
+  if (!inherits(.a, "Basic") || !inherits(.b, "Basic")) {
+    return(NULL)
+  }
+  .r <- .rxClockRoot(.a - .b)
+  if (is.null(.r) || any(.rxEventSensFreeSyms(.r$g) %in% .rxSEres(rxState(envir$..mv)))) {
+    return(NULL)
+  }
+  if (length(.rxEventSensFreeSyms(.r$g)) == 0L) {
+    return(list(ta, tb))
+  }
+  .key <- as.character(.r$g)
+  .is <- grepl("^rx_tswc_", envir$..tswOrd)
+  .w <- which(.is & vapply(envir$..tswVal, as.character, character(1)) == .key)
+  if (length(.w) > 0L) {
+    .nm <- envir$..tswOrd[.w[1L]]
+  } else {
+    .nm <- paste0("rx_tswc_", sum(.is) + 1L, "_")
+    envir$..tswOrd <- c(envir$..tswOrd, .nm)
+    envir$..tswVal <- c(envir$..tswVal, list(.r$g))
+  }
+  .f <- paste0("rx__mtimeFrz_", .nm, "__")
+  if (!exists(.f, envir = envir, inherits = FALSE)) {
+    assign(.f, symengine::Symbol(.nm), envir = envir)
+  }
+  if (.r$sign > 0) list(.r$clock, .f) else list(.f, .r$clock)
 }
 
 .rxSEindicatorFuns <- c("rxGt", "rxGeq", "rxLt", "rxLeq", "rxEq", "rxNeq", "rxAnd", "rxOr", "rxNot")

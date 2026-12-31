@@ -4559,6 +4559,25 @@ static inline void solveSSCycle(int *neq,
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
   ind->tlast = ind->curShift;
   if (hasCmt) ind->tlastS[cmt] = ind->curShift;
+  // a switch at a fixed time after the dose (tad() > 1) that moves with a
+  // parameter: the cycle stops there for its jump.  The cycle's dose does not
+  // move, so its dose-time slots are 0.
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  double *esTlS = ind->esTlS, done = R_NegInf;
+  ind->esTlS = NULL;
+  for (;;) {
+    double tau = _esClockNext(rx, ind, neq[0], xp, xout, done, yp);
+    if (!(tau < xout)) break;
+    if (tau > xp && !isSameTime(tau, xp)) {
+      solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
+                   tau, xp, id, i, nx, istate, op, ind, u_inis, ctx);
+      xp = tau;
+    }
+    _esClockJump(rx, ind, id, neq[0], yp, tau);
+    *istate = 1;
+    done = tau;
+  }
+  ind->esTlS = esTlS;
   solveWith1Pt(neq, BadDose, InfusionRate, dose, yp,
                xout, xp, id, i, nx, istate, op, ind, u_inis, ctx);
   _rxEsSSClock = xout;
@@ -8280,6 +8299,7 @@ void handleSSTte(int *neq,
   handleSS(neq, BadDose, InfusionRate, dose, yp, xout, xp, id, i, nx,
            istate, op, ind, u_inis, ctx);
   for (int k = 1; k <= n; k++) yp[rxTteHIdx(k)] = h[k - 1];
+  _esClockArm(ind->rx ? ind->rx : &rx_global, ind, neq[0] + op->extraCmt, xout, yp);
 }
 
 // Grow ind->solve if slot i (and optionally i+1) are beyond the current

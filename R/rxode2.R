@@ -1074,7 +1074,13 @@ rxGetModel <- function(
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      .rxDoseClockSwitchCheck(.s, .s$..mv, unique(c(calcSens, calcSens2, calcSens3)))
+      .rxDoseClockSwitchCheck(
+        .s,
+        rxStateOde(.s),
+        unique(c(calcSens, calcSens2, calcSens3)),
+        second = !is.null(calcSens2),
+        served = is.null(calcSens3)
+      )
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
