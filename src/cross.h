@@ -11,6 +11,14 @@ extern "C" void rxCrossSetN(int n);
 void rxCrossSubjectInit(int subj);
 extern "C" int rxCrossProbing(void);
 void rxCrossWatch(int subj);
+int rxCrossWatched(void);
+// While one lives, the evaluations of g on this thread are not watched (a difference of dydt())
+class rxCrossUnwatch {
+  int subj_;
+public:
+  rxCrossUnwatch() : subj_(rxCrossWatched()) { rxCrossWatch(-1); }
+  ~rxCrossUnwatch() { rxCrossWatch(subj_); }
+};
 void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys);
 void rxCrossEnd(rx_solving_options_ind *ind, int subj, int neq, double xp, double *yp);
 int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
