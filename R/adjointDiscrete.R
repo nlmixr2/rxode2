@@ -343,10 +343,10 @@
 
 ## Statements of the original model (`mv`) that the expansion does not rebuild
 ## from the symengine derivatives of the pruned load (`model`): `head` precedes
-## the ODEs (param() in the original order, numeric defaults), `ode` follows
-## them (initial conditions, past() histories), and `tail` follows the rx__adj*
-## lhs blocks so they keep starting at lhs index 0 (mtime(), output columns,
-## adaptive dosing, dvid(), extra compartments).
+## the ODEs (param() in the original order, numeric defaults), `mtime` stands
+## among them (`mtAt`), `ode` follows them (initial conditions, past()
+## histories), and `tail` follows the rx__adj* lhs blocks so they keep starting
+## at lhs index 0 (output columns, adaptive dosing, dvid(), extra compartments).
 .rxAdjointCarryLines <- function(model, mv, st) {
   .lhs0 <- model$..lhs0
   .isStr <- names(.lhs0) %in% names(mv$strAssign)
@@ -367,7 +367,14 @@
   for (.s in st[order(.iniPos)]) {
     .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!is.null(.iSE)) {
-      .ini <- c(.ini, sprintf("%s(0)=%s", .s, rxFromSE(.iSE)))
+      .rhs <- rxFromSE(.iSE)
+      # an expression that simplifies to a number has to stay an expression: inis() assigns it again (see
+      # .rxIniHide()).  One expression line among the lines of the state is enough for that
+      .lines <- .norm[startsWith(.norm, paste0(.s, "(0)="))]
+      if (.rxIsNumText(.rhs) && !all(.rxIsNumText(sub(";\\s*$", "", sub("^[^=]*=", "", .lines))))) {
+        .rhs <- paste0(.rhs, "+0")
+      }
+      .ini <- c(.ini, sprintf("%s(0)=%s", .s, .rhs))
     }
   }
   # an output of the original model whose last value is a substituted constant
@@ -379,12 +386,30 @@
   .decl <- .rxDirectiveLines(mv)
   .state <- .rxGenFunState(mv)
   .param <- if (length(mv$params)) sprintf("param(%s)", paste(mv$params, collapse = ", ")) else character(0)
-  .mtime <- sub(";[[:space:]]*$", "", grep("^mtime[(]", .norm, value = TRUE))
+  # a model time keeps its place among the ODEs (`mtAt`: how many of them precede it), its value written in the
+  # parameters and covariates; its output column, if it has one, follows the derivative lines.  Below every ODE:
+  # with the outputs, so an equation reads the value of the previous record, as in the model itself
+  .lines <- gsub("[[:space:]]", "", .norm)
+  .last <- function(.pre) max(0L, which(startsWith(.lines, .pre)))
+  # (d/dt(x)~ hides the state)
+  .ddt <- vapply(st, function(.s) max(.last(sprintf("d/dt(%s)=", .s)), .last(sprintf("d/dt(%s)~", .s))), 0L)
+  .mtAt <- vapply(
+    sprintf("mtime(%s)", vapply(model$..mtimeOrd, function(.v) rxFromSE(.v), "")),
+    function(.v) sum(.ddt < .last(.v)),
+    0L
+  )
+  .mtime <- model$..mtimeLines
+  .mtOde <- .mtAt < length(st)
+  .mtOut <- .mtime
+  .mtOut[.mtOde] <- sub("^mtime[(]([^)]*)[)]=.*$", "\\1=\\1", .mtime[.mtOde])
+  .mtOut <- .mtOut[!.mtOde | !grepl("^mtime[(][^)]*[)]~", .mtime)]
   list(
     head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    mtime = sub("^(mtime[(][^)]*[)])=", "\\1~", .mtime[.mtOde]),
+    mtAt = unname(.mtAt[.mtOde]),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
-      .rxAdjointOutputLines(c(.mtime, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
+      .rxAdjointOutputLines(c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
       model$..restoreLines,
       .state[c("statef", "dvid")]
     )
@@ -484,6 +509,31 @@
   invisible(TRUE)
 }
 
+## The sweep does not solve linCmt(): an ODE state, dosing modifier or initial
+## condition that reads its output or compartments cannot be reversed (the
+## value would be read before it is set, and its derivatives taken as zero).
+## `lines` are the expansion's `lhs=rhs` lines of those.
+.rxAdjointAssertLinCmt <- function(mv, st, lines) {
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  .out <- sub("[=~].*$", "", grep("^[^=~]+[=~]linCmt[AB]?[(]", .norm, value = TRUE))
+  if (!length(.out)) {
+    return(invisible())
+  }
+  .rhs <- sub("^[^=]*=", "", lines)
+  .read <- unlist(lapply(.rhs, function(.r) all.vars(str2lang(.r))))
+  .bad <- intersect(.read, c(.out, setdiff(mv$state, st)))
+  if (length(.bad)) {
+    stop(
+      "discrete adjoint: the ODE system reads '",
+      paste(.bad, collapse = "', '"),
+      "' from linCmt(), which the adjoint sweep does not solve; ",
+      "write the linCmt() compartments as ODEs or use forward sensitivities",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 #' Build the adjoint-expansion model text for an in-engine discrete-adjoint solve
 #'
 #' Exposes the state Jacobian `F_X = dF/dy` and parameter forcing
@@ -575,13 +625,23 @@
     }
     rxode2::rxFromSE(.d)
   }
-  .odeLines <- vapply(
-    .st,
-    function(i) {
-      sprintf("d/dt(%s)=%s", i, .fromSE(paste0("rx__d_dt_", i, "__")))
-    },
-    character(1)
+  # the right-hand sides are written once for all states, their common sub-expressions as temporaries
+  # (`rx_adjsh_<k>__`, ahead of the lines)
+  .odeSh <- .rxSeShare(
+    lapply(.st, function(i) {
+      .d <- get0(paste0("rx__d_dt_", i, "__"), envir = .model, inherits = FALSE)
+      if (inherits(.d, "Basic")) {
+        .d
+      } else if (is.numeric(.d) && length(.d) == 1L) {
+        # (a constant right-hand side such as d/dt(x) = 1 is a plain number in the model environment)
+        symengine::S(.d)
+      } else {
+        symengine::S(0)
+      }
+    }),
+    "rx_adjsh_"
   )
+  .odeLines <- sprintf("d/dt(%s)=%s", .st, .odeSh$text)
   # Preserve modeled dosing modifiers (f/alag/rate/dur) so the forward primal
   # applies the same dosing as the real model.
   .fLines <- character(0)
@@ -593,6 +653,7 @@
       }
     }
   }
+  .rxAdjointAssertLinCmt(rxode2::rxModelVars(object), .st, c(.odeLines, .fLines, .carry$ode))
   .rxAdjointAssertModifiers(.model, .st)
   .rxAdjointAssertPast(.model, .st, calcSens)
   .rxAdjointAssertMtime(rxode2::rxModelVars(object), calcSens)
@@ -692,7 +753,7 @@
       # differentiate w.r.t. it.
       .gName <- "rx__gdlyATMP__"
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
-      .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
+      .dj <- symengine::D(.rxSEparse(.modTxt), symengine::Symbol(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
       # one delay per (equation, state): the layout keeps one tau for each pair
       if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
@@ -1035,14 +1096,15 @@
   .mv0 <- rxode2::rxModelVars(object)
   # (calcSens holds the normalized spelling THETA_1_ of a model's THETA[1])
   .outPar <- setdiff(
-    .outPar,
+    grep(.rxSeSharedRe, .outPar, value = TRUE, invert = TRUE),
     c(.mv0$params, if (length(.mv0$params)) .rxSensNameSE(.mv0$params), .mv0$lhs, .mv0$state, "t", "time", "pi")
   )
   .outPar <- if (length(.outPar)) sprintf("param(%s)", paste(.outPar, collapse = ", "))
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeLines,
+      .odeSh$defs,
+      c(.carry$mtime, .odeLines)[order(c(.carry$mtAt, seq_along(.odeLines) - 0.5))],
       .carry$ode,
       .fLines,
       .sensLines,
@@ -1105,7 +1167,7 @@
               envir = .model,
               inherits = FALSE
             )
-            if (is.character(.d)) symengine::S(.d) else .d
+            if (is.character(.d)) .rxSEparse(.d) else .d
           }),
           .ns,
           .ns + .np
@@ -1214,7 +1276,7 @@
       next
     }
     .mod <- deparse1(.rxSEresLang(substDelay(.full, .dc, as.name(.gName))))
-    .d <- symengine::D(symengine::S(.mod), symengine::S(.gName))
+    .d <- symengine::D(.rxSEparse(.mod), symengine::Symbol(.gName))
     .d <- rxode2::rxFromSE(.d)
     if (identical(.d, "0")) {
       next
@@ -1326,6 +1388,56 @@
   inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
+#' A symengine `Subs(Derivative(F(...), ...), ...)` node of a step function, resolved without its values
+#'
+#' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
+#' respect to its condition or of a second order is 0 almost everywhere, and the first derivative of `ifelse(C, v, B)`
+#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.
+#' @param e a symengine node of type `Subs`
+#' @return `NULL` (not such a node: it is written whole), or a list: `lit` (the text, or its tail after
+#'   `ifelse(<cond>`), `fn`, and `cond` (the condition node, when `lit` is a tail)
+#' @noRd
+.rxSeSubsStep <- function(e) {
+  .a <- symengine::get_args(e)
+  if (length(.a) < 3L || !identical(symengine::get_type(.a[[1L]]), "Derivative")) {
+    return(NULL)
+  }
+  .d <- symengine::get_args(.a[[1L]])
+  .f <- .d[[1L]]
+  if (!identical(symengine::get_type(.f), "FunctionSymbol")) {
+    return(NULL)
+  }
+  .fn <- symengine::get_name(.f)
+  if (.fn %in% .rxSEstepFun) {
+    return(list(lit = "0", fn = .fn))
+  }
+  if (.fn != "ifelse") {
+    return(NULL)
+  }
+  if (length(.d) > 2L) {
+    return(list(lit = "0", fn = .fn))
+  }
+  .v <- as.character(.d[[2L]])
+  .fa <- symengine::get_args(.f)
+  .is <- vapply(
+    seq_along(.fa),
+    function(.i) {
+      identical(symengine::get_type(.fa[[.i]]), "Symbol") &&
+        identical(as.character(.fa[[.i]]), .v)
+    },
+    NA
+  )
+  if (.is[1L]) {
+    return(list(lit = "0", fn = .fn))
+  }
+  .w <- which(.is[2:3])
+  .xi <- function(.x) any(startsWith(as.character(symengine::free_symbols(.x)), "_xi_"))
+  if (length(.w) != 1L || .xi(.fa[[1L]]) || .xi(.fa[[4L - .w]])) {
+    return(NULL)
+  }
+  list(lit = if (.w == 1L) ", 1, 0)" else ", 0, 1)", fn = .fn, cond = .fa[[1L]])
+}
+
 #' Write symengine expressions with their common sub-expressions shared
 #'
 #' The entries of a derivative table repeat the same factors (the partial derivatives of the right-hand side, the
@@ -1338,8 +1450,94 @@
 #' @return list(defs, text): the temporaries' lines and the expressions' text
 #' @noRd
 .rxSeShare <- function(exprs, prefix = "rx_expr_s") {
-  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, n)
+  # the same expressions written again (the text only depends on them and on the translator's mode): the earlier text
+  .key <- .rxSeShareKey(exprs, prefix)
+  .hit <- .rxSeShareMemo[[.key]]
+  if (!is.null(.hit) && length(.hit$exprs) == length(exprs)) {
+    .same <- TRUE
+    for (.i in seq_along(exprs)) {
+      if (!isTRUE(.hit$exprs[[.i]] == exprs[[.i]])) {
+        .same <- FALSE
+        break
+      }
+    }
+    if (.same) {
+      return(.hit$res)
+    }
+  }
+  .res <- .rxSeShareWrite(exprs, prefix)
+  .rxSeShareMemoPut(.key, exprs, .res)
+  .res
+}
+
+# memo of .rxSeShare(): key -> list(exprs, res); a few entries, the oldest dropped first
+.rxSeShareMemo <- new.env(parent = emptyenv())
+.rxSeShareMemoKeys <- new.env(parent = emptyenv())
+
+# (an environment's names are limited to 10000 bytes: the key of a long table is hashed)
+.rxSeShareKey <- function(exprs, prefix) {
+  digest::digest(paste(
+    c(
+      prefix,
+      isTRUE(getOption("rxode2.symengineC", TRUE)),
+      isTRUE(.rxSEstate$stepZeroD),
+      # (rxD() / rxFun() / rxRmFun() change how a derivative is written)
+      .rxSEstate$dGen,
+      # (the C user functions registered: rxFun() / rxRmFun() change what a function call is written as)
+      digest::digest(.udfRegPortable()),
+      vapply(exprs, function(.e) paste0(symengine::get_type(.e), ":", symengine::get_hash(.e)), "", USE.NAMES = FALSE)
+    ),
+    collapse = "|"
+  ))
+}
+
+.rxSeShareMemoPut <- function(key, exprs, res) {
+  .old <- .rxSeShareMemoKeys$keys
+  .old <- c(setdiff(.old, key), key)
+  while (length(.old) > 4L) {
+    rm(list = .old[1L], envir = .rxSeShareMemo)
+    .old <- .old[-1L]
+  }
+  .rxSeShareMemoKeys$keys <- .old
+  assign(key, list(exprs = exprs, res = res), envir = .rxSeShareMemo)
+}
+
+# Is the `Log`/`Sin`/`Cos`/`Tan` node e one that rxFromSE() writes as log1p()/log1pexp()/sinpi()/cospi()/tanpi()?  It
+# is written whole, so its text keeps that form.
+.rxSeWhole <- function(e, ty) {
+  if (!(ty %in% c("Log", "Sin", "Cos", "Tan"))) {
+    return(FALSE)
+  }
+  .a <- symengine::get_args(e)[[1L]]
+  .at <- symengine::get_type(.a)
+  if (ty == "Log") {
+    if (.at != "Add") {
+      return(FALSE)
+    }
+    return(any(vapply(
+      symengine::get_args(.a),
+      function(.x) {
+        identical(symengine::get_type(.x), "Integer") && identical(as.character(.x), "1")
+      },
+      NA
+    )))
+  }
+  .at == "Mul" &&
+    any(vapply(
+      symengine::get_args(.a),
+      function(.x) {
+        identical(symengine::get_type(.x), "Constant") && identical(as.character(.x), "pi")
+      },
+      NA
+    ))
+}
+
+.rxSeShareWrite <- function(exprs, prefix) {
+  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, ...)
+  .cn <- new.env(hash = TRUE, parent = emptyenv()) # node id -> how often the node is used
   .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
+  .impRe <- .rxOptCallRe(c(.rxOptImpureBuiltin, .rxImpureFunNames()))
+  .raw <- new.env(hash = TRUE, parent = emptyenv()) # node id -> its text before it became a temporary
   .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
   # pass 1: the graph and how often each node is used
   .visit <- function(.e) {
@@ -1349,45 +1547,114 @@
     for (.k in .ids) {
       .n <- .nd[[.k]]
       if (isTRUE(.n$e == .e)) {
-        .n$n <- .n$n + 1L
-        .nd[[.k]] <- .n
+        .cn[[.k]] <- .cn[[.k]] + 1L
         return(.k)
       }
     }
     .k <- paste0(.h, "#", length(.ids) + 1L)
     .bk[[.h]] <- c(.ids, .k)
     .kids <- character(0)
-    # only arithmetic and elementary functions are opened; anything else (a model function, its derivative) is
-    # written whole, as rxFromSE() writes it
-    if (.ty %in% .open) {
+    .lit <- NULL
+    .fn <- NULL
+    # only arithmetic and elementary functions (and ifelse() and the comparisons) are opened; anything else (a model
+    # function, its derivative) is written whole, as rxFromSE() writes it
+    if (.ty %in% .open && !.rxSeWhole(.e, .ty)) {
       .a <- symengine::get_args(.e)
-      .kids <- vapply(seq_along(.a), function(.i) .visit(.a[[.i]]), "")
+      .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
+    } else if (.ty == "FunctionSymbol" && (.fn <- symengine::get_name(.e)) %in% c("ifelse", .rxSEstepFun)) {
+      .a <- symengine::get_args(.e)
+      .kids <- vapply(.a, .visit, "", USE.NAMES = FALSE)
+    } else if (.ty == "Subs" && !is.null(.sd <- .rxSeSubsStep(.e))) {
+      # a derivative of a step function: 0, or ifelse(cond, 1, 0) (see .rxSubsTupleExpand()); the substituted value
+      # (the whole branch) is never read
+      .lit <- .sd$lit
+      .fn <- .sd$fn
+      if (!is.null(.sd$cond)) .kids <- .visit(.sd$cond)
     }
-    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, n = 1L)
+    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, lit = .lit, fn = .fn)
+    .cn[[.k]] <- 1L
     .k
   }
   .top <- vapply(exprs, .visit, "")
   # pass 2: text; a node used more than once becomes a temporary, defined after what it reads
   .defs <- character(0)
   .txt <- new.env(hash = TRUE, parent = emptyenv())
-  .par <- function(.t) if (grepl("^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$", .t)) .t else paste0("(", .t, ")")
+  .parRe <- "^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$"
+  .parMemo <- new.env(hash = TRUE, parent = emptyenv()) # text -> its parenthesized form
+  .par <- function(.t) {
+    # (an environment's names are limited to 10000 bytes: a longer text is not kept)
+    .keep <- nchar(.t, "bytes") < 10000L
+    .p <- if (.keep) .parMemo[[.t]]
+    if (is.null(.p)) {
+      .p <- if (grepl(.parRe, .t)) .t else paste0("(", .t, ")")
+      if (.keep) .parMemo[[.t]] <- .p
+    }
+    .p
+  }
+  # a product: 0 when a factor is 0; a factor ifelse(C, a, 0) takes the other factors into its branch, so a
+  # non-finite factor is not read when C is false (as rxFromSE())
+  .mul <- function(.n, .kt) {
+    if ("0" %in% .kt) {
+      return("0")
+    }
+    .ie <- which(vapply(.n$kids, function(.c) identical(.nd[[.c]]$fn, "ifelse"), NA))
+    .t <- if (length(.ie) && length(.kt) > 1L) {
+      .rxIfelseGuard(.raw[[.n$kids[.ie[1L]]]], paste(vapply(.kt[-.ie[1L]], .par, ""), collapse = "*"), "l")
+    }
+    if (is.null(.t)) paste(vapply(.kt, .par, ""), collapse = "*") else .t
+  }
+  # does node .k (text .t) become a temporary: used more than once, not a name or number, not an ifelse() (.mul()
+  # reads its text), no call whose evaluations can differ (as rxOptExpr())
+  .temp <- function(.k, .n, .t) {
+    .cn[[.k]] > 1L && !grepl(.parRe, .t) && !identical(.n$fn, "ifelse") && !grepl(.impRe, .t, perl = TRUE)
+  }
   .write <- function(.k) {
     .t <- .txt[[.k]]
     if (!is.null(.t)) {
       return(.t)
     }
     .n <- .nd[[.k]]
-    if (!length(.n$kids)) {
+    if (!is.null(.n$lit)) {
+      .t <- if (length(.n$kids)) paste0("ifelse(", .write(.n$kids), .n$lit) else .n$lit
+      .raw[[.k]] <- .t
+    } else if (!length(.n$kids)) {
       .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
       # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
-      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) {
+        "M_PI"
+      } else if (.n$type %in% c("Symbol", "Integer", "RealDouble")) {
+        # (what rxFromSE() makes of a symbol or a number, without its search of the call stack for the argument)
+        .rxFromSEtxt(as.character(.e0))
+      } else {
+        rxode2::rxFromSE(.e0)
+      }
     } else {
-      .kt <- vapply(.n$kids, .write, "")
+      .kt <- vapply(.n$kids, .write, "", USE.NAMES = FALSE)
       .t <- NULL
-      if (.n$type == "Add") {
-        .t <- paste(vapply(.kt, .par, ""), collapse = "+")
+      if (.n$type == "FunctionSymbol") {
+        .op <- c(
+          rxEq = "==",
+          rxNeq = "!=",
+          rxGeq = ">=",
+          rxLeq = "<=",
+          rxLt = "<",
+          rxGt = ">",
+          rxAnd = "&&",
+          rxOr = "||"
+        )
+        .t <- if (.n$fn %in% names(.op) && length(.kt) == 2L) {
+          paste0("(", .kt[1L], .op[[.n$fn]], .kt[2L], ")")
+        } else if (.n$fn == "rxNot" && length(.kt) == 1L) {
+          paste0("(!(", .kt, "))")
+        } else {
+          paste0(.n$fn, "(", paste(.kt, collapse = ", "), ")")
+        }
+      } else if (.n$type == "Add") {
+        # (the zero terms a step derivative leaves go: a + 0, 0 * a)
+        .kt <- .kt[.kt != "0"]
+        .t <- if (length(.kt)) paste(vapply(.kt, .par, ""), collapse = "+") else "0"
       } else if (.n$type == "Mul") {
-        .t <- paste(vapply(.kt, .par, ""), collapse = "*")
+        .t <- .mul(.n, .kt)
       } else if (.n$type == "Pow") {
         .b <- .nd[[.n$kids[1L]]]
         .x <- .nd[[.n$kids[2L]]]
@@ -1398,6 +1665,9 @@
           .t <- if (.i == "-1") paste0("1/", .par(.kt[1L])) else paste0("Rx_pow_di(", .kt[1L], ",", .i, ")")
         } else if (.x$type == "Rational" && identical(as.character(.x$e), "1/2")) {
           .t <- paste0("sqrt(", .kt[1L], ")")
+        } else if (.x$type == "RealDouble" && !is.na(.v <- as.numeric(.x$e)) && .v >= 0 && round(.v) == .v) {
+          # a whole-number exponent that came in as a double (the model environment reads `^2` as 2.0): as rxFromSE()
+          .t <- paste0("Rx_pow_di(", .kt[1L], ",", .kt[2L], ")")
         }
       }
       if (is.null(.t)) {
@@ -1413,7 +1683,8 @@
           .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
         }
       }
-      if (.n$n > 1L) {
+      .raw[[.k]] <- .t
+      if (.temp(.k, .n, .t)) {
         .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
         .defs <<- c(.defs, paste0(.nm, "~", .t))
         .t <- .nm
@@ -1462,6 +1733,14 @@
     .et[.has] <- .sh$text[seq_len(sum(.has))]
     .e[.nz] <- .et
     .ht <- .sh$text[sum(.has) + seq_along(h2$se)]
+    # (an entry that is 0 once its step-function derivatives are dropped has no row)
+    .kp <- .ht != "0"
+    if (!all(.kp)) {
+      for (.nm in c("row", "u", "r")) {
+        h2[[.nm]] <- h2[[.nm]][.kp]
+      }
+      .ht <- .ht[.kp]
+    }
     h2$expr <- unique(.ht)
     h2$val <- match(.ht, h2$expr) - 1L
     h2$se <- NULL
@@ -1578,7 +1857,7 @@
   vapply(
     hvp,
     function(.p) {
-      .ps <- symengine::S(.rxSEres(.p))
+      .ps <- symengine::Symbol(.rxSEres(.p))
       any(vapply(
         .ex,
         function(.e) {
@@ -1592,11 +1871,28 @@
   )
 }
 
-# symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
+# .rxSEparse() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
 # for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
 # symengine one
-.rxSEfromRx <- function(x) {
-  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+# `model`: a pruned model environment; the temporaries of a shared text (`.rxSeSharedRe`) its lines define are
+# replaced by their expressions (the text of an output may read them)
+.rxSeSharedRe <- "^rx_(lapsh_|adjsh_)[0-9]+__$"
+.rxSEfromRx <- function(x, model = NULL) {
+  .e <- .rxSEparse(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+  if (is.null(model)) {
+    return(.e)
+  }
+  .fs <- vapply(symengine::free_symbols(.e), as.character, "")
+  .fs <- grep(.rxSeSharedRe, .fs, value = TRUE)
+  .v <- lapply(.fs, function(.n) get0(.n, envir = model, inherits = FALSE))
+  # (a temporary the model environment folded to a number is bound as one)
+  .v <- lapply(.v, function(.x) if (is.numeric(.x) && length(.x) == 1L) symengine::S(.x) else .x)
+  .ok <- vapply(.v, inherits, NA, what = "Basic")
+  if (!any(.ok)) {
+    return(.e)
+  }
+  .pairs <- do.call(c, lapply(which(.ok), function(.i) list(symengine::S(.fs[.i]), .v[[.i]])))
+  do.call(symengine::subs, c(list(.e), .pairs))
 }
 
 #' Second-order block of the VJP companion
@@ -1634,7 +1930,7 @@
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
-  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .sym <- lapply(.rxSEres(.vars), symengine::Symbol)
   .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
@@ -1651,6 +1947,10 @@
   .ten <- list() # tensor mode: the nonzero second derivatives, c(row, u, r) (0-based, u <= r) and expression
   # tensor mode keeps the expressions and shares their sub-expressions when the text is written
   .share <- isTRUE(tensor) && isTRUE(getOption("rxode2.adjointShare", TRUE))
+  # the text of a table entry: written with the table's sub-expressions shared (.rxSeShare()) when sharing, so not here
+  .tenText <- function(.x) {
+    if (.share) NA_character_ else rxode2::rxFromSE(.x)
+  }
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
   .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
     .jv <- character(0)
@@ -1703,7 +2003,7 @@
       .f <- .rxAdjointGet(model, "rx__d_dt_", st[i], "__")
       if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
     }
-    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))
     for (k in seq_along(.g)) {
       .second(.g[[k]], "", .row = .hb + k - 1L)
     }
@@ -1722,7 +2022,7 @@
           next
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
-        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
+        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), .tenText(.M), .M)
         for (m in 0L:.nh) {
           .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
@@ -1730,7 +2030,7 @@
           }
           .second(.G, "", .row = .r0 + m, .us = .ns + seq_len(.nh))
           if (m > 0L) {
-            .g1 <- rxode2::rxFromSE(.G)
+            .g1 <- .tenText(.G)
             if (!.isZero(.g1)) {
               .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
             }
@@ -1740,16 +2040,16 @@
     }
     # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
-    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
+    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x, model)))
     .v1 <- c(st, calcSens)
-    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    .s1 <- lapply(.rxSEres(.v1), symengine::Symbol)
     for (k in seq_along(.g1)) {
       for (u in seq_along(.v1)) {
         .d1se <- symengine::D(.g1[[k]], .s1[[u]])
         if (.rxSEisZero(.d1se)) {
           next
         }
-        .d1 <- rxode2::rxFromSE(.d1se)
+        .d1 <- .tenText(.d1se)
         if (!.isZero(.d1)) {
           .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1, .d1se)
         }
@@ -1814,7 +2114,7 @@
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
     # derivatives of an unknown function rxFromSE() writes as finite differences
-    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x, model))
     .so <- lapply(.g, .second, .wt = "")
     .oj <- vapply(.so, function(.s) .sumT(.s$jv), character(1))
     .oy <- unlist(lapply(.so, function(.s) vapply(.s$hr[seq_len(.ns)], .sumT, character(1))))
@@ -2139,12 +2439,13 @@
 #' emitted into the expansion automatically, inferred from `method`.  For a
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
-#' `"liblsodaadj"` does not support `delay()`.  Where
-#' the state sits at an equilibrium while its sensitivity does not (eg an
-#' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
-#' error control does not see the sensitivity either: `"liblsodaadj"` then
-#' runs at order 2, so its error falls only as `hmax^2`, and `"dop853s"` needs
-#' a finite `hmax`; `"ros4s"` and `"radauiia5s"` are not affected.
+#' `"liblsodaadj"` does not support `delay()`.  The one-step methods with an
+#' error test (`"ros4s"`, `"dop853s"`, ...) always have a sensitivity in it, so
+#' the error of the result follows `atol` and `rtol` also where the state sits
+#' at an equilibrium while its sensitivity does not (eg a dose with
+#' `f() = 0`, a state at its baseline).  `"liblsodaadj"` solves a subject with
+#' such a state a second time, with steps that a small displacement of the state
+#' controls.  With `delay()` or `linCmt()` the error test sees the states only.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
 #' @param events an rxode2 event table / data set.
@@ -2829,8 +3130,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     cover <- .one(cover)
   }
   # the engine only checks each cover's length: a transposed cover would pass
-  .st <- rxModelVars(object)$state
-  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  .st <- rxStateOde(object) # no linCmt() or carry states: they are not swept
+  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_"))
   .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
   if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
@@ -3036,21 +3337,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .ret$pair <- .pg$pair
   }
   .ret
-}
-
-#' Select the plain solvers' step control for the one-step 's' methods
-#'
-#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
-#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
-#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
-#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover
-#'   sets); `2` also drops dop853s' stability cap (tests only).  `FALSE` (default) keeps every driver and every sum
-#'   as it was (identical results); `NULL` only reports.
-#' @return the previous setting
-#' @keywords internal
-#' @noRd
-.rxOneStepCtl <- function(on = NULL) {
-  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
@@ -3270,11 +3556,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
-#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
-#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
-#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
-#'   predicted step is carried across intervals, not the plain solver's controller;
-#'   `"own"`: liblsoda's own steps)
+#'   ones), and `steps` (`"plain"`: the forward steps are the plain solver's own;
+#'   `"fixed"`: a fixed-step method; `"controlled"`: the method's own error control with a
+#'   sensitivity in its error test and steps inside the stability region)
 #' @keywords internal
 #' @noRd
 .rxAdjointMethodMap <- function() {
@@ -3294,11 +3578,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     exact = TRUE,
     stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
     companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
-    steps = ifelse(
-      .p == "dop853",
-      "plain",
-      ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
-    ),
+    steps = ifelse(.p == "liblsoda", "plain", ifelse(.p %in% .fixed, "fixed", "controlled")),
     stringsAsFactors = FALSE
   )
 }
