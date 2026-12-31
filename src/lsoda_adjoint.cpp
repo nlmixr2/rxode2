@@ -2999,7 +2999,10 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       if (z) lsOnV = Sg.onS.data();
       if (sp.on) sp.setOn(Sg.onS.data());
     }
-    if (!Sg.doseS.empty()) lsAdjDoseSet(ind, lsEnv.nc, Sg.doseS.data());
+    if (!Sg.doseS.empty()) {   // (the steps start after the doses at tS: rxDoseClockSide())
+      lsAdjDoseSet(ind, lsEnv.nc, Sg.doseS.data());
+      rxDoseClockSide(ind, lsEnv.nc, Sg.tS + ind->curShift);
+    }
   };
   // The model's right-hand side (the base states) at (t, y) as segment sgi was integrated: its on flags, its infusion
   // rates and its dose history.
@@ -3009,7 +3012,10 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     lsEnv.cur = -1; lsEnter(sgi);
     // (a lag time moves the time of its last / first dose)
     if (cShift >= 0) rxAdjClockMove(ind, cShift, dShift, what);
-    if (hist != NULL) lsAdjDoseSet(ind, lsEnv.nc, hist);   // (another dose history than the segment's)
+    if (hist != NULL) {   // (another dose history than the segment's)
+      lsAdjDoseSet(ind, lsEnv.nc, hist);
+      rxDoseClockSide(ind, lsEnv.nc, t + ind->curShift);
+    }
     std::vector<double> yA(eff, 0.0), fA(eff, 0.0), irSave(ind->InfusionRate, ind->InfusionRate + nBase);
     for (int c = 0; c < nBase; ++c) yA[c] = y[c];
     const lsAdjSeg &S = LSg[sgi];
@@ -4469,15 +4475,21 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
         return true;
       };
       // A modeled lag time moves the dose history the right-hand side reads (tad(), tlast(), podo()'s clock), which the
-      // companion has no column for: mu += h nu' df/dtlast_c dlag_c/dp per step, df/dtlast_c a central difference
+      // companion has no column for: mu += h nu' df/dtlast_c dlag_c/dp per step, df/dtlast_c a one-sided difference
+      // toward earlier dose times (a later one can be past t: tad() < 0)
       auto tlagOn = [&](int seg) { return !lsSegTl.empty() && !lsSegTl[seg].empty(); };
       auto tlagX = [&](const XPlan &P, int seg, double t, const double *y, const double *wq, double h) {
-        std::vector<double> fPl(nBase, 0.0), fMi(nBase, 0.0);
+        std::vector<double> f0(nBase, 0.0), f1(nBase, 0.0), f2(nBase, 0.0);
         const double d = 1e-6 * std::max(1.0, fabs(t));
         for (const LsClock &k : lsSegTl[seg]) {
-          lsRhs(seg, t, y, fPl.data(), k.c, d, NULL, k.what); lsRhs(seg, t, y, fMi.data(), k.c, -d, NULL, k.what);
+          lsRhs(seg, t, y, f0.data(), k.c, 0.0, NULL, k.what); lsRhs(seg, t, y, f1.data(), k.c, -d, NULL, k.what);
+          lsRhs(seg, t, y, f2.data(), k.c, -2.0 * d, NULL, k.what);
           aJ.clear();
-          for (int i = 0; i < nBx; ++i) if (fPl[i] != fMi[i]) aJ.push_back({i, fPl[i] - fMi[i]});
+          for (int i = 0; i < nBx; ++i) {
+            // (3 f0 - 4 f1 + f2, exactly 0 where the equation does not read the clock)
+            const double df = 4.0 * (f0[i] - f1[i]) - (f0[i] - f2[i]);
+            if (df != 0.0) aJ.push_back({i, df});
+          }
           addQ(P, wq, aJ, k.dl, h / (2.0 * d), muK);
         }
       };
