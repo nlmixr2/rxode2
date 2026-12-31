@@ -5230,33 +5230,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## second-order reads (rxode2lincmt#17) instead of treating them as
             ## constants.
             .txt <- .rxLinCmtBstatesToReads(.txt, .args0, .fun0)
-            .se <- try(rxToSE(.txt), silent = TRUE)
-            if (inherits(.se, "try-error")) {
-              return(NULL)
-            }
-            ## The VARIABLE has to be converted too.  `.vars` came back through
-            ## `.rxFromSE`, so it is in rxode2 syntax -- an eta reads `ETA[1]`,
-            ## which is not a symengine symbol at all (`S("ETA[1]")` throws).
-            ## Converting only the expression and not the variable is what made
-            ## `Derivative(phiU(ETA_1_), ETA_1_, ETA_1_)` still fail.
-            .sv <- try(rxToSE(.var), silent = TRUE)
-            if (inherits(.sv, "try-error")) {
-              return(NULL)
-            }
-            .sy <- try(.rxSEparse(.se), silent = TRUE)
-            if (inherits(.sy, "try-error")) {
-              return(NULL)
-            }
-            .sd <- try(.rxSEparse(.sv), silent = TRUE)
-            if (inherits(.sd, "try-error")) {
-              return(NULL)
-            }
-            .d <- try(symengine::D(.sy, .sd), silent = TRUE)
-            if (inherits(.d, "try-error")) {
-              return(NULL)
-            }
-            .out <- try(rxFromSE(.d), silent = TRUE)
-            if (inherits(.out, "try-error")) {
+            ## The variable is converted like the expression: `.vars` came back
+            ## through `.rxFromSE`, so an eta reads `ETA[1]`, which is not a
+            ## symengine symbol.
+            .out <- .rxEtaDistD(.txt, .var)
+            if (is.null(.out)) {
               return(NULL)
             }
             if (.hasSolvedSens && identical(gsub("[ ()]", "", .out), "0")) {
@@ -5614,12 +5592,17 @@ local({
 #' @author Matthew L. Fidler
 #' @noRd
 .rxSEparse <- function(txt) {
-  # a name starts with a letter, or with dots and then a letter; one before "(" is a function and stays
-  .re <- "(?<![A-Za-z0-9_.])\\.*[A-Za-z][A-Za-z0-9_.]*+(?!\\s*\\()"
+  # a name starts with a letter, or with dots and then a letter or "_"; one before "(" is a function and stays
+  .re <- "(?<![A-Za-z0-9_.])(?:[A-Za-z]|\\.++[A-Za-z_])[A-Za-z0-9_.]*+(?!\\s*\\()"
   .at <- gregexpr(.re, txt, perl = TRUE)
   .names <- regmatches(txt, .at)[[1L]]
   .dots <- unique(.names[grepl(".", .names, fixed = TRUE)])
-  .tmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+  # the placeholders must not be names of the text
+  .pre <- "rxDotTmp"
+  while (grepl(.pre, txt, fixed = TRUE)) {
+    .pre <- paste0(.pre, "x")
+  }
+  .tmp <- paste0(.pre, seq_along(.dots), "x")
   if (length(.dots)) {
     .w <- match(.names, .dots)
     regmatches(txt, .at) <- list(ifelse(is.na(.w), .names, .tmp[.w]))

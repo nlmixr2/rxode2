@@ -41,13 +41,22 @@ static thread_local void *rxAdjLhsCtx = NULL;
 // steps land on the delay breakpoints, so a stage's delayed time can fall exactly on a jump of the history.
 static thread_local rx_solving_options_ind *rk4sDsInd = NULL;
 static thread_local double rk4sDsT0 = 0.0, rk4sDsT1 = 0.0;
+// Side of the step [t0, t1] the stage time t is on: 1 at t0, -1 at t1, 0 inside.  A node summed from the A row can
+// miss 0 (f78s) or 1 (dop853s, k87s) by rounding; the node itself is kept, so only the side delay() reads uses this
+// tolerance.  It is limited to a fraction of the step, so that at large times an interior node (0.9995 in vern65s) is
+// not taken for an end.
+static inline int rk4sStageSide(double t, double t0, double t1) {
+  double h = fabs(t1 - t0);
+  double tol = std::min(1e-10 * h + 4 * DBL_EPSILON * fabs(t), 1e-4 * h);
+  if (fabs(t - t0) <= tol) return 1;
+  return (fabs(t - t1) <= tol) ? -1 : 0;
+}
 static inline double rk4sDelaySide(double t) {
   rx_solving_options_ind *ind = rk4sDsInd;
   if (ind == NULL || !ind->delayHistOn || rk4sDsT1 == rk4sDsT0) return 0.0;
   double d = 1e-11 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
-  if (t == rk4sDsT0) return (rk4sDsT1 > rk4sDsT0) ? d : -d;
-  if (t == rk4sDsT1) return (rk4sDsT1 > rk4sDsT0) ? -d : d;
-  return 0.0;
+  int side = rk4sStageSide(t, rk4sDsT0, rk4sDsT1);
+  return (rk4sDsT1 > rk4sDsT0) ? side * d : -side * d;
 }
 struct rk4sDelayStep {
   rx_solving_options_ind *pi; double p0, p1;
@@ -9376,7 +9385,7 @@ struct rk4s_dde {
   void stage(size_t n, int i, const double *w, std::vector<double> &mu) {
     if (!exact) return;
     size_t k = stOff[n] + i; double h = rec->h[n], c = sC[k], ts = rec->t0[n] + c * h;
-    int side = (c == 0.0) ? 1 : ((ts == rec->t0[n] + h) ? -1 : 0);
+    int side = rk4sStageSide(ts, rec->t0[n], rec->t0[n] + h);
     for (int a = 0; a < nBase; ++a) if (w[a] != 0.0) pushRow(ts, side, &sFXd[k*nfx], &sTAU[k*nfx], a, w[a], mu, 0);
   }
   // The frozen J of Rosenbrock step n (at its start) reads the history: with w the cotangent of stage i's
