@@ -104,6 +104,7 @@ static inline int handleLhsDf(nodeInfo ni, char *name, int i, D_ParseNode *xpn, 
   if ((nodeHas(dfdy)) && i == 2) {
     found_jac = 1;
     char *v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
+    if (!strncmp(v, "rx__sens_", 9)) jac_sensRow = 1;
     // New statement
     aType(TJAC);
     // A Jacobian entry df(state)/dy(var) is an integration-time expression, so
@@ -149,6 +150,7 @@ static inline void handleDyThetaEta(nodeInfo ni, char *name, int i, D_ParseNode 
     sAppend(&sbDt, "%s__",_gbuf.s);
     *ii = 1;
   } else {
+    if (!strncmp(v, "rx__sens_", 9)) jac_sens = 1;
     doDot(&sbDt, v);
     sAppendN(&sbDt, "__", 2);
     sAppend(&sbt, "%s)",v);

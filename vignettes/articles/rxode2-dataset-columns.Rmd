@@ -122,6 +122,15 @@ model.  Prefix with `-` (e.g. `cmt="-depot"`) to turn off a
 compartment.  A turn-off or turn-on (`evid=2`) acts at its data time:
 `alag()` moves doses only, as `ALAG` does in NONMEM.
 
+A classic `EVID` (101 and up) names its own compartment: a `CMT` in
+the same row is ignored, with a warning when it names another one.
+In a model with `splitBolus()` or another split directive, a translated table
+says in the column `.rxAdded` which doses are split already; keep the column when
+you store or edit such a table.  A table split by a directive of another kind or
+with other compartments is refused: translate the original data instead.  A
+table without the mark is read as data, where a dose with all its copies at its
+time is taken as split already.
+
 ### `DUR` column
 
 `DUR` defines the duration of a zero-order infusion.  When `DUR` is
