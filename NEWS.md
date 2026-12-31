@@ -980,6 +980,8 @@
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
 
+- A 3-compartment `linCmt()` model with an estimated `f()`, `alag()`, `rate()` or `dur()` and a named endpoint can be
+  fitted: the parser stopped with "compartment 'cp' needs differential equations defined".
 - `method = "liblsoda"` with `dense = TRUE` on a `delay()` model: the solver stops at every dose it has scheduled
   itself (steady state with a lag time), not only the first.  The record index macros had no parentheses around their
   arguments and read before the array, so the solve could step past such a dose and fail with "could not solve the
