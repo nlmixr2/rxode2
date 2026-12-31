@@ -1262,6 +1262,10 @@
 
 - Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
+- Event sensitivities of an `alag()` that reads a state have their jump (the columns were 0), with
+  `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
+  linear, spline or pchip covariate that changes there now stop with a message), and a `rate()`, `dur()` or `f()`
+  reading `tlast0()` beside a modeled `alag()` carries the earlier doses' lag.
 - Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
   parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
   silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a

@@ -1,0 +1,108 @@
+rxTest({
+  # A modeled alag() (or rate()/dur()) that reads what the doses before it left:
+  # the states, the dose history, or covariates that move with a lagged dose.
+  # The reference is central differences of a tight dop853 solve, at times clear
+  # of every landing time.
+  .solve <- function(m, p, ev, ...) {
+    rxSolve(m, p, ev, method = "dop853", atol = 1e-12, rtol = 1e-12, returnType = "data.frame", ...)
+  }
+  .fd <- function(m, p, ev, q, col, ...) {
+    .h <- 1e-5
+    .a <- p
+    .a[q] <- .a[q] + .h
+    .b <- p
+    .b[q] <- .b[q] - .h
+    (.solve(m, .a, ev, ...)[[col]] - .solve(m, .b, ev, ...)[[col]]) / (2 * .h)
+  }
+  .check <- function(txt, p, ev, st, order = 1L, ...) {
+    .m <- rxode2(txt, calcSens = names(p), calcSens2 = if (order == 2L) names(p), eventSens = "jump")
+    .a <- .solve(.m, p, ev, ...)
+    for (.q in names(p)) {
+      .one <- paste0("rx__sens_", st, "_BY_", .q, "__")
+      expect_equal(.a[[.one]], .fd(.m, p, ev, .q, st, ...), tolerance = 1e-6, info = .q)
+      if (order == 2L) {
+        for (.r in names(p)) {
+          .two <- paste0("rx__sens_", st, "_BY_", .q, "_BY_", .r, "__")
+          expect_equal(.a[[.two]], .fd(.m, p, ev, .r, .one, ...), tolerance = 1e-5, info = paste(.q, .r))
+        }
+      }
+    }
+  }
+  .obs <- c(1.3, 3.1, 5.2, 7.4, 8.3, 10.2, 13.1, 14.6, 16.9)
+  .three <- et(amt = 100, cmt = "a") |>
+    et(amt = 100, cmt = "a", time = 6) |>
+    et(amt = 100, cmt = "a", time = 11.7) |>
+    et(.obs)
+
+  test_that("an alag() that reads its state has its jump sensitivities", {
+    .txt <- "d/dt(a) <- -exp(lk)*a\nalag(a) <- 0.2 + k*a/(a+100)\n"
+    .p <- c(k = 1.5, lk = -1.2)
+    .check(.txt, .p, .three, "a", order = 2L)
+    .check(.txt, .p, et(amt = 100, cmt = "a", ii = 4, addl = 3) |> et(.obs), "a")
+    .check(.txt, .p, et(amt = 100, rate = 50, cmt = "a", ii = 5, addl = 2) |> et(.obs), "a", order = 2L)
+    .check(.txt, .p, et(amt = 100, cmt = "a", ss = 1, ii = 6) |> et(amt = 100, cmt = "a", time = 6) |> et(.obs), "a")
+    .check(paste0(.txt, "f(a) <- exp(lk)\n"), .p, .three, "a")
+    .check(
+      "d/dt(dep) <- -exp(lk)*dep\nd/dt(a) <- exp(lk)*dep - 0.3*a\nalag(dep) <- 0.2 + k*a/(a+50)\n",
+      .p,
+      et(amt = 100, ii = 4, addl = 3) |> et(.obs),
+      "a"
+    )
+  })
+
+  test_that("a rate(), dur() or f() reading tlast0() beside a modeled alag()", {
+    .p <- c(lk = -1.5, ll = -0.1)
+    .b <- "d/dt(a) <- -exp(lk)*a\n"
+    .ev <- et(amt = 100, rate = -1, cmt = "a") |>
+      et(amt = 100, rate = -1, cmt = "a", time = 6) |>
+      et(.obs)
+    .check(paste0(.b, "rate(a) <- 30*(1+0.1*tlast0())\nalag(a) <- exp(ll)\n"), .p, .ev, "a", order = 2L)
+    .ev$rate[.ev$amt %in% 100] <- -2
+    .check(paste0(.b, "dur(a) <- 2*(1+0.1*tlast0())\nalag(a) <- exp(ll)\n"), .p, .ev, "a")
+    .check(paste0(.b, "alag(a) <- exp(ll)+0.05*tlast0()\nf(a) <- 1+0.05*tlast0()\n"), .p, .three, "a", order = 2L)
+    .check(paste0(.b, "alag(a) <- exp(ll)+0.05*tad0()\nf(a) <- 1+0.05*tad0()\n"), .p, .three, "a")
+  })
+
+  test_that("with addlKeepsCov the covariate step that moves with a lagged dose has its jump", {
+    .txt <- "d/dt(a) <- -exp(lk)*(wt/70)*a/(1+a/200)\nalag(a) <- exp(ll)\n"
+    .p <- c(lk = -1.5, ll = -0.1)
+    .plain <- data.frame(
+      time = c(0, 0.5, 1.3, 2, 3.1, 4, 4.5, 5.2, 6, 7.4, 8.3, 9, 10.2),
+      evid = c(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+      amt = c(100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0),
+      wt = c(50, 90, 70, 100, 60, 80, 65, 50, 90, 70, 100, 60, 80)
+    )
+    .addl <- .plain[-6, ]
+    .addl$addl <- c(2, rep(0, 11))
+    .addl$ii <- c(4, rep(0, 11))
+    .inf <- .plain
+    .inf$rate <- ifelse(.inf$evid == 1, 40, 0)
+    for (.cv in c("locf", "nocb", "midpoint")) {
+      for (.ev in list(.plain, .addl, .inf)) {
+        .check(.txt, .p, .ev, "a", addlKeepsCov = TRUE, covsInterpolation = .cv)
+      }
+    }
+    .m <- rxode2(.txt, calcSens = names(.p), eventSens = "jump")
+    expect_error(
+      suppressWarnings(.solve(.m, .p, .plain, addlKeepsCov = TRUE, covsInterpolation = "linear"))
+    )
+    # a covariate that only alag() reads has no such switch
+    .check(
+      "d/dt(a) <- -exp(lk)*a\nalag(a) <- exp(ll)*(wt/70)\n",
+      .p,
+      .plain,
+      "a",
+      addlKeepsCov = TRUE,
+      covsInterpolation = "linear"
+    )
+    # an adjoint does not carry that jump
+    expect_error(suppressWarnings(rxSolveAdjointRk4(
+      .txt,
+      .plain,
+      params = .p,
+      calcSens = names(.p),
+      method = "dop853s",
+      addlKeepsCov = TRUE
+    )))
+  })
+})
