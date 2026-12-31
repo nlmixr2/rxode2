@@ -27,6 +27,8 @@ void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 int rxLsodaN = 0, rxLsodaNb = 0;
 int *rxLsodaOff = NULL, *rxLsodaRow = NULL, *rxLsodaPat = NULL, *rxLsodaDep = NULL, *rxLsodaCol = NULL;
 int rxLsodaNcol = 0;
+int *rxLsodaPair = NULL, *rxLsodaPos = NULL;
+int rxLsodaNpair = -1;
 
 /* The diagonal block of every sensitivity block is f_x restricted to the
    block's rows, so the chord matrix keeps only those blocks (a simplified
