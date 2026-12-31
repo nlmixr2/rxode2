@@ -21,6 +21,20 @@
 
 ## Internal
 
+- `convertId_()` finds a repeated integer id with a hash rather than a
+  red-black tree, so finding a data set's distinct ids costs one hash lookup
+  per record.  The levels still follow the order the ids appear in.  The other
+  column types are unchanged, a double's NA included.
+
+- `etTrans()` no longer zero-fills its event columns (`ID`, `TIME`, `EVID`,
+  `AMT`, `II`, `DV`, `CMT`, `CENS` and `LIMIT`) before its fill loop writes
+  every row of each of them.
+- `rxSolve()` decides whether a character `cmt` column holds compartment
+  numbers from the distinct names rather than every record.  A model with
+  named compartments ran `as.integer()` over the whole column, discarded the
+  result and left the column alone, at least twice per solve.
+
+
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
   and compared it against a freshly built string per model state; R interns a
@@ -1031,6 +1045,9 @@
 
 ### Plotting
 
+- The adjoint expansion of a model with `w <- lag0(wt)` (or `lag()`, `diff0()`) read by `d/dt()` no longer
+  stops with "parameters required: w".
+
 - `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
   was drawn over the wrong interval (#3188).
 
@@ -1057,6 +1074,10 @@
   failed subject's states wrote one value past the end of the array it was
   given; the wipe now stops at what the subject was allocated.  The solve
   reports the failure as it always did.
+
+- A model whose text is exactly as long as the longest file path (1024 bytes on macOS,
+  4096 on linux) is no longer taken for a file name, which stopped with `empty buf for
+  FILE_to_parse` or `cannot open the connection` (#3161).
 
 - A table `etTrans()` translated for a model can be solved with an implicit method (`ros4`, `radauiia5`, ...):
   the model with the Jacobian uses it as it is.  It was translated again, which lost the covariates that are
@@ -1258,6 +1279,48 @@
 
 - Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
+- Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,
+  `tafd()`): the jump at the moved dose now reads them just after the dose (`tad() > 0` was taken as false
+  there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;
+  second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
+  message (#3224).
+
+- A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
+  sensitivity jump; building the forward sensitivities now warns, and the adjoint methods decline it (#3251).
+
+- The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
+  also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,
+  whose sensitivities were wrong without one.
+
+- Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
+  parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
+  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a
+  derivative that still has to read another record, are refused with a message.
+
+- The derivative of `x %% y` to `y` is `-trunc(x/y)`; it was 0, so sensitivities of a model with an estimated
+  divisor were wrong.  As for `floor()`, this is the derivative between the jumps of `%%`: a jump that moves
+  with a parameter (`t %% p`) adds no term to the sensitivities.
+
+- Sensitivities: `first()`, `last()`, `lag()`, `lead()` and `diff()` of a parameter have their derivative
+  (1, and 0 for `diff()`); it was 0, or the model did not build.  A variable that `lag()` keeps as a symbol
+  is followed to its definition before an `f()`, `alag()`, `rate()`, `dur()` or `mtime()` expression is
+  differentiated; where that has no derivative it is an error.
+- `rxS()` loads `lag()`, `lead()`, `first()`, `last()` and `diff()` of a variable with a dotted name (`lag(z.a)`);
+  it was a parse error.
+- Sensitivities: comparisons in an event expression (also inside `max()`) have their locally constant
+  derivative, constants are folded with the model's `round()` and `%%`, the incomplete gamma derivatives
+  are right in the upper tail and for large shapes, and the GPU keeps a small shape positive.
+- `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
+
+- `rxS()` no longer swaps the two arguments of `lowergamma()` and `uppergamma()`, so their sensitivities are
+  those of the model.  Their derivatives are analytic (`gammapDera()` in the shape, which now also
+  works for shapes of `1e-4` and below), not a finite difference of fixed width.
+
+- `rxFromSE()` parenthesizes a second or higher derivative that is a sum (`lowergamma()` in its shape), and the
+  derivative of `etaSinhAsinh()` to its `eps`; in a product only the first term was multiplied.
+
+- `mtime()` sensitivities read `tlast()`, `dose()`, `podo()` and `tfirst()` of a compartment (they did not
+  compile).
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
   (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()`, and
   `rxSumProdModel(expand = TRUE)`; a model with `lag()` of such a variable builds with sensitivities as it does without
@@ -2345,12 +2408,12 @@
 - A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
   the default (jump) event sensitivities; the event-sensitivity code called
   `dosenum()` as an undeclared C function (#2522).
-- `cvodesadj` and `liblsodaadj` weight an infusion window by the `F*amt` the
-  forward solve read: after the dose is counted, at the dose's record.  An `f()`
-  that reads `dosenum()`, `tlast()`, `podo()`, `newind` or a covariate changing
-  at a record tied with the dose gave a wrong gradient for a modeled
-  `rate()`/`dur()` infusion, and for the `f()` parameter of a fixed-rate one
-  (#2505).
+- The adjoints (`cvodesadj`, `liblsodaadj` and the `rk4s` family) weight an
+  infusion window by the `F*amt` the forward solve read: after the dose is
+  counted, at the dose's record.  An `f()` that reads `dosenum()`, `tlast()`,
+  `podo()`, `newind` or a covariate changing at a record tied with the dose
+  gave a wrong gradient for a modeled `rate()`/`dur()` infusion, and for the
+  `f()` parameter of a fixed-rate one (#2505).
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
   stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
   time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
@@ -2428,6 +2491,9 @@
   modeled lag moves that dose time in its first- and second-order lag
   sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
   now stop with an error instead of leaving that term out (#2537).
+- `liblsodaadj` now also reads the stop terms of a tangent copy (an eta in `f()`
+  of an infusion) at the window's dose, so a modeled `rate()` that depends on time
+  no longer gives a wrong gradient there (#2510).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a

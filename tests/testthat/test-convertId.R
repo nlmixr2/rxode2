@@ -72,4 +72,53 @@ rxTest({
     expect_error(print(f), NA)
     ## expect_snapshot(print(f))
   })
+  test_that("convertId_ numbers the ids by first appearance", {
+    # the integer path finds a repeat with a hash, so the levels still follow
+    # the data order
+    expect_identical(
+      convertId_(c(3L, 1L, 3L, 2L, 1L, 2L)),
+      structure(c(1L, 2L, 1L, 3L, 2L, 3L), levels = c("3", "1", "2"), class = "factor")
+    )
+    expect_identical(
+      convertId_(c(1L, NA_integer_, 2L, NA_integer_, 1L)),
+      structure(c(1L, 2L, 3L, 2L, 1L), levels = c("1", NA, "2"), class = "factor")
+    )
+    expect_identical(
+      convertId_(rep(NA_integer_, 3)),
+      structure(c(1L, 1L, 1L), levels = NA_character_, class = "factor")
+    )
+    expect_identical(
+      convertId_(rep(7L, 4)),
+      structure(c(1L, 1L, 1L, 1L), levels = "7", class = "factor")
+    )
+    expect_identical(
+      convertId_(c(-3L, 2L, -3L, 0L, 2L)),
+      structure(c(1L, 2L, 1L, 3L, 2L), levels = c("-3", "2", "0"), class = "factor")
+    )
+    expect_identical(
+      convertId_(c(.Machine$integer.max, -.Machine$integer.max, 0L)),
+      structure(1:3, levels = c("2147483647", "-2147483647", "0"), class = "factor")
+    )
+    expect_identical(
+      convertId_(integer(0)),
+      structure(integer(0), levels = character(0), class = "factor")
+    )
+    expect_identical(
+      convertId_(factor(c("b", "a", "b", "c"))),
+      structure(c(1L, 2L, 1L, 3L), levels = c("b", "a", "c"), class = "factor")
+    )
+  })
+
+  test_that("convertId_ keeps the other column types", {
+    expect_identical(
+      convertId_(c(2, 1, 2, NA)),
+      structure(c(1L, 2L, 1L, NA), levels = c("2", "1"), class = "factor")
+    )
+    expect_identical(
+      convertId_(c("b", "a", "b", NA)),
+      structure(c(1L, 2L, 1L, 3L), levels = c("b", "a", NA), class = "factor")
+    )
+    # a logical column is not an id type
+    expect_null(convertId_(c(TRUE, FALSE, TRUE, NA)))
+  })
 })

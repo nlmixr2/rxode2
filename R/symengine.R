@@ -389,11 +389,53 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   .rxSEstepFun
 )
 
+## Parenthesize a sum or difference: a derivative's text is pasted into the
+## product (chain rule) around its Derivative() call
+.rxSEgroupSum <- function(txt) {
+  .e <- try(str2lang(txt), silent = TRUE)
+  if (is.call(.e) && length(.e) == 3L && as.character(.e[[1L]])[1] %in% c("+", "-")) {
+    return(paste0("(", txt, ")"))
+  }
+  txt
+}
+
+## Derivative of lag()/lead()/first()/last()/diff() with respect to their own
+## argument.  rxFromSE() takes that argument for the current value (which the
+## other records do not read, so 0); with .rxSEstate$parHistD set (the
+## sensitivity builds, where the argument is a parameter) a change of the
+## parameter changes its value at every record, so the derivative is 1 where
+## that record exists, and 0 for diff().  NULL when this rule does not apply.
+.rxSEhistFun <- c("lag", "lead", "diff", "first", "last", "lag0", "lead0", "diff0")
+
+.rxSEparHistD <- function(x) {
+  if (!isTRUE(.rxSEstate$parHistD) || length(x) < 3L || !is.call(x[[2]])) {
+    return(NULL)
+  }
+  .call <- x[[2]]
+  .fun <- as.character(.call[[1L]])
+  .by <- vapply(as.list(x)[-(1:2)], deparse1, character(1))
+  if (!any(.fun == .rxSEhistFun) || !all(.by == deparse1(.call[[2L]]))) {
+    return(NULL)
+  }
+  if (length(x) > 3L || .fun == "diff") {
+    return("0")
+  }
+  if (!endsWith(.fun, "0")) {
+    return("1")
+  }
+  # lag0()/lead0()/diff0() are 0 (the argument itself) where there is no record
+  .args <- vapply(as.list(.call)[-1L], .rxFromSE, character(1))
+  .rec <- paste0(if (.fun == "lead0") "lead(" else "lag(", paste(.args, collapse = ","), ")")
+  paste0("ifelse(is.na(", .rec, "), ", if (.fun == "diff0") "1, 0)" else "0, 1)")
+}
+
 ## symengine differentiates these itself, so rxS() must NOT shadow them with an
 ## opaque FunctionSymbol -- that would throw the symbolic derivative away.  Every
 ## OTHER .rxSEeq function with a known arity does get one (see .rxSEopaque):
 ## symengine's Math group generic has no method for it, so the assignment would
-## store a non-Basic and the next arithmetic on it fails.  abs() and atan2() are
+## store a non-Basic and the next arithmetic on it fails.  lowergamma() and
+## uppergamma() are shadowed because symengine's R functions swap their two
+## arguments.  abs() and atan2() are
 ## native but are shadowed on purpose, since rxode2parseD() registers their
 ## derivative chain (abs -> dabs -> dabs2 -> 0); polygamma() is bound to
 ## symengine::psigamma() in rxS() itself.
@@ -418,8 +460,6 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "sqrt",
   "tan",
   "tanh",
-  "lowergamma",
-  "uppergamma",
   "polygamma"
 )
 
@@ -781,6 +821,7 @@ rxD <- function(name, derivatives) {
 ##  isLhs            currently translating the left-hand side of an assignment
 ##  lastAssignedDdt  state of the most recent d/dt(), for podo()/tlast0()
 ##  fromNumDer       unknown-derivative mode: 0 error, 1 forward, 2 central
+##  parHistD         lag()/first()/diff() of their argument differentiate as of a parameter
 ##  stepZeroD        the derivative of an estimated threshold is 0 as well
 ##  sumProdSum       rewrite + as a pairwise sum() (rxSumProdModel)
 ##  sumProdProd      rewrite * as a pairwise prod() (rxSumProdModel)
@@ -790,6 +831,7 @@ rxD <- function(name, derivatives) {
 .rxSEstate$lastAssignedDdt <- ""
 .rxSEstate$fromNumDer <- 0L
 .rxSEstate$stepZeroD <- FALSE
+.rxSEstate$parHistD <- FALSE
 ## rxSumProdModel() (R/dsl.R) rewrites +/* as pairwise sum()/prod() while a
 ## model is translated; same state, same environment
 .rxSEstate$sumProdSum <- FALSE
@@ -859,8 +901,8 @@ rxD <- function(name, derivatives) {
 }
 
 ## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
-## An answer depends on the translation state: the C stamp, whether a left-hand side is being
-## written and whether the C translator is on.  The key is a hash
+## An answer depends on the translation state: the C stamp, the event-sensitivity modes (stepZeroD, parHistD),
+## whether a left-hand side is being written and whether the C translator is on.  The key is a hash
 ## of the kind, that state and the text.  The hashes are kept in a fixed number of buckets (the
 ## first three hex digits), each a named character vector: an environment binding per hash would
 ## intern an R symbol that is never freed.  Only answers that call nothing from the caller's
@@ -870,6 +912,8 @@ rxD <- function(name, derivatives) {
 .rxSElinStamp <- function() {
   c(
     .rxSEstamp(),
+    as.integer(isTRUE(.rxSEstate$stepZeroD)),
+    as.integer(isTRUE(.rxSEstate$parHistD)),
     as.integer(isTRUE(.rxSEstate$isLhs)),
     ## a nested translation takes the C or the R route by this option
     as.integer(isTRUE(getOption("rxode2.symengineC", TRUE)))
@@ -2135,6 +2179,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           }
         }
         assign("..lhs", c(envir$..lhs, .rx), envir = envir)
+        # kept as symengine objects: symengine::S() cannot read a dotted name back
+        .defName <- paste0("..laggedDef", length(envir$..laggedDef) + 1L)
+        assign(.defName, if (inherits(.val, "Basic")) .val else symengine::S(.val), envir = envir)
+        assign("..laggedDef", c(envir$..laggedDef, stats::setNames(.defName, .var)), envir = envir)
         # The current-time value of a lagged variable that is an ordinary
         # expression (snapshotted or final) carries its derivative chain
         # (bio <- exp(tf) must give d bio/d tf); a history read lag(bio) is a
@@ -2461,6 +2509,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 .rxToSEDiff <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   if (length(x) == 3L && length(x[[2]]) == 1L && identical(as.character(x[[3]]), "1")) {
     x <- x[1:2]
+  }
+  if (length(x) == 3L) {
+    # diff(x, n) is x - lag(x, n); symengine has no two-argument diff()
+    .lag <- as.name(sub("diff", "lag", as.character(x[[1]])))
+    return(.rxToSE(
+      call("(", call("-", x[[2]], call(as.character(.lag), x[[2]], x[[3]]))),
+      envir = envir,
+      progress = progress
+    ))
   }
   if (isEnv && is.environment(envir) && length(x) == 2L && is.name(x[[2]])) {
     .v <- as.character(x[[2]])
@@ -4064,10 +4121,19 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .rw(1L, .n)
 }
 
+## Texts the C translator and its cache must not answer: they give the history
+## of a parameter derivative 0 (see .rxSEparHistD())
+.rxSEwalkHistD <- function(txt) {
+  if (!isTRUE(.rxSEstate$parHistD)) {
+    return(logical(length(txt)))
+  }
+  grepl("Derivative\\((lag|lead|diff|first|last)0?\\(", txt)
+}
+
 .rxFromSEvec <- function(x) {
   .x <- .rxSEstepZero(as.character(x))
   if (.rxFromSEuseC()) {
-    .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE)
+    .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE) | .rxSEwalkHistD(.x)
     .ret <- rep(NA_character_, length(.x))
     .ret[!.step] <- .rxFromSEC(.x[!.step])
     .na <- which(is.na(.ret))
@@ -4103,10 +4169,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 }
 
 ## Cached answers of the R walker for linCmtB() text.  A second derivative goes back
-## through rxToSE(), which reads the linCmt() context, so that is part of the key;
+## through rxToSE(), which reads the linCmt() context, so that is part of the key, as
+## are the event-sensitivity modes (stepZeroD, parHistD);
 ## the key cannot be plain text, under which the C translator stores its own answer.
 .rxSElinCmtBkey <- function(txt) {
-  paste0("R linCmtB{", .rxSElinCmtCtx(), "}", txt)
+  .mode <- paste0(isTRUE(.rxSEstate$stepZeroD) + 0L, isTRUE(.rxSEstate$parHistD) + 0L)
+  paste0("R linCmtB{", .mode, ";", .rxSElinCmtCtx(), "}", txt)
 }
 ## `expr`, the translation of txt, unless the cache has it
 .rxSElinCmtBmemo <- function(txt, expr) {
@@ -4153,6 +4221,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (.useC && grepl("linCmtB(", txt, fixed = TRUE)) {
     return(.rxFromSElinCmtB(txt))
   }
+  .useC <- .useC && !.rxSEwalkHistD(txt)
   .why <- 0L
   if (.useC) {
     .c <- .rxFromSEC(txt)
@@ -4435,6 +4504,12 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   return(.ret)
 }
 
+## C's round() (a half away from zero) and fmod() (the sign of the dividend), as
+## the compiled model has them; base R's round() and `%%` differ
+.rxCRound <- function(x) trunc(x + sign(x) * 0.5)
+.rxCFmod <- function(x, y) sign(x) * (abs(x) %% abs(y))
+.rxSEfoldEnv <- list2env(list(round = .rxCRound, `%%` = .rxCFmod), parent = baseenv())
+
 ## The number translated text stands for, or NULL when it is not a constant.
 ## Evaluated in baseenv() so only numeric-constant subexpressions fold: the
 ## default frame's scope chain reaches the user's global environment, leaking
@@ -4446,7 +4521,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   if (inherits(.e, "try-error") || !all(all.vars(.e) == "pi")) {
     return(NULL)
   }
-  .v <- try(eval(.e, envir = baseenv()), silent = TRUE)
+  .v <- try(eval(.e, envir = .rxSEfoldEnv), silent = TRUE)
   if (inherits(.v, "numeric") && length(.v) == 1L) {
     return(.v)
   }
@@ -4975,13 +5050,14 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (!is.null(.xc)) {
           if (length(x) == 3) {
             .x1 <- .rxFromSE(x[[1]])
-            return(paste0(
-              .xc[1],
-              .rxFromSE(x[[2]]),
-              .xc[2],
-              .rxFromSE(x[[3]]),
-              .xc[3]
-            ))
+            .a <- .rxFromSE(x[[2]])
+            .b <- .rxFromSE(x[[3]])
+            if (.xc[2] == "%%") {
+              # `%%` binds tighter than the arithmetic around its operands
+              .a <- .rxModOperand(.a)
+              .b <- .rxModOperand(.b)
+            }
+            return(paste0(.xc[1], .a, .xc[2], .b, .xc[3]))
           } else {
             stop(sprintf("'%s' only acceps 2 arguments", .x1), call. = FALSE)
           }
@@ -5149,6 +5225,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ))
         }
       } else if (identical(x[[1]], quote(`Derivative`))) {
+        .hist <- .rxSEparHistD(x)
+        if (!is.null(.hist)) {
+          return(.hist)
+        }
         ## The delay family (delay/rxDelayD/lag/lead) and the locally constant
         ## functions (floor/ceil/round/trunc/sign/...) have zero derivatives of
         ## every order, so Derivative(<fn>, ...) collapses to 0.  This also
@@ -5396,7 +5476,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             }
           }
           if (.ok && !is.null(.res)) {
-            return(.res)
+            return(.rxSEgroupSum(.res))
           }
           stop("'Derivative' conversion only takes one function and one argument", call. = FALSE)
         } else {
@@ -6006,6 +6086,7 @@ rxS <- function(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
+  .env$..laggedDef <- character(0)
   .env$..bindLagged <- isTRUE(bindLagged)
   .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
   .env$..reassignSeen <- integer(0)

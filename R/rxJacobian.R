@@ -98,6 +98,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @export
 #' @keywords internal
 .rxJacobian <- function(model, vars = TRUE, by = NULL, sens = NULL) {
+  # the columns are parameters: their history moves with them (.rxSEparHistD())
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .rxInjectMatExpOdes(model)
   if (rxIs(vars, "logical")) {
     if (vars) {
@@ -156,7 +160,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     NA
   )
   rxProgress(sum(.keep))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .se <- rep("0", nrow(.jac))
   .guard <- vector("list", nrow(.jac)) # the terms of a coupling with a sensitivity factor, see .rxJacZeroTerms()
   .se[.keep] <- vapply(
@@ -1030,6 +1034,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
   prune = getOption("rxode2.sensPrune", FALSE),
   share = FALSE
 ) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -1070,7 +1077,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .malert("calculate sensitivities")
     rxProgress(dim(.grd)[1])
-    on.exit(.rxProgressExit())
+    on.exit(.rxProgressExit(), add = TRUE)
     lapply(c(.grd$ddtS, .grd$ddS2), function(x) {
       assign(x, symengine::Symbol(x), envir = model)
     })
@@ -1294,7 +1301,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .malert("calculate adjoint sensitivities")
   rxProgress(length(states) * (length(.state) + length(vars)))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .ret <- character(0)
   for (.k in states) {
     ## costate block: for each state i, -sum_j (df_j/dy_i) * lambda_{k,j}
