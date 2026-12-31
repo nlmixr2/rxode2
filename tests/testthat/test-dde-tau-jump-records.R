@@ -186,6 +186,9 @@ rxTest({
       expect_no_error(.solve(.dose(.evid, "central"), .m0))
       .s <- .solve(.dose(.evid, "depot"))
       expect_equal(.s$central, .solve(.dose(.evid, "depot"), .m0)$central, tolerance = 1e-6)
+      .f <- function(h) .solve(.dose(.evid, "depot"), .m0, .pars + h * (names(.pars) == "ltau"))$central
+      .fd <- (.f(5e-4) - .f(-5e-4)) / 1e-3
+      expect_lt(max(abs(.s$rx__sens_central_BY_ltau__ - .fd)) / max(abs(.fd)), 1e-4)
     }
     for (.evid in c(40201, 50201)) {
       expect_error(.solve(.classic(c(101, .evid))), class = "rxDelaySensJumpError")

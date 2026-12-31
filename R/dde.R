@@ -975,9 +975,9 @@
         paste0(
           "'",
           .jm$sensCmt,
-          "' jumps when a dose into '",
+          "' does not support a replace (evid=5) or multiply (evid=6) dose into '",
           .jm$stateJ,
-          "' reaches its delay(), which is not supported for a replace (evid=5) or multiply (evid=6) dose"
+          "', whose arrival at the delay() moves with the parameter"
         ),
         class = "rxDelaySensJumpError"
       ))
@@ -1081,7 +1081,6 @@
     }
   }
   .dose <- .isDose | .clDose
-  .to <- ifelse(.clDose, st[match(.cl$cmt, seq_along(st))], .cmtN)
   if (!any(.dose & .to %in% .stateJ)) {
     return(events)
   }
