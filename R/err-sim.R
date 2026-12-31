@@ -247,8 +247,9 @@ rxGetDistributionSimulationLines <- function(line) {
     # kept outside the branch of an endpoint (see .rxBranchErrLines())
     lapply(list(.t, .res, .seen), function(.v) bquote(.(.v) <- lag0(.(.v), 1))),
     list(
-      bquote(.(.dt) <- time - lag0(.(.t), 1)),
       bquote(.(.nf) <- lag0(.(.seen), 1)),
+      # 0 before the first observation, so a negative time gives no 0 * Inf
+      bquote(.(.dt) <- .(.nf) * (time - lag0(.(.t), 1))),
       bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
       bquote(.(.new) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
       # not `rx__isObs__ * `: a non-finite residual of another record would stay

@@ -519,8 +519,13 @@ rxTest({
       .r <- rxWithSeed(42, suppressWarnings(rxSolve(.ui, .ev, returnType = "data.frame", addDosing = NULL)))
       .r <- .r[.r$time %in% 1:3, ]
       .w <- matrix(.r$sim - 10, ncol = 3, byrow = TRUE)
-      expect_equal(apply(.w, 2, sd), c(1, 1, 1), tolerance = 0.04, info = .evid)
-      expect_equal(cor(.w)[cbind(c(1, 2, 1), c(2, 3, 3))], c(0.7, 0.7, 0.49), tolerance = 0.05, info = .evid)
+      expect_equal(apply(.w, 2, sd), c(1, 1, 1), tolerance = 0.04, info = paste("evid", .evid))
+      expect_equal(
+        cor(.w)[cbind(c(1, 2, 1), c(2, 3, 3))],
+        c(0.7, 0.7, 0.49),
+        tolerance = 0.05,
+        info = paste("evid", .evid)
+      )
     }
   })
 
@@ -543,8 +548,15 @@ rxTest({
         W = c(0, 0, 0, 1, 0, 0)
       )
       .s <- rxWithSeed(1, rxSolve(.ui, .ev, returnType = "data.frame", addDosing = TRUE))
-      expect_false(is.finite(.s$sim[4]), info = .evid)
-      expect_true(all(is.finite(.s$sim[.s$evid == 0])), info = .evid)
+      expect_false(is.finite(.s$sim[4]), info = paste("evid", .evid))
+      expect_true(all(is.finite(.s$sim[.s$evid == 0])), info = paste("evid", .evid))
     }
+  })
+
+  test_that("ar(): a first observation at a negative time has a finite residual", {
+    .ev <- data.frame(id = 1, time = -3000 + 0:2, evid = 0, amt = 0)
+    .s <- rxWithSeed(1, suppressWarnings(rxSolve(rxode2(.arOne), .ev, returnType = "data.frame")))
+    expect_equal(.s$rx.arPhi.cp, c(0, 0.7, 0.7))
+    expect_true(all(is.finite(.s$sim)))
   })
 })
