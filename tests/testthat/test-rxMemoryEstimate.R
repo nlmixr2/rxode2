@@ -508,6 +508,24 @@ rxTest({
     # classed rate and evid columns
     expect_true(.rxMemHasModeledDose(data.frame(evid = 1, rate = rxRateDur(-1))))
     expect_true(.rxMemHasModeledDose(data.frame(evid = rxEvid(90101))))
+    # the modeled rate (9) and duration (8) flags are the only ones that count,
+    # whatever else the internal evid carries
+    for (.r in 0:9) {
+      expect_equal(
+        .rxMemHasModeledDose(data.frame(evid = c(0, 1, .r * 10000 + 101, NA))),
+        .r == 8 || .r == 9
+      )
+    }
+    # nothing to decode: no internal evid, no evid column, no numeric evid
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(0, 1, 2, 3, 4))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c(NA_real_, NA_real_))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = numeric(0))))
+    expect_false(.rxMemHasModeledDose(data.frame(time = 1:3)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = c("1", "2"))))
+    # a rate or duration column rules in only -1 and -2
+    expect_true(.rxMemHasModeledDose(data.frame(evid = 1, dur = -2)))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, 5, NA))))
+    expect_false(.rxMemHasModeledDose(data.frame(evid = 1, rate = c(0, -10))))
     # one subject shares nothing in the first simulation
     .big <- et(amt = 100, rate = -1, cmt = "central") |> et(seq(0.1, 150, by = 0.1))
     expect_equal(.gs(.big, nStud = 3L), 2 * 2 * (1501 + 1) * 8)
@@ -1083,6 +1101,7 @@ rxTest({
     .perProc <- c(
       "adjointWork",
       "adjointSsState",
+      "adjointSweep",
       "invCdfMemo",
       "gInfusionRate",
       "gomega",
@@ -1090,7 +1109,7 @@ rxTest({
       "extraDosing",
       "subjConst"
     )
-    expect_true(all(setdiff(.perProc, c("gomega", "gsigma")) %in% names(.est)))
+    expect_true(all(setdiff(.perProc, c("gomega", "gsigma", "adjointSweep")) %in% names(.est)))
     .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
     ## the records an earlier solve of the session left are held already: they
     ## are no part of a subject's cost
@@ -1107,5 +1126,17 @@ rxTest({
       expect_gt(as.numeric(.est(method = .me)$sensBlkWork), 0)
     }
     expect_null(.est(method = "dop853")$sensBlkWork)
+  })
+})
+
+rxTest({
+  test_that("the estimate counts ros4s's stepper scratch and its copy of the Jacobian, per thread", {
+    .m <- rxode2("d/dt(a) = -k*a\nd/dt(b) = k*a - k*b", calcSens = "k")
+    .s <- data.frame(id = 1L, time = 1:5, amt = c(100, 0, 0, 0, 0), evid = c(1, 0, 0, 0, 0))
+    .est <- function(method, cores = 1L) {
+      as.numeric(rxMemoryEstimate(.s, model = .m, control = rxControl(method = method, cores = cores))$ros4Work)
+    }
+    expect_gt(.est("ros4s"), .est("ros4"))
+    expect_equal(.est("ros4s", 2L), 2 * .est("ros4s"))
   })
 })
