@@ -64,11 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
-    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix)
+    # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix; one dose, since the record of a stiff
+    # subject that restarts is not kept, see the test at the end)
     stiff = list(
       txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center\nd/dt(eff) <- 2000*(center/v - eff)",
       par = function(i) c(ka = 1.5 + 0.03 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
-      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+      data = .made(function(i) data.frame(time = 0, amt = 100 + i, rate = 0, evid = 1L))
     ),
     # (a reset is one of the records the keep declines: the same gradient, solved forward)
     reset = c(
@@ -366,5 +367,31 @@ rxTest({
       expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(7L, i), 0L), rep(1L, .n))
       expect_identical(.rep$pair, .ref$pair, info = paste("infusion", .back, "before"))
     }
+  })
+  test_that("keeping on, stiff model with a second dose: a record of the plain restart is not kept", {
+    .ready()
+    # the gradient's solve restarts a stiff subject in BDF; the inner solve restarts as liblsoda does, so its steps are
+    # not the gradient's and are dropped
+    .stiff <- list(
+      txt = "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - cl/v*center\nd/dt(ce) <- 2000*(center/v - ce)",
+      par = .oral$par,
+      data = .made(function(i) data.frame(time = c(0, 12), amt = 100 + i, rate = 0, evid = 1L))
+    )
+    .S <- .setup(.stiff, 3L)
+    .n <- length(.S$ids)
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(.S$m), 202L, PACKAGE = "rxode2")$lay
+    .ref <- .grad(.S)
+    .ctl(0L, .n)
+    .ctl(1L, 0L, .lay)
+    withr::defer({
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    .inner(.S)
+    expect_identical(vapply(seq_len(.n) - 1L, function(i) .ctl(5L, i), 0L), rep(0L, .n))
+    for (.i in seq_len(.n) - 1L) {
+      .ctl(3L, .i, 1L)
+    }
+    expect_identical(.grad(.S)$grad, .ref$grad)
   })
 })

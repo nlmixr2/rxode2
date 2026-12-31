@@ -823,7 +823,7 @@
       }
       .g <- "rx__gdlyJTMP__"
       .dj <- symengine::D(
-        symengine::S(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
+        .rxSEparse(.rxSensNameSE(deparse1(.rxSEresLang(.substDelay(.full, .dc, as.name(.g)))))),
         symengine::S(.g)
       )
       .djTxt <- gsub(.g, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
@@ -1045,7 +1045,7 @@
   if (!is.na(.v)) {
     return(.v)
   }
-  .s <- tryCatch(as.character(symengine::S(txt)), error = function(e) NA_character_)
+  .s <- tryCatch(as.character(.rxSEparse(txt)), error = function(e) NA_character_)
   suppressWarnings(as.numeric(.s))
 }
 

@@ -5837,7 +5837,9 @@ extern "C" void handleSSinf8(int *neq,
       } else {
         // Assumes that this is at least one half life.
         double a2 = yp[ind->cmt];
-        infStep = max2(infStep,M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1))));
+        double step = M_LN2/(*rateOn/(a1+a2) + 2*(a1-a2)/((a1+a2)*(*xout-t1)));
+        // with a rate of 0 (f() = 0) the level may say nothing: 0/0 or 1/0
+        if (R_FINITE(step)) infStep = max2(infStep, step);
       }
     }
     *xp2=*xout;
@@ -6285,7 +6287,9 @@ struct esSS2Lag {
   const double *rate0;  // the infusion rates (all neq) at the record, with its own infusion
   double own;  // the record's own infusion rate in cmt
   const std::vector<double> *ownS;  // and its d(rate)/dp, empty for none
-  std::vector<double> dLag;
+  // the lag tables: dlag (ns x np); of the second-order rows, when there are any, d2lag (ns x np x np2) and dlag of the
+  // calcSens2 parameters (ns x np2)
+  std::vector<double> dLag, d2Lag, dLagQ;
 };
 
 // The right-hand side at state j (all neq rows when full, else the physical ones); the state before the record takes
@@ -6339,27 +6343,28 @@ static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<dou
   return 1;
 }
 
-// The lag tables of the second-order rows: d2lag (ns x np x np2) and dlag of the calcSens2 parameters (ns x np2);
-// 1 when a calcSens2 parameter moves the record
-static inline int esSS2LagTables2(esSS2Lag &s, std::vector<double> &d2Lag, std::vector<double> &dLagQ) {
+// Fills the lag tables; whether the lag moves the record
+static inline int esSS2LagTables(esSS2Lag &s) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  rxMemAssign(fixed, d2Lag, (size_t)ns * np * np2, 0.0);
-  rxMemAssign(fixed, dLagQ, (size_t)ns * np2, 0.0);
-  rxEsLag(d2LagEs, s.id, s.t, s.y[2], d2Lag.data());
-  if (dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], dLagQ.data());
-  for (int q = 0; q < np2; ++q) {
-    if (dLagQ[s.cmt * np2 + q] != 0.0) return 1;
-  }
-  return 0;
+  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) np2 = 0;
+  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
+  rxMemAssign(fixed, s.d2Lag, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, s.dLagQ, (size_t)ns * np2, 0.0);
+  rxEsLag(dLagEs, s.id, s.t, s.y[2], s.dLag.data());
+  if (np2 > 0) rxEsLag(d2LagEs, s.id, s.t, s.y[2], s.d2Lag.data());
+  if (np2 > 0 && dLagQEs != NULL) rxEsLag(dLagQEs, s.id, s.t, s.y[2], s.dLagQ.data());
+  return _esLagMoves(s.dLag.data() + s.cmt * np, np, s.dLagQ.data() + s.cmt * np2,
+                     s.d2Lag.data() + s.cmt * np * np2, np2);
 }
 
 // The second-order rows: d/dq of dlag_p*D, with D's sensitivity rows (R, all neq rows) for dD/dq and dD/dp, d2lag_pq*D
 // and the moving-time part dlag_p*dlag_q*T
 static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  if (np2 <= 0 || d2LagEs == NULL || _esNeed2(ns, np, np2) > s.neq) return;
-  std::vector<double> d2Lag, dLagQ, R, T, f[3];
-  bool anyQ = esSS2LagTables2(s, d2Lag, dLagQ);
+  if (s.d2Lag.empty()) return;
+  std::vector<double> R, T, f[3];
+  const double *dLagQ = s.dLagQ.data() + s.cmt * np2;
+  bool anyQ = std::any_of(dLagQ, dLagQ + np2, [](double v) { return v != 0.0; });
   if (!esSS2LagD(s, true, f, R)) return;
   if (!anyQ) {
     rxMemAssign(fixed, T, ns, 0.0);
@@ -6371,7 +6376,7 @@ static inline void esSS2LagFix2(esSS2Lag &s, const std::vector<double> &D) {
   for (int p = 0; p < np; ++p) {
     double dlp = s.dLag[s.cmt * np + p];
     for (int q = 0; q < np2; ++q) {
-      double d2 = d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[s.cmt * np2 + q];
+      double d2 = s.d2Lag[s.cmt * (np * np2) + p * np2 + q], dlq = dLagQ[q];
       int qp = _esQToP(G, ns, np, np2, q);
       for (int k = 0; k < ns; ++k) {
         double v = d2 * D[k] + dlq * R[ns + p * ns + k] + dlp * dlq * T[k];
@@ -6390,12 +6395,8 @@ static inline void esSS2LagFix(rx_solving_options_ind *ind, int id, int cmt, int
                                const std::vector<double> &ownS) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dLagEs == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return;
-  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}};
-  rxMemAssign(fixed, s.dLag, (size_t)ns * np, 0.0);
-  rxEsLag(dLagEs, id, t, yp, s.dLag.data());
-  if (std::all_of(s.dLag.begin() + cmt * np, s.dLag.begin() + (cmt + 1) * np, [](double v) { return v == 0.0; })) {
-    return;
-  }
+  esSS2Lag s = {ind, id, cmt, neq0, t, {yPre, ySs, yp}, rate0, own, &ownS, {}, {}, {}};
+  if (!esSS2LagTables(s)) return;
   std::vector<double> D, f[3];
   if (!esSS2LagD(s, false, f, D)) return;
   esSS2LagFix2(s, D);  // reads the first-order rows before they change
@@ -6592,9 +6593,10 @@ struct ssMovingInf {
 };
 
 // whether the dose of raw record rec is a modeled dur() of 0, whose stop is dose
-// offIxds: handle_evid() gave it as a bolus
+// offIxds: handle_evid() gave it as a bolus (not one with f() = 0)
 static inline bool ssZeroDur(rx_solving_options_ind *ind, int rec, int offIxds) {
-  if (offIxds < 1 || offIxds >= ind->ndoses || getDose(ind, ind->idose[offIxds]) != 0.0) return false;
+  if (offIxds < 1 || offIxds >= ind->ndoses || getDose(ind, ind->idose[offIxds]) != 0.0 ||
+      _esZeroWin(getDose(ind, ind->idose[offIxds]))) return false;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, rec), &wh, &cmt, &wh100, &whI, &wh0);
   return whI == EVIDF_MODEL_DUR_ON && isEvidModeledDurationStop(getEvid(ind, ind->idose[offIxds]));
@@ -6640,9 +6642,9 @@ void handleSS(int *neq,
   if (isModeled &&
       ind->whI == EVIDF_MODEL_DUR_ON &&
       offIxds < ind->ndoses &&
-      getDoseNumber(ind, offIxds) == 0.0
+      getDoseNumber(ind, offIxds) == 0.0 && !_esZeroWin(getDoseNumber(ind, offIxds))
       ) {
-    // This is a modeled duration dose with duration = 0.
+    // This is a modeled duration dose with duration = 0 (not one with f() = 0).
     // Handle like a bolus dose.
     isModeled = false;
     ind->whI = EVIDF_NORMAL;
@@ -6834,7 +6836,7 @@ void handleSS(int *neq,
           int e = getModeledInfusionStop(ind, ind->idose[curRec], sCmt, sWhI);
           if (e >= 0 && e < ind->ndoses &&
               getEvid(ind, ind->idose[e]) == evidOff &&
-              getDoseNumber(ind, e) < 0.0 && getIiNumber(ind, e) == 0.0) {
+              copysign(1.0, getDoseNumber(ind, e)) < 0.0 && getIiNumber(ind, e) == 0.0) {
             infEixds = e;
             ignoreDoses[nIgnoredDoses++] = infEixds;
           }
@@ -6969,8 +6971,10 @@ void handleSS(int *neq,
     esSSLagScope esLagT(ind, extraN0);
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
-      // a fixed duration with f() = 0 still pushes infusion windows (rxode2#2355)
-      double evRate = (rateOn == 0.0 && ind->whI == EVIDF_INF_DUR) ? 1.0 : rateOn;
+      // a fixed or modeled duration with f() = 0 still pushes infusion windows (rxode2#2355)
+      bool zeroWin = rateOn == 0.0 &&
+        (ind->whI == EVIDF_INF_DUR || (ind->whI == EVIDF_MODEL_DUR_ON && dur > 0.0));
+      double evRate = zeroWin ? 1.0 : rateOn;
       regEvid = getEvidClassic(ind->cmt+1, evRate, evRate, 0.0, 0.0, 1, 0);
       extraEvid = regEvid - EVID0_REGULAR + EVID0_RATEADJ;
     } else {
