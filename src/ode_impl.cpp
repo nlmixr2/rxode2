@@ -1174,11 +1174,27 @@ OdeRosenbrock::~OdeRosenbrock () {
 
 void OdeRosenbrock::prep_jac (double **Jac, unsigned long n, double dt, int *p) {
     unsigned long i, j;
+    if (rosBlk_ != NULL) n = rosBlk_->n;
     for (i=0; i<n; i++) {
         for (j=0; j<n; j++) Jac[i][j] = -Jac[i][j]*gam*dt;
         Jac[i][i] += 1.0;
     }
     ode_crout_LU(Jac, n, p);
+}
+
+void OdeRosenbrock::solve_stage (double **LU, int *p, double *b, int n, double dt, double *out) {
+    if (rosBlk_ == NULL) {
+        ode_solve_LU(LU, p, b, n, out);
+        return;
+    }
+    const int m = rosBlk_->n;
+    std::vector<double> &w = rosBlk_->stage;
+    rxMemResize(sensBlkWork, w, m);
+    std::copy(b, b + n, out);
+    rosBlk_->solve(out, gam*dt, [&](double *v) {
+        std::copy(v, v + m, w.begin());
+        ode_solve_LU(LU, p, w.data(), m, v);
+    });
 }
 
 // -- OdeGRK4A -----------------------------------------------------------------
@@ -1222,14 +1238,14 @@ void OdeGRK4A::step_ (double dt) {
     if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
     else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gs1*dt*dt*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[0]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp21*k_[0][i];
     set_ode_eval_time(t0 + c2*dt);
     ode_fun_(soltemp_, k_[1]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + g21*k_[0][i] + gs2*dt*dt*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[1]);
     for (i=0; i<neq_; i++) k_[1][i] -= g21*k_[0][i];
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp31*k_[0][i] + alp32*k_[1][i];
@@ -1237,7 +1253,7 @@ void OdeGRK4A::step_ (double dt) {
     ode_fun_(soltemp_, k_[2]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + g31*k_[0][i] + g32*k_[1][i] + gs3*dt*dt*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[2]);
     for (i=0; i<neq_; i++) k_[2][i] -= g31*k_[0][i] + g32*k_[1][i];
 
     // Stage 4 uses the same soltemp as stage 3 (GRK4A property)
@@ -1246,7 +1262,7 @@ void OdeGRK4A::step_ (double dt) {
     ode_fun_(soltemp_, k_[3]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i] + gs4*dt*dt*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[3]);
     for (i=0; i<neq_; i++) k_[3][i] -= g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
 
     for (i=0; i<neq_; i++) {
@@ -1308,13 +1324,25 @@ void OdeNewton::err (double *errx, double *errf) {
 
 void OdeNewton::JLU (double *x) {
     J_Newton(x, J_);
-    ode_crout_LU(J_, n_, p_);
+    ode_crout_LU(J_, blk_ != NULL ? blk_->n*nkBlk_ : n_, p_);
     nJLU_++;
 }
 
 void OdeNewton::solve_LU_(double **LU, int *p, double *b, int n, double *out) {
-    ode_solve_LU(LU, p, b, n, out);
     n_solve_LU_++;
+    if (blk_ == NULL) {
+        ode_solve_LU(LU, p, b, n, out);
+        return;
+    }
+    const int m = blk_->n*nkBlk_;
+    std::vector<double> &vw = blk_->stage;
+    rxMemResize(sensBlkWork, vw, 2*m);
+    double *w = &vw[m];
+    std::copy(b, b + n, out);
+    blk_->solveStages(out, nkBlk_, vw.data(), [&](double *v) {
+        std::copy(v, v + m, w);
+        ode_solve_LU(LU, p, w, m, v);
+    });
 }
 
 int OdeNewton::check_integrity (double *x) {
@@ -1431,42 +1459,42 @@ void OdeROW6A::step_ (double dt) {
     else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     const double dt2 = dt*dt;
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gsum_[0]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[0]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a21*k_[0][i];
     set_ode_eval_time(t0 + dt*alpha_[1]);
     ode_fun_(soltemp_, k_[1]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + c21*k_[0][i] + gsum_[1]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[1]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a31*k_[0][i] + a32*k_[1][i];
     set_ode_eval_time(t0 + dt*alpha_[2]);
     ode_fun_(soltemp_, k_[2]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + c31*k_[0][i] + c32*k_[1][i] + gsum_[2]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[2]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a41*k_[0][i] + a42*k_[1][i] + a43*k_[2][i];
     set_ode_eval_time(t0 + dt*alpha_[3]);
     ode_fun_(soltemp_, k_[3]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + c41*k_[0][i] + c42*k_[1][i] + c43*k_[2][i] + gsum_[3]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[3]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a51*k_[0][i] + a52*k_[1][i] + a53*k_[2][i] + a54*k_[3][i];
     set_ode_eval_time(t0 + dt*alpha_[4]);
     ode_fun_(soltemp_, k_[4]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[4][i] + c51*k_[0][i] + c52*k_[1][i] + c53*k_[2][i] + c54*k_[3][i] + gsum_[4]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[4]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[4]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a61*k_[0][i] + a62*k_[1][i] + a63*k_[2][i] + a64*k_[3][i] + a65*k_[4][i];
     set_ode_eval_time(t0 + dt*alpha_[5]);
     ode_fun_(soltemp_, k_[5]);
     clear_ode_eval_time();
     for (i=0; i<neq_; i++) rhs_[i] = dt*k_[5][i] + c61*k_[0][i] + c62*k_[1][i] + c63*k_[2][i] + c64*k_[3][i] + c65*k_[4][i] + gsum_[5]*dt2*dT_[i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[5]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[5]);
 
     for (i=0; i<neq_; i++)
         sol_[i] = sol_[i] + (m1*k_[0][i] + m2*k_[1][i] + m3*k_[2][i] + m4*k_[3][i] + m5*k_[4][i] + m6*k_[5][i]);
@@ -1538,7 +1566,7 @@ void OdeRODAS5P::step_ (double dt) {
         1.8046452872882734, 2.325825639765069
     };
     for (i=0; i<neq_; i++) rhs_[i] = gam*dt*(k_[0][i] + dt*d[0]*dT_[i]);
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
+    solve_stage(Jac_, p_, rhs_, neq_, dt, k_[0]);
 
     int ia = 0;
     for (int s = 1; s < 8; s++) {
@@ -1556,7 +1584,7 @@ void OdeRODAS5P::step_ (double dt) {
             rhs_[i] = gam*(dt*k_[s][i] + a);
             if (s < 5) rhs_[i] += gam*dt*dt*d[s]*dT_[i];
         }
-        ode_solve_LU(Jac_, p_, rhs_, neq_, k_[s]);
+        solve_stage(Jac_, p_, rhs_, neq_, dt, k_[s]);
         ia += s;
     }
 
@@ -1583,6 +1611,7 @@ void NewtonBackwardEuler::f_Newton (double *x, double *y) {
 void NewtonBackwardEuler::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     double dt = *dt_;
     if ( get_modified() ) {
         set_jac_time(integrator_->get_t());
@@ -1595,8 +1624,8 @@ void NewtonBackwardEuler::J_Newton (double *x, double **J) {
         jac(soltemp_, Jac_);
         clear_jac_time();
     }
-    for (i=0; i<neq_; i++) {
-        for (j=0; j<neq_; j++) J[i][j] = -dt*Jac_[i][j];
+    for (i=0; i<nj; i++) {
+        for (j=0; j<nj; j++) J[i][j] = -dt*Jac_[i][j];
         J[i][i] += 1.0;
     }
 }
@@ -1642,6 +1671,7 @@ void NewtonGauss6::f_Newton (double *x, double *y) {
 void NewtonGauss6::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     int m, n;
     double dt = *dt_;
     if ( get_modified() ) {
@@ -1659,11 +1689,11 @@ void NewtonGauss6::J_Newton (double *x, double **J) {
             jac(soltemp_, Jac_);
             clear_jac_time();
         }
-        for (i=0; i<neq_; i++) {
-            for (j=0; j<neq_; j++)
+        for (i=0; i<nj; i++) {
+            for (j=0; j<nj; j++)
                 for (m=0; m<nk_; m++)
-                    J[i+n*neq_][j+m*neq_] = -dt*a[n][m]*Jac_[i][j];
-            J[i+n*neq_][i+n*neq_] += 1.0;
+                    J[i+n*nj][j+m*nj] = -dt*a[n][m]*Jac_[i][j];
+            J[i+n*nj][i+n*nj] += 1.0;
         }
     }
 }
@@ -1721,6 +1751,7 @@ void NewtonLobattoIIIC6::f_Newton (double *x, double *y) {
 void NewtonLobattoIIIC6::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     int m, n;
     double dt = *dt_;
     if ( get_modified() ) {
@@ -1738,11 +1769,11 @@ void NewtonLobattoIIIC6::J_Newton (double *x, double **J) {
             jac(soltemp_, Jac_);
             clear_jac_time();
         }
-        for (i=0; i<neq_; i++) {
-            for (j=0; j<neq_; j++)
+        for (i=0; i<nj; i++) {
+            for (j=0; j<nj; j++)
                 for (m=0; m<nk_; m++)
-                    J[i+n*neq_][j+m*neq_] = -dt*a[n][m]*Jac_[i][j];
-            J[i+n*neq_][i+n*neq_] += 1.0;
+                    J[i+n*nj][j+m*nj] = -dt*a[n][m]*Jac_[i][j];
+            J[i+n*nj][i+n*nj] += 1.0;
         }
     }
 }
@@ -1801,6 +1832,7 @@ void NewtonRadauIIA5::f_Newton (double *x, double *y) {
 void NewtonRadauIIA5::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     int m, n;
     double dt = *dt_;
     if ( get_modified() ) {
@@ -1818,11 +1850,11 @@ void NewtonRadauIIA5::J_Newton (double *x, double **J) {
             jac(soltemp_, Jac_);
             clear_jac_time();
         }
-        for (i=0; i<neq_; i++) {
-            for (j=0; j<neq_; j++)
+        for (i=0; i<nj; i++) {
+            for (j=0; j<nj; j++)
                 for (m=0; m<nk_; m++)
-                    J[i+n*neq_][j+m*neq_] = -dt*a[n][m]*Jac_[i][j];
-            J[i+n*neq_][i+n*neq_] += 1.0;
+                    J[i+n*nj][j+m*nj] = -dt*a[n][m]*Jac_[i][j];
+            J[i+n*nj][i+n*nj] += 1.0;
         }
     }
 }
@@ -1880,6 +1912,7 @@ void NewtonGeng5::f_Newton (double *x, double *y) {
 void NewtonGeng5::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     int m, n;
     double dt = *dt_;
     if ( get_modified() ) {
@@ -1897,11 +1930,11 @@ void NewtonGeng5::J_Newton (double *x, double **J) {
             jac(soltemp_, Jac_);
             clear_jac_time();
         }
-        for (i=0; i<neq_; i++) {
-            for (j=0; j<neq_; j++)
+        for (i=0; i<nj; i++) {
+            for (j=0; j<nj; j++)
                 for (m=0; m<nk_; m++)
-                    J[i+n*neq_][j+m*neq_] = -dt*a[n][m]*Jac_[i][j];
-            J[i+n*neq_][i+n*neq_] += 1.0;
+                    J[i+n*nj][j+m*nj] = -dt*a[n][m]*Jac_[i][j];
+            J[i+n*nj][i+n*nj] += 1.0;
         }
     }
 }
@@ -1959,6 +1992,7 @@ void NewtonSDIRK43::f_Newton (double *x, double *y) {
 void NewtonSDIRK43::J_Newton (double *x, double **J) {
     (void)x;
     unsigned long i, j;
+    const unsigned long nj = blk_ != NULL ? (unsigned long)blk_->n : neq_;
     int m;
     double dt = *dt_;
     if ( !get_modified() ) {
@@ -1972,8 +2006,8 @@ void NewtonSDIRK43::J_Newton (double *x, double **J) {
         jac(soltemp_, Jac_);
         clear_jac_time();
     }
-    for (i=0; i<neq_; i++) {
-        for (j=0; j<neq_; j++) J[i][j] = -dt*gam*Jac_[i][j];
+    for (i=0; i<nj; i++) {
+        for (j=0; j<nj; j++) J[i][j] = -dt*gam*Jac_[i][j];
         J[i][i] += 1.0;
     }
 }
