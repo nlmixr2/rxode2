@@ -1956,6 +1956,18 @@ static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector
   return true;
 }
 
+// How the covariates of vary change course at times[j]: the strongest of
+// rxCovTurns()
+static inline int rxCovTurn(const std::vector<double> &times, size_t j, const std::vector<int> &vary,
+                            rx_solve *rx, rx_solving_options_ind *ind,
+                            std::vector<std::pair<size_t, double> > &last) {
+  int turn = 0;
+  for (size_t v = 0; v < vary.size() && turn < 2; ++v) {
+    turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind, last[v]));
+  }
+  return turn;
+}
+
 // Whether a linear or spline covariate changes within (t0, t1).  The solver
 // keeps its step over a kink and reads the right-hand side at the step ends
 // only, which a ramp that starts there need not change: it stops in the middle
@@ -2003,10 +2015,7 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> 
   ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
   std::vector<std::pair<size_t, double> > last(vary.size());
   for (size_t j = 0; j < times.size(); ++j) {
-    int turn = 0;
-    for (size_t v = 0; v < vary.size() && turn < 2; ++v) {
-      turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind, last[v]));
-    }
+    const int turn = rxCovTurn(times, j, vary, rx, ind, last);
     if (!turn) continue;
     jumps.push_back(times[j]);
     how.push_back((char)turn);
