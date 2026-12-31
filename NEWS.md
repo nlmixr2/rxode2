@@ -35,6 +35,15 @@
 
 ## New features
 
+- `rxSolve()` warns once when a supplied value and an assignment of the same
+  variable do not both count.  In `if (WT > 70) WT <- 70`, or when `WT` is
+  assigned twice, `WT` keeps its value from record to record, like the maximum
+  in `if (cp > peak) peak <- cp`, so a `WT` in the data, `params`, `iCov` or
+  `omega`, or the assignment, was ignored without a message (#3212).  A
+  sensitivity, Jacobian or adjoint model could also apply `WT <- WT/70` twice
+  (#3210).  Assign to a new variable instead.  No result changes;
+  `rxModelVars()$readFirst` lists these variables.
+
 - `rxSolve()` keeps the translation of an event table and reuses it when the
   table, the model and the flags of the translation repeat, instead of
   translating on every call.  A repeated solve of the same table is a few
@@ -100,6 +109,10 @@
 - `rxOptExpr()`: a model with a number of 15 significant digits that ends in 1 or 9 (`0.892198252055701`, common after a
   constant such as `(WT/70)^0.75` is folded) is optimized by the C pass; it fell back to the much slower R pass.  The
   optimized text is unchanged.
+- `rxode2EventSensThreadShape()` (C): one thread solves under its own event-sensitivity shape (saved with
+  `rxode2EventSensShapeSave()`) while the other threads keep the installed one, so a package can solve two models with
+  different dose-event sensitivities inside one parallel loop.  The shape carries its model's analytic Jacobian, so
+  `matExp()`/`indLin()` dose-event jumps no longer read the Jacobian of whichever model was loaded last.
 - The liblsoda adjoint keeps its steps in the step record that is meant for every solver, and a solve that keeps its
   record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
   fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
@@ -818,6 +831,18 @@
   constant in each subject ("parameter(s) are required for solving"), or, when the parameters also held one,
   used that value instead of the data's (nlmixr2est#2647).
 
+- `ssMethod = "anderson"` now reaches the steady state of higher-order sensitivity states of a slowly
+  eliminated compartment: the orders are accelerated in turn instead of all at once, where round-off decided
+  whether it gave up (with the "did not converge within 'maxSS' doses" warning).
+
+- The size of the chunks of an automatically chunked solve no longer counts the kept adjoint step records
+  (`adjointKeep` of `rxMemoryEstimate()`) against the free RAM: they are held already.  A session that had
+  solved with an adjoint method could cut a later solve with such a model into chunks of one subject.
+
+- Changing a column of an event table with many subjects (for example `ev$occ <- ...`), `ev[i, ]` and
+  expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
+  allocated about 10 GB of temporary memory, and in a long R session could end in
+  "Cannot allocate memory" at the next process start.
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
@@ -848,6 +873,32 @@
   with a negative `cmt`), and its sensitivity compartments, until it is turned on again, as the other
   solvers do.  Before, the compartment kept evolving, and a non-zero amount held in it kept
   moving into other compartments, which made the solution wrong.
+
+- With more than one core, subjects made with `et(ev, id = 1:n)` (and the simulations `nSub` / `nStud` make of
+  one subject) no longer overwrite each other's infusion stops of a modeled `rate()` / `dur()`, which gave wrong
+  concentrations that differed from run to run (#3059).
+- Simulations with `nStud` / `nSub` of an event table with several such groups and a model with `alag()`, `f()`,
+  `rate()` or `dur()` no longer give errors or `NA`: with a modeled `rate()` / `dur()` each simulation copies each
+  subject's own records, and otherwise the simulations read the records without copies.
+- With more than one simulation, each simulation's rows now have their own `time`, `evid`, `amt` and covariate
+  values.  Those of the first simulation were repeated whenever every simulation had the same number of rows,
+  which put values at the wrong time with `mtime()`, or with `alag()` or a modeled `rate()` / `dur()` under
+  `addDosing` (#3067).
+- `addDosing` output of a solve with a reset pushed by `reset()` / `evid_()` no longer shows another dose's `amt` on
+  the reset row, or shifts the amounts of the later doses.
+- `rxRestoreState_()` / `rxLoadState()` refuse a saved state of several simulations with a message.
+- `rxSolve(addDosing = TRUE)` no longer drops the row of a dose (or shows another dose's `amt`, `ii` or `rate`) when a
+  modeled `dur()`/`rate()` infusion stops after a later dose starts (#3064).
+- A variable read by `lag()` keeps its definition when its name is one symengine reserves (`E`, `I`, `e`, `Catalan`,
+  `EulerGamma`, `GoldenRatio`); the fit stopped with "parameter(s) are required" (#3069).
+
+- A model variable named like a dose history value (`tad`, `dosenum`, `podo`, ...) is read as that variable in the
+  sensitivity model.  A `tad` variable was silently replaced by the time after dose; the others stopped the load.
+
+- `rxode2(model, calcSens = )`, `calcJac = ` and `calcSens = FALSE` keep the model's `locf()`, `linear()`, `nocb()`,
+  `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
+  the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
+  `pchip()`; they keep those too.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
@@ -1745,6 +1796,14 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
+  infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
+  steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
+  `rate()` or `dur()`, were 0 for the parameters of those modifiers; they now
+  match finite differences (#2884).
+- Third-order event sensitivities of a modeled `rate()` or `dur()` that reads a
+  state no longer miss the effect of an `alag()` whose first and second
+  derivatives are both 0 (for example `0.5 + tl^3` at `tl = 0`).
 - The event sensitivities of a modeled `rate()` or `dur()` that reads a state
   now read the state and its sensitivities at the infusion's stop where its
   start read them.  Before, the stop removed a different forcing than the start

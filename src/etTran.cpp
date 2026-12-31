@@ -2092,6 +2092,50 @@ static inline void etTransModeledCheckWarn1(const std::string& w) {
   warningR(w, Named("call.") = false);
 }
 
+// The variables of modelVars$readFirst that the columns `names` supply.  A column
+// that is a covariate supplies that parameter; one that etTrans() reads itself
+// (`own`) supplies nothing; any other one is matched as a covariate is: as
+// written, lower case or upper case.  `covCol` holds column i as i for the data
+// and as -i-1 for `iCov`.
+static void rxReadFirstCols(const CharacterVector &readFirst, const CharacterVector &names, bool icov,
+                            const std::vector<int> &covCol, const std::vector<int> &covParPos,
+                            const CharacterVector &pars, const std::vector<int> &own,
+                            std::vector<std::string> &out) {
+  if (readFirst.size() == 0) return;
+  auto in = [](const CharacterVector &x, const std::string &v) {
+    return std::find(x.begin(), x.end(), v) != x.end();
+  };
+  for (int i = 0; i < names.size(); ++i) {
+    std::string name = as<std::string>(names[i]), lo = name, up = name;
+    auto cov = std::find(covCol.begin(), covCol.end(), icov ? -i - 1 : i);
+    if (cov != covCol.end()) {
+      std::string par = as<std::string>(pars[covParPos[cov - covCol.begin()]]);
+      if (in(readFirst, par)) out.push_back(par);
+      // both PEAK and peak are columns and parameters, and PEAK took both
+      else if (name != par && in(readFirst, name) && in(names, par)) out.push_back(name);
+      continue;
+    }
+    if (std::find(own.begin(), own.end(), i) != own.end()) continue;
+    std::transform(lo.begin(), lo.end(), lo.begin(), ::tolower);
+    std::transform(up.begin(), up.end(), up.begin(), ::toupper);
+    for (const std::string &v : {name, lo, up}) {
+      if (!in(readFirst, v) || in(pars, v)) continue;
+      out.push_back(v);
+      break;
+    }
+  }
+}
+
+// modelVars$readFirst; none for a model compiled before it existed
+CharacterVector rxReadFirstGet(List mv) {
+  if (!mv.containsElementNamed("readFirst")) return CharacterVector(0);
+  return as<CharacterVector>(mv["readFirst"]);
+}
+
+static inline void rxReadFirstKeep(CharacterVector &cls, const std::vector<std::string> &supplied) {
+  if (!supplied.empty()) cls.attr("readFirst") = supplied;
+}
+
 static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
                                            const IntegerVector& stateProp) {
   const char *off = _("use 'checkModeledRateDur=FALSE' to silence this");
@@ -4523,6 +4567,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (!_ini0) Rf_warningcall(R_NilValue, "%s", idWarn.c_str());
   }
+  CharacterVector readFirst = rxReadFirstGet(mv);
+  std::vector<std::string> readFirstIn;
+  rxReadFirstCols(readFirst, dName, false, covCol, covParPos, pars,
+                  {idCol, evidCol, timeCol, amtCol, cmtCol, dvCol, ssCol, rateCol, durCol, addlCol,
+                   iiCol, mdvCol, dvidCol, censCol, limitCol, methodCol}, readFirstIn);
+  rxReadFirstCols(readFirst, diName, true, covCol, covParPos, pars, {idIcovCol}, readFirstIn);
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
   if (!obsAmtDoseRows.empty()) {
@@ -5457,6 +5507,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
+  // for the warning of .rxReadFirstWarn(), which a solve gives once
+  rxReadFirstKeep(cls, readFirstIn);
   tmp = lstF[0];
   if (redoId){
     Rf_setAttrib(tmp, R_ClassSymbol, wrap("factor"));

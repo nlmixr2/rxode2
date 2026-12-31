@@ -4463,7 +4463,7 @@ rxSolve.default <- function(
       }
       if (is.null(.converted)) {
         .mexpCode <- rxToIndLin(object, calcSens = .calcSens)
-        .converted <- rxode2(.mexpCode)
+        .converted <- .rxReadFirstSet(rxode2(.mexpCode), object)
         if (.useCache && is.environment(.modelEnv)) {
           assign(".rxIndLinModel", .converted, envir = .modelEnv)
         }

@@ -295,6 +295,81 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     if (.hasF) 2L else 1L
   }
 }
+#' Whether event data have a modeled `rate()`/`dur()` dose
+#'
+#' Mirrors `rxModeledDoseRecords()` in `src/rxData.cpp` for data not yet
+#' translated: a -1/-2 in `rate` or `dur`, or a classic evid with the modeled
+#' rate (9) or duration (8) flag.
+#'
+#' @param dat Event data with an `evid` column.
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.rxMemHasModeledDose <- function(dat) {
+  if (is.rxEt(dat)) {
+    # a large event table is an empty shell: its records are in the groups
+    for (.g in .etGetGroups(.rxEtEnv(dat))) {
+      if (.rxMemHasModeledDose(as.data.frame(.g$data))) {
+        return(TRUE)
+      }
+    }
+    return(FALSE)
+  }
+  for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
+    # unclass(): an rxRateDur or rxEvid column matches as text
+    if (any(unclass(dat[[.col]]) %in% c(-1, -2))) {
+      return(TRUE)
+    }
+  }
+  .evid <- unclass(dat[["evid"]])
+  is.numeric(.evid) &&
+    any(.evid >= 100 & (.evid %/% 10000) %% 10 %in% c(8, 9), na.rm = TRUE)
+}
+
+#' Whether a model splits a bolus into a modeled infusion
+#'
+#' @param model Model given to `rxMemoryEstimate()`, or `NULL`.
+#' @return `TRUE` with `splitInfusionBolus()` or `splitBolusInfusion()`
+#' @noRd
+.rxMemSplitsModeled <- function(model) {
+  if (is.null(model)) {
+    return(FALSE)
+  }
+  .mv <- rxModelVars(model)
+  any(c(.mv[["splitInfusionBolus"]], .mv[["splitBolusInfusion"]]) > 0)
+}
+
+#' Own dose and time records a solve allocates
+#'
+#' Mirrors `rxOwnRecordsAlloc()` in `src/rxData.cpp`: only data with a modeled
+#' `rate()`/`dur()` dose get them, one block per simulation after the first and
+#' one for the first when its subjects share records (`et(id=)` groups, or
+#' `nSub` copies).
+#'
+#' @param dat Data given to `rxMemoryEstimate()`.
+#' @param indOwnAlloc 1 when every individual has its own arrays anyway.
+#' @param nsim Number of simulations.
+#' @param nSubCopies Whether `rxControl(nSub=)` copies the subjects.
+#' @param blockN Records of one simulation plus a guard slot per subject.
+#' @param splitModeled Whether the model turns boluses into modeled infusions.
+#' @return Number of records; -1 when `dat` does not show the doses (an
+#'   `rxMemSummary()`), for `nsim - 1` blocks.
+#' @noRd
+#' @author Matthew L. Fidler
+.rxMemOwnRecords <- function(dat, indOwnAlloc, nsim, nSubCopies, blockN, splitModeled = FALSE) {
+  if (indOwnAlloc) {
+    return(0)
+  }
+  if (.isRxMemSummary(dat)) {
+    return(-1)
+  }
+  if (!splitModeled && !.rxMemHasModeledDose(dat)) {
+    return(0)
+  }
+  .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
+    (is.rxEt(dat) && any(lengths(lapply(.etGroups(.rxEtEnv(dat)), `[[`, "ids")) > 1L))
+  (nsim - 1 + (.grouped || nSubCopies)) * blockN
+}
+
 #' Extract memory-relevant options from an rxControl object
 #'
 #' @param ctrl An \code{rxControl} object.
@@ -770,6 +845,18 @@ rxMemoryEstimate <- function(
 
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
+  .own <- .rxMemOwnRecords(
+    dat,
+    indOwnAlloc,
+    nsim,
+    !is.null(.ci) && .ci$nSub > 1L,
+    # the solve layout holds a group once: every subject's records, and those rxSolve() adds
+    .nallTotal + .nsubPerSim * (1 + max(0, .solveMaxAllTimes - max(0, .maxAllTimes))),
+    .rxMemSplitsModeled(model)
+  )
+  if (.own >= 0) {
+    .sizes[["gall_timesS"]] <- 2 * .own * 8
+  }
   # an adjoint expansion's backward-work arena, one slice per thread
   # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
   # (method 0: the layout alone, whichever one-step method the solve then registers its companion for)
@@ -931,12 +1018,14 @@ rxMemoryEstimate <- function(
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
-    "adjointKeep",
     "adjointSweep",
     # per solve
     "gomega",
     "gsigma"
   )
+  # bytes this process holds already (the kept adjoint records) are out of the
+  # free RAM: no part of a subject's cost, and not to be taken off it again
+  .heldNames <- "adjointKeep"
   # a chunk is cut by subject id and solves every study of its ids, so the
   # cost of one chunk subject is every study's copy of it
   .nStud <- if (is.null(control$nStud) || is.na(control$nStud)) 1L else max(1L, as.integer(control$nStud))
@@ -945,7 +1034,8 @@ rxMemoryEstimate <- function(
   # subjects that fit beside the fixed buffers of an estimate
   .fit <- function(.e) {
     .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
-    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1, .e$effectiveSubs / .nStud)
+    .held <- sum(vapply(.e[intersect(names(.e), .heldNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed - .held) / max(1, .e$effectiveSubs / .nStud)
     .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
     if (.memPerSub <= 0 || .avail <= 0) {
       return(0)
