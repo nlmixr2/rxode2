@@ -86,6 +86,23 @@ rxTest({
     expect_error(
       suppressWarnings(.solve(.m, .p, .plain, addlKeepsCov = TRUE, covsInterpolation = "linear"))
     )
+    # a dose that restarts a smooth dose clock where the covariate steps, with and without a switch in the model
+    .rest <- .plain[c(1, 3, 4, 5, 8), ]
+    .rest$time <- c(0, 1.33, 1.6, 2.7, 3.1)
+    .rest$evid <- c(1, 0, 1, 0, 0)
+    .rest$amt <- c(100, 0, 20, 0, 0)
+    .rest$wt <- c(60, 80, 60, 80, 50)
+    .rest$cmt <- c("a", "a", "b", "a", "a")
+    for (.sw in c("", "+0.5*(tad(a)>1.5)")) {
+      .two <- paste0(
+        "d/dt(a) <- -exp(lk)*(wt/70)*a*(1+0.1*exp(-tad0())",
+        .sw,
+        ")\nd/dt(b) <- -0.1*b\nalag(a) <- exp(ll)\nalag(b) <- exp(ll)\n"
+      )
+      for (.cv in c("locf", "nocb", "midpoint")) {
+        .check(.two, c(lk = -1.2, ll = -0.7), .rest, "a", 2L, addlKeepsCov = TRUE, covsInterpolation = .cv)
+      }
+    }
     # a covariate that only alag() reads has no such switch
     .check(
       "d/dt(a) <- -exp(lk)*a\nalag(a) <- exp(ll)*(wt/70)\n",
