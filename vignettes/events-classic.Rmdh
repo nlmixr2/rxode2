@@ -44,6 +44,10 @@ compartment. To specify a dose/duration you place the dosing records
 at the time the duration starts or stops.
 
 For modeled rate/duration infusion flags the on infusion flag must be followed by an off infusion record.
+The off record only ends the infusion: it is coded with flag `01` and no `ii`, also for a steady-state dose (`90110`
+is followed by `70101`).  A steady-state flag or `ii` on the off record is ignored, with a warning when the on record
+has no steady-state flag.  Only with `addl` does the off record need an `ii`: both records then carry the same `ii`
+and `addl`, so that each repeat is turned off (for example `90110` and `70101`, both with `ii=12` and `addl=2`).
 
 These number are concatenated together to form a full RxODE event ID, as shown in the following examples:
 
