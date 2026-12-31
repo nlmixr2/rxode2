@@ -2,6 +2,11 @@
 
 ## Deprecations
 
+- The discrete adjoint of a model with ODE states beside `linCmt()` returns the
+  sensitivities of the ODE states; before it returned zeros (or garbage) without a
+  message, because the `linCmt()` compartments were counted as states of the ODE
+  system.  An ODE system that reads `linCmt()`, and (with the one-step methods) a
+  steady-state dose into a `linCmt()` compartment, stop with an error.
 - `rxSymInvCholCreate()`, `rxSymInvChol()`, `rxSymInvCholN()` and `rxBlockZeros()` (the Omega^-1 handle,
   its `rxSymInvCholEnv` class and the C entries `_rxode2_rxSymInvChol` and `_rxode2_rxSymInvCholEnvCalculate`)
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
@@ -130,6 +135,24 @@
   record for the gradient does so in that record's slots; its own store is gone.  A solve that keeps its record needs
   fewer instructions.  The test for unstable Adams steps in the backward sweep is a threshold found once per order,
   which makes the gradient of a stiff model faster.  Results are bit-identical.
+
+- The pure `linCmt()` solve can record the tape of rxode2lincmt's costate sweep and hand each solved subject to a
+  registered callback after its last record: `rxode2LinCmtAdjArm()` (pointer table entry 149, header
+  `rxode2LinCmtAdj.h`) arms it.  Nothing is armed by default and the solve is unchanged.  Needs an rxode2lincmt with
+  the sweep's entry points.  `rxode2LinCmtDoseRec()` (entry 150) gives the sweep the `f()` a bolus, replace or
+  multiply record got, the start of the infusion it stops, and whether the solve skipped it.  An armed solve takes a
+  steady state in closed form, never from the iterated doses that `ssAtol`/`ssRtol` would accept.
+  `rxode2LinCmtAdjArmThread()` (entry 154) arms it for the solves of the calling thread only.
+
+- `linCmt()` models accept records that turn the depot or central compartment off (`EVID = 2`, negative `cmt`);
+  before, this was the error "compartment cannot be turned off".  It needs an rxode2lincmt that holds the amount of
+  such a compartment (a newer one than before); with an older one such a record, the classic event ids included, gives
+  the same error, "compartment cannot be turned off" (the classic ids were solved as if the compartment stayed on).
+
+- Pointer-table slot 152, `rxode2IndIi()`, tells rxode2lincmt the dose interval of a record, and the solve tells it
+  which of `f()`, `alag()`, `rate()` and `dur()` a `linCmt()` compartment models.  With an rxode2lincmt that uses them,
+  and `rxode2LinCmtDoseRec()` (nlmixr2/rxode2#2674), `linCmtB(which1 = -16)` is the sensitivity to each of these.
+  Slot 156, `rxode2IndSolveNo()`, numbers a subject's solves, so nothing kept from one is read in the next.
 
 - Model libraries are built by calling `make` with the makefiles `R CMD SHLIB` would use, instead of through `R CMD SHLIB`
   (Unix only; same flags and the same library, one R start-up less per model, about 0.2 s).
@@ -956,6 +979,19 @@
   `midpoint()`, `spline()`, `pchip()` and `split*()` lines.  They were dropped without a message, so the model solved with
   the default covariate interpolation or with unsplit doses (#2932).  The adjoint models kept all but `spline()` and
   `pchip()`; they keep those too.
+
+- A `linCmt()` model kept none of its initial amounts, such as `central(0)`, when a lag moved the first record
+  of a subject past the start of the solve and no observation came before it.
+
+- `linCmt()` models: a replace (`evid=5`) or multiply (`evid=6`) record now
+  acts on the sensitivities the solve carries as it does on the amounts.
+  Before, `d(pred)/d(eta)` was silently wrong from such a record on, and with
+  it the EBEs and the FOCEi gradient.
+  So does a compartment switched off with `evid_()`.
+
+- `linCmt()` models without ODEs: a steady-state (`ss=1`) replace or multiply
+  record is now iterated to its steady state as in an ODE model, instead of
+  using the closed form of an added dose, which gave wrong amounts.
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).

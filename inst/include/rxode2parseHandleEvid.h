@@ -3809,6 +3809,27 @@ static inline double *_esDoseY(int id, double xout, double *yp, double *IR, int 
   return y;
 }
 
+// A replace, multiply or switch-off sets or scales a linCmt() compartment's amount,
+// so its row of the carried linCmt() sensitivities (the derivatives in the PK
+// parameters, held in the states after the amounts) takes the same factor: 0
+// for a replace or switch-off (f()'s derivative is the dose decomposition's, linCmtB()), the
+// multiplier for a multiply.
+static inline void _linCmtSensKeep(double *yp, rx_solving_options *op,
+                                   rx_solving_options_ind *ind, int cmt, double keep) {
+  if (op->numLinSens <= 0) return;
+  int c = cmt - op->linOffset;
+  if (c < 0 || c >= op->numLin) return;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int oral0 = rx->linCmtOral0, ncmt = op->numLin - oral0, width = 2*ncmt + oral0;
+  double *sens = yp + op->linOffset + op->numLin;
+  if (c < oral0) {
+    sens[width*ncmt] *= keep; // the depot only depends on ka
+    return;
+  }
+  sens += width*(c - oral0);
+  for (int k = 0; k < width; ++k) sens[k] *= keep;
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -3900,6 +3921,7 @@ static inline int handle_evid(int evid, int neq,
       }
       cancelRunningExtraInfusionStops(ind, cmt, xout);
       if (_esOn()) _esSSClearCmt(cmt);
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer
@@ -4591,6 +4613,7 @@ static inline int handle_evid(int evid, int neq,
         }
         free(_esYF);
       }
+      _linCmtSensKeep(yp, op, ind, cmt, 0.0);
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
         _esOffDose * op->inits[cmt];     //dosing before obs
       break;
@@ -4681,6 +4704,7 @@ static inline int handle_evid(int evid, int neq,
           }
           free(_esYF);
         }
+        _linCmtSensKeep(yp, op, ind, cmt, _esAlpha);
         yp[cmt] *= _esAlpha;     //dosing before obs
       }
       break;
