@@ -189,7 +189,7 @@ rxTest({
     )
   })
 
-  test_that("several ss = 1 doses each use their own regimen in the rk4s family", {
+  test_that("several ss = 1 doses each use their own regimen", {
     .obs <- c(1, 3, 4.5, 6, 8, 12, 19, 21, 24, 30)
     .scen <- list(
       diffAmt = list(
@@ -223,18 +223,7 @@ rxTest({
           et(.obs)
       )
     )
-    .check(.scen, .rk4sFamily)
-    expect_error(
-      rxSolveAdjointRk4(.txt, .scen$diffAmt$ev, params = .p, calcSens = names(.p), method = "liblsodaadj"),
-      "adjoint sensitivities do not yet support this steady-state (ss) case",
-      fixed = TRUE
-    )
-    # the advice names the real forward-sensitivity route
-    expect_error(
-      rxSolveAdjointRk4(.txt, .scen$diffAmt$ev, params = .p, calcSens = names(.p), method = "liblsodaadj"),
-      "build the model with rxode2(model, calcSens = <parameters>) and solve it with a non-adjoint method",
-      fixed = TRUE
-    )
+    .check(.scen, .all)
   })
 
   test_that("a modeled rate() ss dose after the first record uses its own regimen on the explicit fill", {
@@ -337,5 +326,31 @@ rxTest({
     ## a solve without an adjoint expansion sets up no arena
     rxSolve(rxode2(.txt), .evs$bolus, params = .p)
     expect_equal(unname(rxAdjWorkStats_()[c("perThread", "slots")]), c(0, 0))
+  })
+})
+rxTest({
+  test_that("liblsodaadj: an observation written before a steady-state dose at the last time does not have it", {
+    .txt <- "d/dt(depot) = -depot\nd/dt(central) = depot - 0.3*central\nf(central) = exp(p)"
+    .obs <- c(1, 4, 6)
+    for (.ss in 1:2) {
+      .e <- data.frame(time = c(0, .obs, 6), evid = c(1, 0, 0, 0, 1), amt = c(40, 0, 0, 0, 40))
+      .e$ii <- c(0, 0, 0, 0, 8)
+      .e$ss <- c(0, 0, 0, 0, .ss)
+      .e$cmt <- c("depot", rep("central", 4))
+      .s <- rxSolveAdjointRk4(
+        .txt,
+        .e,
+        params = c(p = 0.1),
+        calcSens = "p",
+        method = "liblsodaadj",
+        tieOrder = "data",
+        atol = 1e-12,
+        rtol = 1e-12,
+        ssAtol = 1e-12,
+        ssRtol = 1e-12
+      )
+      # the dose into central comes after every observation
+      expect_equal(.s$rx__sens_central_BY_p__, c(0, 0, 0), tolerance = 1e-8, info = paste("ss", .ss))
+    }
   })
 })
