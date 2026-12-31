@@ -6995,7 +6995,7 @@ static inline void esSSLagAdvAt(esSSLagT &s, double e, const std::vector<double>
 static inline bool esSSLagAdvC(esSSLagT &s, bool ok, double *ytr, double c, std::vector<double> &C,
                                std::vector<double> &dLag) {
   rx_solving_options_ind *ind = s.ind;
-  if (!ok || !esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
+  if (!ok || !(c > 0.0) || !esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
   int ns = s.ns, idx = ind->idx, ixds = ind->ixds;
   double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0);
   std::vector<double> y0, j, yP, yM;
@@ -7272,8 +7272,12 @@ static inline bool esSSLagInfP(esSSLagInf &q, double *ytr, double c, std::vector
                                std::vector<double> &dLag) {
   esSSLagT &s = q.s;
   rx_solving_options_ind *ind = s.ind;
-  if (!esSSLagTDLag(s, ytr, dLag) || !esSSLagTReadsT(s, ytr)) return false;
-  int ns = s.ns, neq0 = s.neq[0], idx = ind->idx, ixds = ind->ixds;
+  int idx = ind->idx, ixds = ind->ixds;
+  ind->idx = q.bi;  // alag() reads the start record
+  bool on = esSSLagTDLag(s, ytr, dLag) && esSSLagTReadsT(s, ytr);
+  ind->idx = idx;
+  if (!on) return false;
+  int ns = s.ns, neq0 = s.neq[0];
   double e = 1e-4 * (s.ii > 1.0 ? s.ii : 1.0), ssTime = ind->ssTime;
   std::vector<double> y0, yP, yM, ir, run;
   rxMemAssign(fixed, ir, s.InfusionRate, s.InfusionRate + neq0);
