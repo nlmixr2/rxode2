@@ -416,12 +416,16 @@
   .mtOut[.mtOde] <- sub("^mtime[(]([^)]*)[)]=.*$", "\\1=\\1", .mtime[.mtOde])
   .mtOut <- .mtOut[!.mtOde | !grepl("^mtime[(][^)]*[)]~", .mtime)]
   list(
-    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr])),
+    # as in the sensitivity model, a lagged variable is defined ahead of the d/dt lines that read it
+    head = c(.param, .decl, unname(.prior[!.isStrP]), unname(.lhs0[!.isStr]), .rxLhsPre(model, FALSE)),
     mtime = sub("^(mtime[(][^)]*[)])=", "\\1~", .mtime[.mtOde]),
     mtAt = unname(.mtAt[.mtOde]),
     ode = c(.ini, .rxPastBaseLinesFromEnv(model)),
     tail = c(
-      .rxAdjointOutputLines(c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, model$..lhs), mv),
+      .rxAdjointOutputLines(
+        c(.mtOut, unname(.prior[.isStrP]), unname(.lhs0[.isStr]), .outConst, .rxLhsPost(model, FALSE)),
+        mv
+      ),
       model$..restoreLines,
       .state[c("statef", "dvid")]
     )

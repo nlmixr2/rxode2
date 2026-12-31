@@ -3106,7 +3106,8 @@
   if (!any(.moves)) {
     return(invisible(character(0)))
   }
-  .all <- as.list(parse(text = rxNorm(mv), keep.source = FALSE))
+  # (in braces: an `else` on its own line ends the model text otherwise)
+  .all <- as.list(str2lang(paste0("{\n", rxNorm(mv), "\n}")))[-1L]
   .vars <- list()
   .hit <- character(0)
   # in the order of the model: a variable holds a dose clock from its assignment on
