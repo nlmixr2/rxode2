@@ -2,6 +2,7 @@
 #define ODEINTER_H
 
 #include "odeint_bsd.h"
+#include "rxStepRec.h"
 #include <boost/numeric/odeint.hpp>
 #include <vector>
 #include <cmath>
@@ -169,16 +170,16 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
 }
 
 // The block system of a solve of neqOde states with the Jacobian `jac` (rxJacFor(), which gives the installed
-// model's only); false: solve it dense.  A Jacobian of the plain states is one of a sensitivity model only through
-// this function: `jac` becomes NULL (differences) where it is not the whole one and there is no block system.
-extern "C" int rxJacIsPlain(void);
+// model's only); false: solve it dense.  A block Jacobian is one of a sensitivity model only through this function:
+// `jac` becomes NULL (differences) where it is not the whole one and there is no block system.
+extern "C" int rxJacIsBlock(void);
 extern "C" void rxLsodaLayInst(rxLsodaLay *L);
 static inline bool rxSensBlkSetup(rxSensBlk &blk, t_calc_jac &jac, int neqOde) {
-  if (jac == NULL || !rxJacIsPlain()) return false;
+  if (jac == NULL || !rxJacIsBlock()) return false;
   rxLsodaLay L;
   rxLsodaLayInst(&L);
   if (blk.setup(L, neqOde)) return true;
-  if (neqOde != L.n) jac = NULL;
+  jac = NULL;  // calc_jac() writes the rows of every state of the model: no dense buffer of neqOde holds it
   return false;
 }
 
@@ -203,7 +204,7 @@ struct rxode2_system_jac_second {
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
     if (blk != NULL) {
-      blk->eval(calc_jac, dydt, neq, t, const_cast<double*>(&x[0]), ind, true);
+      blk->eval(calc_jac, neq, t, const_cast<double*>(&x[0]), ind);
       blk->expand(&jacobi.data()[0]);
       return;
     }
@@ -273,9 +274,10 @@ make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac
 // proposed before that step was cut to end at t1 (unless the cut step was
 // rejected).  The stepper is taken by
 // value, as integrate_adaptive() takes it, so each call starts it afresh.
+// Each accepted step goes to rec, the adjoint's open step record (rxStepRec.h), if there is one.
 template <class Stepper, class System, class State, class Observer>
 inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
-                                  double t, double t1, double &dt, Observer obs) {
+                                  double t, double t1, double &dt, Observer obs, void *rec = NULL) {
   using boost::numeric::odeint::detail::less_with_sign;
   boost::numeric::odeint::failed_step_checker failChecker;
   size_t count = 0;
@@ -288,7 +290,9 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
     }
     boost::numeric::odeint::controlled_step_result res;
     do {
+      const double tTry = t, dtTry = dt;
       res = stepper.try_step(sys, x, t, dt);
+      if (rec != NULL && res != boost::numeric::odeint::fail) rxStepRecAccept(rec, tTry, dtTry);
       // a rejected step: the step it was cut from was too large
       if (res == boost::numeric::odeint::fail) dtCut = 0.0;
       failChecker();

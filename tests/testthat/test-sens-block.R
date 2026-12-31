@@ -1,7 +1,7 @@
 rxTest({
   # The implicit methods solve a forward-sensitivity model block by block (src/sensBlock.h): the symbolic Jacobian
-  # has the plain states only, the couplings come from differences of dydt() and the names of the blocks, for the
-  # models whose equations have the block form (.rxJacPlainOnly()).
+  # has the columns of the plain states only (the diagonal block, and the couplings in the rows of the sensitivity
+  # states), for the models whose equations have the block form (.rxJacPlainOnly()).
   .methods <- c("ros4", "ros43", "ros6", "backwardEuler", "gauss6", "iiic6", "radauiia5", "geng5", "sdirk43", "iem")
 
   # x' = -a x^2 with its derivatives to a up to order 3: x = x0 / (1 + a x0 t)
@@ -31,15 +31,106 @@ rxTest({
     y(0) = 2
   "
 
-  test_that("the Jacobian model of a sensitivity model has the plain states only", {
-    .df <- function(m, ...) {
-      sum(grepl("^df\\(", strsplit(.rxJacStateModel(rxode2(m), ...)$code, "\n")[[1]]))
+  test_that("the Jacobian model of a sensitivity model has the columns of the plain states only", {
+    .df <- function(m, re = "^df\\(", ...) {
+      sum(grepl(re, strsplit(.rxJacStateModel(rxode2(m), ...)$code, "\n")[[1]]))
     }
     expect_true(.rxJacPlainOnly(rxode2(.m2)))
     expect_true(.rxJacPlainOnly(rxode2(.m3)))
-    expect_equal(.df(.m3), 1L)
-    expect_equal(.df(.m2), 4L)
+    .plain <- "^df\\((x|y)\\)"
+    .byState <- "/dy\\((x|y)\\)"
+    expect_equal(.df(.m3, .plain), 1L)
+    expect_equal(.df(.m2, .plain), 4L)
+    # every other line is a coupling: a sensitivity state's row by a plain state, zeros left out
+    expect_equal(.df(.m3), 4L)
+    expect_equal(.df(.m2), 8L)
+    expect_equal(.df(.m2, .byState), 8L)
     expect_equal(.df(.m2, full = TRUE), 36L)
+    expect_equal(rxModelVars(.rxJacStateModel(rxode2(.m2))$obj)$trans[["jac"]], "coupled")
+    # couplings that are all zero still mark the Jacobian as the block one
+    .j <- .rxJacStateModel(rxode2("d/dt(x) = -x; d/dt(rx__sens_x_BY_a__) = -rx__sens_x_BY_a__ + 1; x(0) = 1"))
+    expect_equal(rxModelVars(.j$obj)$trans[["jac"]], "coupled")
+  })
+
+  test_that("a model with its own lines of the plain states gets the couplings", {
+    .m <- rxode2(paste0(.m3, "\ndf(x)/dy(x) = -2*a*x\n"))
+    expect_equal(rxModelVars(.m)$trans[["jac"]], "plain")
+    .s <- as.data.frame(rxSolve(.m, c(a = 0.3), et(c(0, 1, 2, 4)), method = "ros6", atol = 1e-10, rtol = 1e-10))
+    expect_equal(unname(as.matrix(.s[, rxModelVars(.m)$state])), unname(.exact3(.s$time)), tolerance = 1e-7)
+  })
+
+  test_that("the solve takes the block model also where its lines branch on a zero sensitivity", {
+    # the branches must not send the model back to the whole Jacobian
+    .rational <- rxode2("d/dt(c) = -vm*c/(km + c); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
+    expect_false(grepl("ifelse(", .rxJacStateModel(.rational)$code, fixed = TRUE))
+    .m <- rxode2("d/dt(c) = -vm*c^1.5/(km + c^1.5); c(0) = 10", calcSens = c("vm", "km"), calcSens2 = c("vm", "km"))
+    .j <- .rxJacStateModel(.m)
+    expect_match(.j$code, "ifelse(", fixed = TRUE)
+    expect_true(.rxJacPlainOnly(.j$obj))
+    .s <- rxSolve(.m, c(vm = 1, km = 2), et(c(0, 1, 4)), method = "ros4")
+    expect_equal(rxModelVars(.s)$trans[["jac"]], "coupled")
+  })
+
+  test_that("a model's own lines stay, also where they are not the derivative", {
+    # the user's f_y and temporaries, plus the generated couplings
+    .m <- rxode2(paste0(
+      "rx_expr_rxJacShare_rate ~ 2*a\n",
+      sub("d/dt(x) = -a*x^2", "d/dt(x) = -0.5*rx_expr_rxJacShare_rate*x^2", .m3, fixed = TRUE),
+      "\ndf(x)/dy(x) = -rx_expr_rxJacShare_rate"
+    ))
+    .j <- .rxJacStateModel(.m)
+    .line <- strsplit(.j$code, "\n")[[1]]
+    expect_equal(sum(grepl("^df\\(x\\)/dy\\(x\\)", .line)), 1L)
+    expect_match(grep("^df\\(x\\)/dy\\(x\\)", .line, value = TRUE), "rx_expr_rxJacShare_rate")
+    expect_equal(sum(grepl("^df\\(rx__sens_", .line)), 3L)
+    expect_equal(rxModelVars(.j$obj)$trans[["jac"]], "coupled")
+    expect_equal(rxModelVars(.j$obj)$params, rxModelVars(.m)$params)
+    # made again from the generated model, the model's temporary is still there
+    expect_match(.rxJacDropLines(rxNorm(.j$obj)), "rx_expr_rxJacShare_rate~", fixed = TRUE)
+    expect_false(grepl("df(", .rxJacDropLines(rxNorm(.j$obj)), fixed = TRUE))
+    .s <- rxSolve(.m, c(a = 0.3), et(c(0, 1)), method = "ros6")
+    expect_equal(rxModelVars(.s)$trans[["jac"]], "coupled")
+  })
+
+  test_that("a model with hand-written couplings keeps the whole Jacobian", {
+    .m <- rxode2(paste0(
+      "d/dt(x) = -a*x^2
+       d/dt(rx__sens_x_BY_a__) = -2*a*x*rx__sens_x_BY_a__ - x^2
+       x(0) = 2
+       df(x)/dy(x) = -2*a*x
+       df(rx__sens_x_BY_a__)/dy(x) = -2*a*rx__sens_x_BY_a__ - 2*x"
+    ))
+    expect_equal(rxModelVars(.m)$trans[["jac"]], "fulluser")
+  })
+
+  test_that("a switched-off compartment is out of the couplings too", {
+    .m <- rxode2(
+      "d/dt(d) = -d
+       d/dt(x) = d - x
+       d/dt(y) = a*x - y
+       d/dt(rx__sens_y_BY_a__) = x - rx__sens_y_BY_a__"
+    )
+    .ev <- et(time = 0.25, cmt = "-x", evid = 2) |>
+      et(time = 0.5, amt = 1, cmt = "d") |>
+      et(c(0, 0.75))
+    .s <- rxSolve(.m, c(a = 0), .ev, method = "ros6", hmin = 0.25)
+    expect_equal(rxModelVars(.s)$trans[["jac"]], "coupled")
+    expect_equal(.s$x, c(0, 0))
+    expect_equal(.s$y, c(0, 0))
+    expect_equal(.s$rx__sens_y_BY_a__, c(0, 0))
+  })
+
+  test_that("an infinite derivative times a zero sensitivity is 0, beside the finite terms", {
+    # d(s')/dx = 1 + 0.75*k*s/sqrt(x) at x = 0, s = 0
+    .m <- rxode2(
+      "d/dt(x) = 1 + a*x + k*x^1.5
+       d/dt(rx__sens_x_BY_a__) = x + (a + 1.5*k*x^0.5)*rx__sens_x_BY_a__"
+    )
+    .f <- function(method, ...) {
+      rxSolve(.m, c(a = -1, k = 0), et(c(0, 0.25)), method = method, safePow = FALSE, safeZero = FALSE, ...)
+    }
+    .r <- .f("dop853", atol = 1e-12, rtol = 1e-12)
+    expect_equal(.f("ros6", hmin = 0.25)$rx__sens_x_BY_a__, .r$rx__sens_x_BY_a__, tolerance = 1e-5)
   })
 
   test_that("every implicit method converges with its order on sensitivities up to the third", {
@@ -110,6 +201,23 @@ rxTest({
       expect_lt(.against(.m, .p, et(c(0, 0.5, 1, 2, 4)), .me), if (.me == "ros6") 1e-5 else 1e-7)
     }
     expect_lt(.against(.m, .p, et(c(0, 0.5, 1, 2, 4)), "iem", hmin = 0.002), 0.01)
+  })
+
+  test_that("the block solve takes the matrix of the whole Jacobian", {
+    # the same method with the dense solve of every df()/dy() line of the sensitivity model: equal to rounding
+    .m <- rxode2("d/dt(d) = -d; d/dt(x) = d - b*x^2/(1 + x^2)", calcSens = "b", calcSens2 = "b")
+    .full <- .rxJacStateModel(.m, full = TRUE)$obj
+    expect_equal(rxModelVars(.rxJacStateModel(.m)$obj)$trans[["jac"]], "coupled")
+    expect_equal(rxModelVars(.full)$trans[["jac"]], "fulluser")
+    .ev <- et(amt = 100, cmt = "d") |> et(c(0, 0.5, 1, 2))
+    for (.me in .rosenbrock) {
+      .f <- function(m) {
+        as.matrix(as.data.frame(rxSolve(m, c(b = 5), .ev, method = .me, atol = 1e-9, rtol = 1e-9, hmin = 0.01))[,
+          .m$state
+        ])
+      }
+      expect_equal(.f(.m), .f(.full), tolerance = 1e-11)
+    }
   })
 
   test_that("states of very different size, and a stiff one", {
