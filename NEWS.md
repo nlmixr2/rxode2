@@ -21,6 +21,15 @@
 
 ## Internal
 
+- The adjoints of `dop853` and `ros4` (`dop853s`, `ros4s`) are faster.
+  `rxode2AdjKeepCtl()` also keeps the steps of a plain `dop853` or `ros4` solve,
+  and the adjoint at the same point reverses those instead of solving again; all
+  kept steps together take at most 1 GB. `ros4s` sweeps all seed sets in one pass
+  on the declared blocks, also when some tangents are left out. A steady-state
+  period is reversed once per state, not once per period and seed set. Where a
+  model has eta tangents, the sensitivity in the error test of `dop853s` is that
+  of the plain states.
+
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
   and compared it against a freshly built string per model state; R interns a
