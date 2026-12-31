@@ -22,6 +22,10 @@
   only in the output does not.  A covariate resampled from another subject also
   stops the lsoda family at that subject's data times.
   With `dense = TRUE`, a subject with such a change is solved record to record.
+  Where a ramp (`"linear"`, spline) starts, these solvers also stop in the middle
+  of its first interval.  A change at the last data time is found too, as the
+  solve goes past it to a lagged dose.
+- With `delay()`, the history is now kept up to a reset.
 
 ## Deprecations
 

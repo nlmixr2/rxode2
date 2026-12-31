@@ -2955,7 +2955,7 @@ static inline int _rxPushAbort(rx_solving_options *op, int *flag, int bad) {
 // times; the current solver loop uses a cached nx = n_all_times and never
 // accesses getSolve(j) for j >= nx.  The solve array is grown to the correct
 // size by rxAllocInd() at the start of the next rxSolve() call.
-static inline int _rxPushGrowEvents(rx_solving_options_ind *_ind, int nRec) {
+static inline int _rxPushGrowEventsIn(rx_solving_options_ind *_ind, int nRec) {
   if (_ind->n_all_times + nRec <= _ind->indOwnAllocN) return 0;
   int newCap = _ind->n_all_times + nRec + EVID_EXTRA_SIZE;
   // Every event array holds newCap+1 elements, the same invariant
@@ -2993,6 +2993,15 @@ static inline int _rxPushGrowEvents(rx_solving_options_ind *_ind, int nRec) {
   memset(ix + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(int));
   memset(tt + _ind->n_all_times, 0, (newCap + 1 - _ind->n_all_times) * sizeof(double));
   return 0;
+}
+
+// another thread may be reading these records (rxCovDonorTimes())
+static inline int _rxPushGrowEvents(rx_solving_options_ind *_ind, int nRec) {
+  if (_ind->n_all_times + nRec <= _ind->indOwnAllocN) return 0;
+  int ret;
+#pragma omp critical(rxIndRecords)
+  ret = _rxPushGrowEventsIn(_ind, nRec);
+  return ret;
 }
 
 // Grow idose to hold nDose more doses; 0 on success, -1 on allocation failure
@@ -11831,9 +11840,10 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       if (!isSameTimeDop(xout, xp)) {
         dc.obs_next    = last_key_i + 1;
         dc.segment_end = i - 1;
-        // a histRec model closes every obs on its own, so with delay() run
-        // the (empty) segment anyway: it records the history up to the reset
-        if (dc.obs_next <= dc.segment_end || (rxModelHistRec && ind->delayHistOn)) {
+        // the observation before the reset may have closed the segment itself:
+        // with delay() run the (empty) one anyway, it records the history up to
+        // the reset
+        if (dc.obs_next <= dc.segment_end || ind->delayHistOn) {
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
           // as below: delay() learns the minimum delay that caps the step size

@@ -1504,6 +1504,9 @@ static rxCovAt rxCovWhereSampled(const rxCovCall &c, int k, int is_locf, rxCovAt
   if (side != 0 && rxCovWhereSide(c, side, true, &at)) return at;
   at.addl = rxAddlNoValue(c.ind, c.op, at.of);
   at.naNo = rxNaNoValue(is_locf, c.ind, c.op);
+  // the lsoda family stops at the donor's times too: a step covariate at an end
+  // of such a stretch has the value inside it, as the subject's own has
+  if (c.op->stiff < 200) at.t = rxAdjStepCovTime(at.t, is_locf, c.ind, c.op);
   return added ? rxCovWhereAdded(c, k, is_locf, true, at) : at;
 }
 
@@ -1892,7 +1895,8 @@ static double rxCovInside(double t, int k, rx_solve *rx, rx_solving_options_ind 
 // middle as this left-hand one, so it is not read again
 static int rxCovTurns(const std::vector<double> &times, size_t j, int k, rx_solve *rx,
                        rx_solving_options_ind *ind, std::pair<size_t, double> &last) {
-  double dl = times[j] - times[j - 1], dr = times[j + 1] - times[j];
+  // (the first and last time too: the solve can go on past them, as to a lagged dose)
+  double dl = j > 0 ? times[j] - times[j - 1] : 1.0, dr = j + 1 < times.size() ? times[j + 1] - times[j] : 1.0;
   const double left = j > 1 && last.first == j - 1 ? last.second : rxCovInside(times[j] - 0.5 * dl, k, rx, ind);
   const double right = rxCovInside(times[j] + 0.5 * dr, k, rx, ind);
   last = std::make_pair(j, right);
@@ -1913,6 +1917,8 @@ static void rxCovDonorTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vect
     if (!op->par_cov[k] || rx->par_sample[op->par_cov[k] - 1] != 1) continue;
     rx_solving_options_ind *of = rxCovSampleInd(ind, rx, k);
     if (!rxParChangesSolve(op->par_cov[k] - 1)) continue;
+    // a push on the donor's thread moves its records (_rxPushGrowEvents())
+#pragma omp critical(rxIndRecords)
     for (int i = 0; i < of->n_all_times_orig; ++i) {
       const double t = rxDataTime(of, i);
       if (R_FINITE(t)) times.push_back(t);
@@ -1941,7 +1947,7 @@ static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector
     for (int i = 0; i < ind->n_all_times_orig; ++i) {
       if (!isEvidModeledRateStop(ind->evid[i]) && !isEvidModeledDurationStop(ind->evid[i])) has.push_back(i);
     }
-    rxMemResize(fixed, rec, has.size());
+    rxMemResize(covStop, rec, has.size());
   }
   size_t j = 0;
   while (!first && j < has.size() && rxCovRecTime(ind, has[j], dataTimes, solved) == rec[j]) ++j;
@@ -1980,14 +1986,28 @@ void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> 
   const int flag = ind->_rxFlag;
   ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
   std::vector<std::pair<size_t, double> > last(vary.size());
-  for (size_t j = 1; j + 1 < times.size(); ++j) {
+  for (size_t j = 0; j < times.size(); ++j) {
     int turn = 0;
     for (size_t v = 0; v < vary.size() && turn < 2; ++v) {
       turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind, last[v]));
     }
-    if (turn) {
-      jumps.push_back(times[j]);
-      how.push_back((char)turn);
+    if (!turn) continue;
+    jumps.push_back(times[j]);
+    how.push_back((char)turn);
+    // The solver keeps its step over a kink and reads the right-hand side at the
+    // step ends only, which a ramp that starts here need not change: it stops in
+    // the middle of that interval too (how = 0, nothing to restart)
+    if (j + 1 == times.size()) continue;
+    const double h = times[j + 1] - times[j], mid = times[j] + 0.5 * h;
+    for (int k : vary) {
+      const int f = rxCovInterp(op, k);
+      if (f != 0 && !rxIsSplineInterp(f)) continue;
+      const double v = rxCovInside(mid, k, rx, ind);
+      if (rxCovInside(times[j] + 0.25 * h, k, rx, ind) != v || rxCovInside(times[j] + 0.75 * h, k, rx, ind) != v) {
+        jumps.push_back(mid);
+        how.push_back(0);
+        break;
+      }
     }
   }
   ind->_rxFlag = flag;

@@ -147,6 +147,11 @@ NumericVector rxMemoryComponents_(
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
   double b_ordId       = (double)nsub * nsim * sizeof(int);
+  /* where covariates change (rxCovSteps), per thread and as long as the subject's
+     records: has, rec, times, jumps, how; times also holds a donor's per
+     resampled covariate */
+  double b_covStop     = ncov == 0 ? 0.0 : (double)cores * maxAllTimes *
+    (sizeof(int) + 3.0 * sizeof(double) + sizeof(char) + (sample ? ncov * sizeof(double) : 0.0));
   /* the per-thread pointer table and its length array are allocated alongside
      the per-thread infusion buffers themselves */
   double b_gInfRate    = (double)cores * (neq + extraCmt) * sizeof(double) +
@@ -259,6 +264,7 @@ NumericVector rxMemoryComponents_(
     Named("gsigma")        = b_gsigma,
     Named("gall_timesS")   = b_gall_timesS,
     Named("ordId")         = b_ordId,
+    Named("covStop")       = b_covStop,
     Named("gInfusionRate") = b_gInfRate,
     Named("inds_global")   = b_inds,
     Named("indLinExpCache")= b_indLinCache,

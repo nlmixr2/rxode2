@@ -56,12 +56,48 @@ rxTest({
     }
   })
 
-  test_that("a change at a lagged dose's data time, between the records, is seen", {
-    lagged <- rxode2("d/dt(central) = R - cl / v * central; cp = central / v; alag(central) = 30")
-    d <- data.frame(time = times, evid = c(0, 0, 1, 0, 0, 0, 0), amt = c(0, 0, 1, 0, 0, 0, 0), R = data$R)
-    for (m in meth) {
-      s <- rxSolve(lagged, par, d, method = m, returnType = "data.frame")
-      expect_equal(s$cp[s$time == 12], exact("locf"), tolerance = 1e-4, info = m)
+  test_that("a change at the last data time is seen when a lagged dose arrives after it", {
+    m <- rxode2("d/dt(a) = x; alag(a) = 0.5")
+    d <- data.frame(time = c(0, 2, 2.25), evid = c(0, 1, 0), amt = c(0, 1, 0), x = c(1, 0, 100))
+    for (mt in meth) {
+      s <- rxSolve(m, NULL, d, method = mt, addDosing = TRUE, hmax = 1, returnType = "data.frame")
+      expect_equal(s$a[nrow(s)], 28, tolerance = 1e-5, info = mt)
+    }
+  })
+
+  test_that("a linear covariate's ramp between two records is not stepped over", {
+    m <- rxode2("d/dt(a) = x * (1 - x)")
+    d <- data.frame(time = c(0, 1, 1.5, 3), evid = 0, x = c(0, 0, 1, 1))
+    for (mt in meth) {
+      s <- rxSolve(m, NULL, d, method = mt, covsInterpolation = "linear", returnType = "data.frame")
+      expect_equal(s$a, c(0, 0, 1, 1) / 12, tolerance = 1e-4, info = mt)
+    }
+  })
+
+  test_that("the delay() history is kept up to a reset", {
+    m <- rxode2("d/dt(a) = x; d/dt(b) = delay(a, 1)")
+    d <- data.frame(time = c(0, 1, 2, 2.5), evid = c(0, 0, 3, 0), amt = 0, x = c(0, 1, 1, 1))
+    for (dense in c(TRUE, FALSE)) {
+      s <- rxSolve(m, NULL, d, method = "dop853", dense = dense, returnType = "data.frame")
+      expect_equal(s$b[nrow(s)], 0.125, tolerance = 1e-4, info = dense)
+    }
+  })
+
+  test_that("a resampled midpoint covariate has its interval's value at a stop", {
+    m <- rxode2("d/dt(a) = (x > 1.5)")
+    d <- data.frame(id = rep(1:2, each = 5), time = rep(c(0, 1, 1.5, 2, 3), 2), evid = 0, x = rep(c(0, 0, 2, 1, 1), 2))
+    for (mt in c("liblsoda", "lsoda")) {
+      s <- rxSolve(
+        m,
+        NULL,
+        d,
+        resample = TRUE,
+        covsInterpolation = "midpoint",
+        method = mt,
+        maxsteps = 20,
+        returnType = "data.frame"
+      )
+      expect_equal(s$a, rep(0, nrow(s)), info = mt)
     }
   })
 
