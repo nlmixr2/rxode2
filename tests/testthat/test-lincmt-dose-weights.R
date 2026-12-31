@@ -53,6 +53,25 @@ rxTest({
     expect_false(any(grepl("linCmtB(", .b, fixed = TRUE)))
   })
 
+  test_that("the weights of one model leave the next one's sorting flags alone", {
+    .txt <- function(k) {
+      paste(
+        c(
+          paste0("if (WT>", k, ") {\nalag(central)=exp(tl)"),
+          paste0("w1=", .lin(-37, -17, "exp(tl)")),
+          "} else {\nalag(central)=2*exp(tl)",
+          paste0("w1=", .lin(-37, -17, "2*exp(tl)")),
+          paste0("}\ncp=", .lin(-1, -1))
+        ),
+        collapse = "\n"
+      )
+    }
+    .sort <- function(k) rxModelVars(rxode2(.txt(k)))$flags[["needSort"]]
+    rxode2("d/dt(a)=-k*a")
+    .first <- .sort(0.51)
+    expect_equal(.sort(0.52), .first)
+  })
+
   test_that("rxode2lincmt finds the record a running infusion is read again at", {
     expect_identical(names(.rxode2ptrs())[158L], "rxode2LinCmtReread")
   })

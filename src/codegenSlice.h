@@ -50,6 +50,8 @@ static cslModel _csl;
 // Lines the function being generated keeps; NULL keeps everything
 static int *_cslKeep = NULL;
 static int _cslLevel = 0;
+// cslWeightsSetup(): the dose functions run the dose weights of linCmtB()
+static int _cslWeights = 0;
 // The keep set of the function last sliced, reused by the prologue, the
 // subject-level fetch and the model loop of the same function
 static int _cslKeepFor = -1;
@@ -491,7 +493,6 @@ static inline int cslWeightCalls(int i) {
 
 // Can the dose functions run every such call of the model?  They solve nothing, so not one beside a call that does:
 // then they run none, since rxode2lincmt takes what it is given there as all there is
-static int _cslWeights = 0;
 static inline void cslWeightsSetup(void) {
   _cslWeights = 0;
   if (sbPmDt.n != sbPm.n) return;
@@ -736,6 +737,7 @@ static inline void cslReset(void) {
   _cslKeepSaved = NULL;
   _cgUse = NULL;
   _cslLevel = 0;
+  _cslWeights = 0;
   _csl.ok = 0;
   _cslImpure.cap = 0;
   _cslImpure.n = 0;
