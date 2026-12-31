@@ -48,8 +48,11 @@ rxTest({
     .old <- setwd(.dir)
     on.exit(setwd(.old), add = TRUE)
     .r <- file.path(R.home("bin"), "R")
-    .env <- paste0("PKG_CPPFLAGS=-I", shQuote(.inc))
-    .out <- suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"), env = .env, stdout = TRUE, stderr = TRUE))
+    # system2(env=) is not applied on Windows: set the variable for this process
+    .out <- withr::with_envvar(
+      c(PKG_CPPFLAGS = paste0("-I", shQuote(.inc))),
+      suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"), stdout = TRUE, stderr = TRUE))
+    )
     .so <- file.path(.dir, paste0("indss", .Platform$dynlib.ext))
     # rxode2 compiles its models with this same toolchain, so a helper that
     # does not build is a failure, not a skip
