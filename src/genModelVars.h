@@ -23,6 +23,7 @@
 #include "pkTime.h"
 #include "parseSubjConst.h"
 #include "subjConst.h"
+#include "readFirst.h"
 
 extern int foundPast;
 int rxgUsesTime(const char *s);
