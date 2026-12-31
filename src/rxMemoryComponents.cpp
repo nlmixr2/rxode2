@@ -139,9 +139,10 @@ NumericVector rxMemoryComponents_(
   double b_gpars       = (double)npars * nsub * nsim * sizeof(double);
   double b_gomega      = (double)(2 * neta + neta * neta) * sizeof(double);
   double b_gsigma      = (double)(2 * neps + neps * neps) * sizeof(double);
-  double b_gall_timesS = (nsim > 1)
-                           ? 2.0 * (nsim - 1) * nallTotal * sizeof(double)
-                           : 0.0;
+  /* rxOwnRecordsAlloc() (src/rxData.cpp): a block of records and a guard slot
+     per subject for each simulation after the first; rxMemoryEstimate()
+     replaces this when the data show the doses */
+  double b_gall_timesS = indOwnAlloc ? 0.0 : 2.0 * (nsim - 1) * (nallTotal + nsub) * sizeof(double);
   /* rx->ordId is the solve ORDER over individuals, not over events:
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
@@ -369,6 +370,26 @@ NumericVector rxMemoryRos4Components_(int neq, int cores) {
     0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
+}
+
+//' Report the byte size of the implicit methods' block system
+//'
+//' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+//' plain states' Jacobian, the couplings, the work vectors, and at most 8
+//' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+//' per thread: a steady state solves inside the record loop.
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param nPlain Number of ODE states without the sensitivities.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{sensBlkWork} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
+  const double N = (double) neq, n = (double) nPlain;
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("sensBlkWork") = nc * 2.0 * sizeof(double) *
+                               (n * n + N * n + 5.0 * N + 9.0 * n));
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers

@@ -17,6 +17,11 @@
 // block.  The factorization follows ublas::lu_factorize / lu_substitute
 // operation for operation (without their expression templates), so plain
 // solves are bitwise those of Boost's rosenbrock4.
+//
+// That path needs the whole analytic Jacobian.  When the names of the
+// sensitivity states give the couplings (the usual case) the system functor
+// has a rxSensBlk instead (sensBlock.h), which needs only df/dy of the plain
+// states.
 #ifndef RX_ROS4BLOCK_H
 #define RX_ROS4BLOCK_H
 
@@ -30,6 +35,7 @@
 #include <cfloat>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxStepRec.h"
+#include "sensBlock.h"
 
 // Boost's rosenbrock4 coefficients (Hairer & Wanner's RODAS4, rodas.f
 // METH=1) with d4, the stage-4 weight of the df/dt term, as Hairer & Wanner
@@ -80,7 +86,7 @@ public:
   const static order_type stepper_order = rosenbrock_coefficients::stepper_order;
   const static order_type error_order = rosenbrock_coefficients::error_order;
 
-  rxRosenbrock4() : m_n(0), m_bn(0) {}
+  rxRosenbrock4() : m_n(0), m_bn(0), m_blk(NULL) {}
 
   void *stepRec = NULL;   // the open step record (rxStepRecHandle()) this solve's steps go to, if any
 
@@ -94,17 +100,12 @@ public:
     auto &deriv_func = sys.first;
     auto &jacobi_func = sys.second;
     const size_t n = x.size();
+    m_blk = jacobi_func.blk;
     resize(n);
-    deriv_func(x, m_dxdt, t);
-    jacobi_func(x, m_jac, t, m_dfdt);
-    if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
+    prepare(deriv_func, jacobi_func, x, t, dt, n);
     // the adjoint asked for this solve's steps (rxStepRec.h): the trial's stage states, Jacobian and stage vectors
-    ros4RecTrial rec(stepRec, n, &x[0], &m_jac.data()[0]);
-    if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
-      // one dense block
-      m_bn = n;
-      blockFactor(&m_jac.data()[0], n, n, dt);
-    }
+    // (an adjoint's model has no block system: its Jacobian lines are the whole Jacobian, rxJacPlainGiven())
+    ros4RecTrial rec(m_blk == NULL ? stepRec : NULL, n, &x[0], m_jac.data().begin());
     for (size_t i = 0; i < n; ++i)
       m_g1[i] = m_dxdt[i] + dt * m_coef.d1 * m_dfdt[i];
     solve(m_g1);
@@ -194,6 +195,29 @@ public:
   }
 
 private:
+  // f(t, x), df/dt, the Jacobian and the factorization of the step's matrix
+  template <class DerivFunc, class JacobiFunc>
+  void prepare(DerivFunc &deriv_func, JacobiFunc &jacobi_func, const state_type &x, time_type t,
+               time_type dt, size_t n) {
+    deriv_func(x, m_dxdt, t);
+    if (m_blk != NULL) {
+      m_blk->eval(jacobi_func.calc_jac, jacobi_func.dydt, jacobi_func.neq, t,
+                  const_cast<double*>(&x[0]), jacobi_func.ind, true);
+      for (size_t i = 0; i < n; ++i) m_dfdt[i] = 0.0;
+    } else {
+      jacobi_func(x, m_jac, t, m_dfdt);
+    }
+    if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
+    if (m_blk != NULL) {
+      m_bn = (size_t)m_blk->n;
+      blockFactor(m_blk->J.data(), m_bn, m_bn, dt);
+    } else if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
+      // one dense block
+      m_bn = n;
+      blockFactor(&m_jac.data()[0], n, n, dt);
+    }
+  }
+
   // df/dt for a model whose d/dt() can depend on time: a forward difference
   // in t from f(t, x), already in m_dxdt, using m_dxdtnew as scratch (rxFtTime1())
   template <class DerivFunc>
@@ -207,6 +231,7 @@ private:
   }
 
   void resize(size_t n) {
+    if (m_blk == NULL && m_jac.size1() != n) rxMemResize(ros4Work, m_jac, n, n, false);
     if (m_n == n) return;
     m_n = n;
     rxMemResize(ros4Work, m_dxdt, n, false); rxMemResize(ros4Work, m_dfdt, n, false); rxMemResize(ros4Work, m_dxdtnew, n, false);
@@ -214,7 +239,6 @@ private:
     rxMemResize(ros4Work, m_g1, n, false); rxMemResize(ros4Work, m_g2, n, false); rxMemResize(ros4Work, m_g3, n, false);
     rxMemResize(ros4Work, m_g4, n, false); rxMemResize(ros4Work, m_g5, n, false);
     rxMemResize(ros4Work, m_cont3, n, false); rxMemResize(ros4Work, m_cont4, n, false);
-    rxMemResize(ros4Work, m_jac, n, n, false);
   }
 
   // Block layout: N = bn (1 + K), 1 <= K < blkMax, J zero above the diagonal
@@ -321,6 +345,10 @@ private:
   // v <- W^{-1} v
   void solve(state_type &v) {
     double *z = &v[0];
+    if (m_blk != NULL) {
+      m_blk->solve(z, 1.0, [this](double *b) { blockLu(b); });
+      return;
+    }
     const size_t N = v.size(), bn = m_bn;
     blockLu(z);
     for (size_t b0 = bn; b0 < N; b0 += bn) {
@@ -343,6 +371,7 @@ private:
   const rosenbrock_coefficients m_coef;
   size_t m_n;
   size_t m_bn;
+  rxSensBlk *m_blk;  // the block system of the step, or NULL
   std::vector<double> m_M;
   std::vector<size_t> m_piv;
   std::vector<size_t> m_lowStart, m_lowCol;

@@ -897,8 +897,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(36);
-  CharacterVector retN(36);
+  List ret(37);
+  CharacterVector retN(37);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -1023,6 +1023,9 @@ List rxModelVars_blank() {
 
   ret[35] = IntegerVector::create(0); // transitDose
   retN[35] = "transitDose";
+
+  ret[36] = CharacterVector::create(); // readFirst
+  retN[36] = "readFirst";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -2488,6 +2491,48 @@ static void rxAllocInd(rx_solving_options_ind *ind, rx_solving_options *op) {
   ind->indOwnAllocN   = nat;
   ind->solveAllocN    = solveN;
   ind->idoseOwnAllocN = nd;
+}
+
+// whether the data have a modeled rate()/dur() dose
+static bool rxModeledDoseRecords(const int *evid, int64_t n) {
+  for (int64_t i = 0; i < n; ++i) {
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid[i], &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) return true;
+  }
+  return false;
+}
+
+// Records in one simulation's block of own copies: each subject has a guard
+// element after its records, as rxAllocInd() gives it for the [idx+1] macros
+static inline int64_t rxOwnBlockN(const rx_solve *rx) {
+  return (int64_t)rx->nall + rx->nsub;
+}
+
+// Room for the own dose and time records of the subjects that would share them:
+// one block per simulation after the first, and one for the first
+// when its subjects share too.  false: none needed (rxAllocInd() copies them all
+// when op->indOwnAlloc)
+static bool rxOwnRecordsAlloc(rx_solve *rx, rx_solving_options *op, bool sharedSim0) {
+  free(_globals.gall_timesS);
+  _globals.gall_timesS = _globals.gamtS = NULL;
+  int64_t blocks = (int64_t)rx->nsim - 1 + (sharedSim0 ? 1 : 0);
+  if (op->indOwnAlloc || blocks <= 0 ||
+      !rxModeledDoseRecords(_globals.gevid, _globals.gall_times_n)) return false;
+  _globals.gall_timesS = (double*)rxMemCalloc(gall_timesS, 2*blocks*rxOwnBlockN(rx), sizeof(double));
+  if (_globals.gall_timesS == NULL) {
+    rxSolveFree();
+    stop(_("ran out of memory")); // C++ callers: no longjmp past their objects
+  }
+  _globals.gamtS = _globals.gall_timesS + blocks*rxOwnBlockN(rx);
+  return true;
+}
+
+static void rxOwnDoseRecords(rx_solving_options_ind *ind, int64_t at) {
+  std::copy(ind->all_times, ind->all_times + ind->n_all_times, _globals.gall_timesS + at);
+  std::copy(ind->dose, ind->dose + ind->n_all_times, _globals.gamtS + at);
+  ind->all_times = _globals.gall_timesS + at;
+  ind->dose = _globals.gamtS + at;
 }
 
 static void rxFreeInd(rx_solving_options_ind *ind) {
@@ -5748,6 +5793,35 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
   }
 }
 
+CharacterVector rxReadFirstGet(List mv);
+
+// Warn for the data columns (etTrans() lists them), parameters and simulated
+// effects that the model reads before it assigns them
+static inline void rxSolve_readFirstWarn(rxSolve_t* rxSolveDat, const RObject &ev1) {
+  CharacterVector readFirst = rxReadFirstGet(rxSolveDat->mv);
+  if (readFirst.size() == 0) return;
+  CharacterVector in;
+  auto add = [&](const CharacterVector &names) {
+    for (int j = 0; j < names.size(); ++j) {
+      std::string v = as<std::string>(names[j]);
+      if (std::find(readFirst.begin(), readFirst.end(), v) != readFirst.end()) in.push_back(v);
+    }
+  };
+  SEXP data = Rf_getAttrib(Rf_getAttrib(ev1, R_ClassSymbol), Rf_install("readFirst"));
+  if (!Rf_isNull(data)) add(data);
+  if (!rxSolveDat->fromIni) add(rxSolveDat->nmP); // not the model's own default values
+  add(rxSolveDat->omegaN);
+  add(rxSolveDat->sigmaN);
+  if (in.size() == 0) return;
+  Function warn = getRxFn(".rxReadFirstWarn");
+  try {
+    warn(rxSolveDat->mv, in);
+  } catch (...) { // options(warn = 2)
+    rxSolveFree();
+    throw;
+  }
+}
+
 // Setup the parameter order and covariate from the dataset and input parameters
 static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -5869,6 +5943,7 @@ static inline void rxSolve_parOrder(const RObject &obj, const List &rxControl,
     rxSolveFree();
     stop(errStr);
   }
+  rxSolve_readFirstWarn(rxSolveDat, ev1);
 }
 
 static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat);
@@ -6603,36 +6678,13 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
       rx_solving_options_ind indS;
       int linCmt = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_linCmt];
       int nIndSim = rx->nIndSim;
-      if (rx->needSort != 0 && rx->nsim > 1) {
-        if (_globals.gall_timesS != NULL) free(_globals.gall_timesS);
-        _globals.gall_timesS = (double*)malloc((2*(rx->nsim-1)*rx->nall)* sizeof(double));
-        if (_globals.gall_timesS == NULL) {
-          rxSolveFree();
-          stop(_("ran out of memory"));
-        }
-        _globals.gamtS= _globals.gall_timesS + (rx->nsim-1)*rx->nall;
-        // _globals.gamt / _globals.gall_times hold _globals.gall_times_n base
-        // events.  When subjects share one event table that is a single
-        // subject's worth and rx->nall is the full per-sim total
-        // (== nsub * gall_times_n); copying rx->nall from the gall_times_n-sized
-        // source is a heap over-read.  Tile the base table across each
-        // replicate's nall-sized block so every subject sub-region is filled and
-        // the source is never read past its gall_times_n elements.
-        int64_t _base = (int64_t)_globals.gall_times_n;
-        if (_base > 0) {
-          for (uint32_t iii = 0; iii < rx->nsim-1; ++iii) {
-            for (int64_t _off = 0; _off < (int64_t)rx->nall; _off += _base) {
-              int64_t _len = ((int64_t)rx->nall - _off < _base) ? ((int64_t)rx->nall - _off) : _base;
-              std::copy(_globals.gamt, _globals.gamt + _len,
-                        _globals.gamtS + (int64_t)iii*rx->nall + _off);
-              std::copy(_globals.gall_times, _globals.gall_times + _len,
-                        _globals.gall_timesS + (int64_t)iii*rx->nall + _off);
-            }
-          }
-        }
-      }
+      // The subjects of an et(id=) group, and the simulations of one subject,
+      // start on one copy of the records.  What the solve writes into them (a
+      // modeled rate()/dur() puts the infusion's stop there) needs a copy each
+      bool sharedSim0 = (int64_t)rx->nall > _globals.gall_times_n;
+      bool ownRec = rxOwnRecordsAlloc(rx, op, sharedSim0);
       for (unsigned int simNum = rx->nsim; simNum--;) {
-        unsigned int cIdx2 = rx->nall;
+        int64_t cIdx2 = rxOwnBlockN(rx);
         for (unsigned int id = rx->nsub; id--;) {
           unsigned int cid = id+simNum*rx->nsub;
           ind = &(rx->subjects[cid]);
@@ -6682,14 +6734,13 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
             ind->cens  = &(indS.cens[0]);
             ind->id=id+1;
             ind->idReal = indS.idReal;
-            if (rx->needSort == 0) {
-              ind->dose = &(indS.dose[0]);
-              ind->all_times = &(indS.all_times[0]);
-            } else {
-              cIdx2 -= ind->n_all_times;
-              ind->all_times = &_globals.gall_timesS[(simNum-1)*rx->nall + cIdx2];
-              ind->dose = &_globals.gamtS[(simNum-1)*rx->nall + cIdx2];
-            }
+            ind->dose = &(indS.dose[0]);
+            ind->all_times = &(indS.all_times[0]);
+          }
+          // sim 0 comes last, so the others copy records nothing wrote to yet
+          if (ownRec && (simNum || sharedSim0)) {
+            cIdx2 -= ind->n_all_times + 1;
+            rxOwnDoseRecords(ind, (int64_t)(simNum ? simNum - 1 : rx->nsim - 1)*rxOwnBlockN(rx) + cIdx2);
           }
           int64_t eLen = (int64_t)op->neq*ind->n_all_times;
           if (op->indOwnAlloc) {
@@ -6737,6 +6788,17 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
 //[[Rcpp::export]]
 LogicalVector rxSolveSetup() {
   return _globals.alloc;
+}
+
+// Test hook: how many copies of the dose times the subjects (and simulations)
+// of the last solve were given
+//[[Rcpp::export]]
+int rxNTimeCopies_() {
+  rx_solve *rx = getRxSolve_();
+  if (!_globals.alloc) return 0;
+  std::unordered_set<const double*> copies;
+  for (uint32_t i = 0; i < rx->nsub*rx->nsim; ++i) copies.insert(rx->subjects[i].all_times);
+  return (int)copies.size();
 }
 
 // The same flag from C: is there a global solve to read, or has `rxSolveFree()`
@@ -8113,6 +8175,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     object = rxode2(object);
     rxSolveDat->mv = rxModelVars(object);
   }
+  // The event data belongs to the model as given: the Jacobian model swapped in
+  // below has the same parameters and states, and a table etTrans() translated
+  // for the given model is used as it is
+  RObject dataModel = object;
   if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
       (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
        rxImplicitMethod(asInt(rxControl[Rxc_stiff2], "stiff2")))) {
@@ -8603,7 +8669,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // Update event table with observations if they are missing
     {
       rxEtTransStrCmpParamsGuard strCmpParams(rxSolveDat->par1);
-      rxSolve_ev1Update(object, rxControl, specParams, extraArgs, params,
+      rxSolve_ev1Update(dataModel, rxControl, specParams, extraArgs, params,
                         ev1, inits, rxSolveDat);
     }
 
@@ -8781,7 +8847,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     _lastT0 = clock();
 #endif// rxSolveT
     if (!didNesting) {
-      rxSolve_simulate(object, rxControl, specParams, extraArgs,
+      rxSolve_simulate(dataModel, rxControl, specParams, extraArgs,
                        params, ev1, inits, rxSolveDat);
       // RSprintf("\nold method:\n");
     } else {
@@ -9795,6 +9861,8 @@ extern "C" {
   extern int rxLsodaN, rxLsodaNb;
   extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
   extern int rxLsodaNcol;
+  extern int *rxLsodaPair, *rxLsodaPos;
+  extern int rxLsodaNpair;
 }
 
 // The forward-sensitivity layout of a model's states, for ros4's block solve
@@ -9809,8 +9877,8 @@ extern "C" {
 struct rxSensLay {
   int ros4N = 0, ros4Max = 0;
   int ros4[2] = {0, 0};  // {ros4N, ros4Max} for rxRos4LayTls (the cached layouts live for the process)
-  std::vector<int> off, row, pat, dep, col;
-  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
+  std::vector<int> off, row, pat, dep, col, pair, pos;
+  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, -1};
   // per state, the order of its forward sensitivity (ssAnderson.h); empty when there is none
   std::vector<int> depth;
 };
@@ -9961,6 +10029,33 @@ static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int>
   rxSensColours(d, nb, col, ncol);
   dep = d;
 }
+// the block of the parts p[i], i in `mask`: 0 when there is none, -1 when two have these parts
+static int rxSensPartBlock(const std::multimap<std::string, int> &idx, const std::vector<std::string> &p, int mask) {
+  std::vector<std::string> q;
+  for (size_t i = 0; i < p.size(); i++) if (mask & (1 << i)) q.push_back(p[i]);
+  const std::string k = rxSensKey(q);
+  const size_t m = idx.count(k);
+  return m == 0 ? 0 : m > 1 ? -1 : idx.find(k)->second;
+}
+// rxLsodaLay.pair: for every way to split the parts of block b into T and O, both not empty (called after
+// rxSensReads() accepted the names: the blocks read come earlier).  False when two blocks have the same parts.
+static bool rxSensPairs(const std::vector<std::string> &suf, std::vector<int> &pair) {
+  std::vector<std::vector<std::string>> part(suf.size());
+  std::multimap<std::string, int> idx;
+  pair.clear();
+  if (!rxSensParts(suf, part, idx)) return false;
+  for (int b = 1; b < (int)suf.size(); b++) {
+    const int all = (1 << part[b].size()) - 1;
+    std::map<std::pair<int, int>, int> times;
+    for (int mask = 1; mask < all; mask++) {
+      const int T = rxSensPartBlock(idx, part[b], mask), O = rxSensPartBlock(idx, part[b], all - mask);
+      if (T < 0 || O < 0) return false;
+      if (T > 0 && O > 0) times[std::make_pair(T, O)]++;
+    }
+    for (const auto &m : times) pair.insert(pair.end(), {b, m.first.first, m.first.second, m.second});
+  }
+  return true;
+}
 // ros4: whole blocks of n, one suffix per block
 static void rxSensRos4(const std::vector<std::string> &state, const std::vector<std::string> &base, rxSensLay &L) {
   const int n = (int)base.size(), ns = (int)state.size();
@@ -10021,6 +10116,17 @@ static bool rxSensBlocks(const std::vector<std::string> &state, const std::vecto
   off.push_back(ns);
   return true;
 }
+// rxLsodaLay.npair, and `pair` filled
+static int rxSensNpair(const std::vector<std::string> &suf, const int *dep, std::vector<int> &pair) {
+  return dep != NULL && rxSensPairs(suf, pair) ? (int)pair.size() / 4 : -1;
+}
+// rxLsodaLay.pos
+static std::vector<int> rxSensPos(const std::vector<int> &off, const std::vector<int> &row, int nb, int n) {
+  std::vector<int> pos((size_t)nb * n, -1);
+  for (int b = 0; b < nb; b++)
+    for (int s = off[b]; s < off[b + 1]; s++) pos[(size_t)b * n + row[s]] = s;
+  return pos;
+}
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
   L.depth = rxSensDepth(state);
@@ -10045,7 +10151,11 @@ static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) 
   int ncol = 0;
   rxLsodaSensDep(sufs, L.dep, L.col, ncol);
   const int *dep = L.dep.empty() ? NULL : L.dep.data();
-  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol};
+  L.pos = rxSensPos(off, row, nb, n);
+  // rx_as_ states are not named by parameter
+  const int npair = as ? -1 : rxSensNpair(sufs, dep, L.pair);
+  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol,
+             L.pair.data(), L.pos.data(), npair};
 }
 static void rxSensLayBuild(CharacterVector state, rxSensLay &L) {
   std::vector<std::string> st(state.size());
@@ -10066,6 +10176,9 @@ static void rxSensLayInstall(CharacterVector state) {
   rxLsodaDep = (int*)rxSensLayGlobal.lsoda.dep;
   rxLsodaCol = (int*)rxSensLayGlobal.lsoda.col;
   rxLsodaNcol = rxSensLayGlobal.lsoda.ncol;
+  rxLsodaPair = (int*)rxSensLayGlobal.lsoda.pair;
+  rxLsodaPos = (int*)rxSensLayGlobal.lsoda.pos;
+  rxLsodaNpair = rxSensLayGlobal.lsoda.npair;
 }
 // A peer model's layout (ind_solve_peer(): rx_peer_fns state / nState), built on its first solve
 // and kept for the life of the process; a cache keeps one per distinct state vector.  The solves
@@ -10121,6 +10234,17 @@ extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
   for (int b = 0; b < nb; b++) INTEGER(ret)[2 + b] = L.lsoda.col[b];
   for (int i = 0; i < nb * nb; i++) INTEGER(ret)[2 + nb + i] = L.lsoda.dep[i];
   return ret;
+}
+// The block system the names of these states give (sensBlock.h), for .rxJacPlainOnly(): the plain states n, the
+// first state of every block and the end (off), each state's plain state (row, from 0) and the couplings (pair, one
+// column each); NULL when they give none
+extern "C" SEXP _rxode2_rxSensBlockLay(SEXP st) {
+  rxSensLay L;
+  rxSensLayBuild(CharacterVector(st), L);
+  if (L.lsoda.npair < 0) return R_NilValue;
+  IntegerVector pair(L.pair.begin(), L.pair.end());
+  pair.attr("dim") = IntegerVector::create(4, L.lsoda.npair);
+  return List::create(_["n"] = L.lsoda.n, _["off"] = L.off, _["row"] = L.row, _["pair"] = pair);
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
 extern "C" const int *rxSensLayRos4(const void *lay) { return ((const rxSensLay*)lay)->ros4; }

@@ -106,6 +106,11 @@ extern "C" {
   extern rxode2EventSensShapeSave_t rxode2EventSensShapeSave;
   typedef int (*rxode2EventSensShapeRestore_t)(const void *buf, int bufSize);
   extern rxode2EventSensShapeRestore_t rxode2EventSensShapeRestore;
+  // Per-thread event-sensitivity shape, safe inside a parallel region (NULL: back to the installed one).  Not in the
+  // pointer table: R_GetCCallable("rxode2", "rxode2EventSensThreadShape"), fetched on the main thread before the
+  // parallel region (it is R API).  Sets do not nest.
+#define RXODE2_ES_THREAD_SHAPE 1
+  typedef int (*rxode2EventSensThreadShape_t)(const void *buf, int bufSize);
   // Install a model's shape from its `trans` vector (all six dims).
   typedef void (*rxode2EventSensLoadFull_t)(SEXP trans, int active, int nState, int nParam, int nParam2, int nParam3, int useCalcJac);
   extern rxode2EventSensLoadFull_t rxode2EventSensLoadFull;
