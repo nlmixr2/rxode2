@@ -104,4 +104,24 @@ rxTest({
       expect_equal(.s[[2]]$b, .s[[1]]$b, tolerance = 1e-12, label = .interp)
     }
   })
+
+  test_that("the sweep reads a covariate by time when an infusion stop is the last record", {
+    .txt <- "d/dt(a) <- -tcl * wt / 70 / v * a"
+    .p <- c(tcl = 1, v = 10)
+    .d <- data.frame(
+      time = c(0, 1, 2, 4, 8),
+      evid = c(1, 0, 0, 0, 0),
+      amt = c(100, 0, 0, 0, 0),
+      rate = c(10, 0, 0, 0, 0),
+      wt = c(70, 70, 80, 90, 120)
+    )
+    .n <- c("rx__sens_a_BY_tcl__", "rx__sens_a_BY_v__")
+    for (.i in c("locf", "nocb", "linear", "midpoint")) {
+      .s <- lapply(c(FALSE, TRUE), function(k) {
+        rxSolveAdjointRk4(.txt, .d, .p, names(.p), addlKeepsCov = k, covsInterpolation = .i, atol = 1e-9, rtol = 1e-9)
+      })
+      # one dose without a lag: addlKeepsCov changes nothing
+      expect_equal(.s[[2]][, .n], .s[[1]][, .n], tolerance = 1e-6)
+    }
+  })
 })
