@@ -19,7 +19,7 @@ for (.q in .prunedCase) {
     )
     if (.q$nonlinear) {
       # (dJ/dy and dJ/dtheta of a Rosenbrock step)
-      .x$center <- sub("exp(tcl+etacl)*center", "exp(tcl+etacl)*center/(1 + 0.05*center)", .x$center, fixed = TRUE)
+      .x$center <- sub("exp(tcl+etacl)*center", "0.02*exp(tcl+etacl)*center*center", .x$center, fixed = TRUE)
     }
     .et <- c("etaka", "etacl", "etaq")
     # the depot reads no eta but etaka: its other tangents are left out
@@ -60,7 +60,14 @@ for (.q in .prunedCase) {
           collapse = "\n"
         )
         .cs <- c("tka", "trate"[.case == "infusion"], unique(.g$e)) # (the etas of the tangents last)
-        .e <- .rxAdjointExpand(.txt, .cs, stiff = .rxAdjointMethodStiff(.q$method), slots = FALSE, jac = FALSE)
+        .e <- .rxAdjointExpand(
+          .txt,
+          .cs,
+          stiff = .rxAdjointMethodStiff(.q$method),
+          stiffSp = .rxAdjointMethodStiff(.q$method),
+          slots = FALSE,
+          jac = FALSE
+        )
         .mod <- rxode2(.e$text)
         .st <- .e$st
         if (is.null(.st)) {
