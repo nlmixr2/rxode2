@@ -2291,10 +2291,10 @@ static inline void postSolve(int *neq, int *idid, int *rc, int *i, double *yp, c
 
 int global_jt = 2;
 int global_mf = 22;
-// calc_jac() has the plain states of a sensitivity model only (trans["jac"] == "plain"): for the implicit methods'
-// block system (sensBlock.h) and nobody else, so global_jt stays 2
-static bool rxJacPlain = false;
-extern "C" int rxJacIsPlain(void) { return rxJacPlain; }
+// calc_jac() has the block Jacobian of a sensitivity model (trans["jac"] == "coupled"): the columns of the plain
+// states, for the implicit methods' block system (sensBlock.h) and nobody else, so global_jt stays 2
+static bool rxJacBlock = false;
+extern "C" int rxJacIsBlock(void) { return rxJacBlock; }
 int global_debug = 0;
 
 extern "C" void rxJacSrcSet(SEXP trans) {
@@ -2310,7 +2310,7 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // lines it is an empty stub.  The by-name `dydt` is the installed model unless
 // an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
-  if ((global_jt != 1 && !rxJacPlain) || calc_jac == NULL || c_dydt == NULL) return NULL;
+  if ((global_jt != 1 && !rxJacBlock) || calc_jac == NULL || c_dydt == NULL) return NULL;
   if ((c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
        rxDydtSwap != NULL) || c_dydt == rxDydtSwapState) {
     c_dydt = rxDydtSwap;
@@ -2584,7 +2584,7 @@ void rxUpdateFuns(SEXP trans){
   global_jt = 2;
   global_mf = 22;
   global_debug = 0;
-  rxJacPlain = strcmp(CHAR(STRING_ELT(trans, 1)), "plain") == 0;
+  rxJacBlock = strcmp(CHAR(STRING_ELT(trans, 1)), "coupled") == 0;
   if (strcmp(CHAR(STRING_ELT(trans, 1)),"fulluser") == 0){
     global_jt = 1;
     global_mf = 21;

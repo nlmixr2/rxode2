@@ -521,10 +521,11 @@ extern int gBufLast;
 extern int gBufLastPrinted;
 
 extern int maxSumProdN, SumProdLD, foundF0, foundF, foundLag, foundRate, foundDur,
-  foundPast, good_jac, jac_sens, extraCmt, badMd5, maxUdf;
+  foundPast, good_jac, jac_sens, jac_sensRow, extraCmt, badMd5, maxUdf;
 extern unsigned int found_jac, nmtime;
-// The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them has such a state
-// in it: the Jacobian of the plain states alone (jac_sens: some line has one)
+// The df()/dy() lines give the whole Jacobian; or, in a model with sensitivity states, none of them is by such a state
+// (jac_sens: some line is): the block Jacobian (sensBlock.h), "coupled" with rows of sensitivity states
+// (jac_sensRow, marked rx__jacBlock__), else "plain".
 #define rxJacGiven() (found_jac == 1 && good_jac == 1)
 #define rxJacPlainGiven() (rxJacGiven() && tb.sensi > 0 && !jac_sens && !rxAdjointLines())
 // an adjoint expansion (.rxAdjointExpand()): its sensitivity states have d/dt() = 0, so the lines of the plain states
