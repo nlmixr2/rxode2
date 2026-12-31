@@ -167,8 +167,8 @@
 #'
 #' ros54p (alone or as the stiff half of a composite) uses the model's
 #' `df(state)/dy(state)` lines, generated symbolically as for every
-#' Rosenbrock method in rxode2 (`.rxJacStateModel()`, shared with
-#' `rxSolve()`'s cache).
+#' Rosenbrock method in rxode2 (`.rxJacStateModel()`), for every state: the
+#' device solves the whole system.
 #'
 #' @param obj rxode2 model
 #' @return the model with the Jacobian, or `NULL` when it cannot be
@@ -179,13 +179,13 @@
   if (.rxGpuHasJac(obj)) {
     return(obj)
   }
-  .key <- paste0(rxModelVars(obj)$md5["parsed_md5"], "_jac")
+  .key <- paste0(rxModelVars(obj)$md5["parsed_md5"], "_jacFull")
   .c <- .rxSolveCacheGet(.key)
   if (is.null(.c) || !.rxJacCacheOk(.c)) {
     .c <- tryCatch(
       {
         ## symengine can warn while it differentiates special functions
-        .e <- suppressWarnings(.rxJacStateModel(obj))
+        .e <- suppressWarnings(.rxJacStateModel(obj, full = TRUE))
         .e$md5 <- rxModelVars(.e$obj)$md5["parsed_md5"]
         .e
       },

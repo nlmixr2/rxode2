@@ -15,6 +15,7 @@
 #include "ode/ode_rodas5p.h"
 
 #include "ode_nonautonomous.h"
+#include "odeinter.h"
 
 template <class OdeSolver>
 class RxImplicit : public OdeSolver {
@@ -28,6 +29,7 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
+    rxSensBlk               blk_; // the model's block system (blk_.n == 0: dense)
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -42,7 +44,13 @@ public:
         // Use copy semantics: Newton-based IRK methods cache sol_ at
         // construction time, so set_sol_external would leave stale pointers.
         this->set_sol(yp);
+        if (!rxSensBlkSetup(blk_, calc_jac_, neqOde)) return;
+        if constexpr (rosenbrock) this->set_sens_block(&blk_);
+        else this->newton_->set_sens_block(&blk_);
     }
+
+    // a Rosenbrock method takes the exact Jacobian; the others iterate
+    static constexpr bool rosenbrock = std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value;
 
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
     // OdeBase::step() sets dt_ only AFTER step_() returns, but Newton reads
@@ -79,12 +87,17 @@ protected:
     }
 
     void ode_jac(double *solin, double **Jout) override {
+        double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
+            (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
+        if (blk_.n > 0) {
+            blk_.eval(calc_jac_, dydt_, full_neq_, eval_time, solin, ind_, rosenbrock);
+            blk_.copyJ(Jout);
+            return;
+        }
         if (calc_jac_ == NULL) {
             OdeSolver::ode_jac(solin, Jout);
             return;
         }
-        double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
-            (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         std::fill(jac_flat_.begin(), jac_flat_.end(), 0.0);
         unsigned int nrowpd = (unsigned int)this->neq_;
         calc_jac_(full_neq_, eval_time, rxDydtState(full_neq_, solin), jac_flat_.data(), nrowpd);
