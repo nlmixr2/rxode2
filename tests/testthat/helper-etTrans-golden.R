@@ -104,8 +104,10 @@
 ## Canonicalize one etTrans() return value.  The only unstable piece is
 ## lib_name (an md5 of the loaded DLL), which changes on every rebuild.
 ## nobsMean/nobsSd/nobsCmt/nobsN postdate the snapshots and are tested in
-## test-etTrans-sparse-rich.R.
+## test-etTrans-sparse-rich.R; so does the mark of split doses "rxSplitRows"
+## (test-ettrans-twice.R).
 .etTransCanon <- function(x) {
+  attr(x, "rxSplitRows") <- NULL
   .cls <- attr(x, "class")
   .lst <- attr(.cls, ".rxode2.lst")
   if (!is.null(.lst)) {
