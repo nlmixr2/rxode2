@@ -765,10 +765,8 @@
 #' @param events an rxode2 event table (to mirror the state-j doses onto the
 #'   sensitivity compartments).
 #' @param jumpMap the jump map from `.rxDelaySensJumpMap()` (`$jumpMap`).
-#' @param addlDropSs as in [rxSolve()]: the `addl` repeats of a steady-state
-#'   dose are plain doses.
-#' @param resetCancelsPending as in [rxSolve()]: a reset cancels the `addl`
-#'   repeats after it.
+#' @param ctl the solve's [rxControl()]; its `addlDropSs`, `resetCancelsPending` and
+#'   `tieOrder` decide which `addl` repeats of a steady-state dose are plain doses.
 #' @param st ODE state names (`$st` from `.rxDelaySensJumpMap()`), for numeric-cmt
 #'   resolution.
 #' @return `.rxDelaySensJumpMap()`: list with `alagf`, `jumpMap`, and `st`, or
@@ -905,7 +903,7 @@
 #' @rdname dot-rxDelaySensJumpMap
 #' @export
 #' @keywords internal
-.rxDelaySensJumpEvents <- function(jumpMap, st, events, addlDropSs = TRUE, resetCancelsPending = TRUE) {
+.rxDelaySensJumpEvents <- function(jumpMap, st, events, ctl = NULL) {
   if (is.null(jumpMap) || length(jumpMap) == 0L || isTRUE(attr(st, "doseHistory"))) {
     return(events)
   }
@@ -983,10 +981,16 @@
   .addl[is.na(.addl)] <- 0
   .time <- .num("time", 0)
   .id <- if (is.null(.nm("id"))) rep(1L, nrow(.ev)) else .ev[[.nm("id")]]
-  # a reset before the first repeat cancels the repeats
+  .addlDropSs <- !identical(ctl$addlDropSs, FALSE)
+  # a reset before the first repeat cancels the repeats (one at the dose's time
+  # comes after it only in data order)
   .canceled <- function(r) {
-    resetCancelsPending &&
-      isTRUE(any(.evid %in% 3:4 & .id == .id[r] & .time > .time[r] & .time <= .time[r] + .ii[r]))
+    if (identical(ctl$resetCancelsPending, FALSE)) {
+      return(FALSE)
+    }
+    .after <- .time > .time[r] |
+      (identical(ctl$tieOrder, "data") & .time == .time[r] & seq_along(.time) > r)
+    isTRUE(any(.evid %in% 3:4 & .id == .id[r] & .after & .time <= .time[r] + .ii[r]))
   }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
@@ -997,7 +1001,7 @@
       .row <- .ev[.r, , drop = FALSE]
       .row[[.cmtCol]] <- .jm$sensCmt
       if (.ssBolus[.r]) {
-        if (.addl[.r] < 1 || !addlDropSs || !(.evid[.r] %in% c(1, 4, NA)) || .canceled(.r)) {
+        if (.addl[.r] < 1 || !.addlDropSs || !(.evid[.r] %in% c(1, 4, NA)) || .canceled(.r)) {
           next
         }
         .t <- .time[.r] + .ii[.r]

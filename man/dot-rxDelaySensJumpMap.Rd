@@ -9,7 +9,7 @@
 \usage{
 .rxDelaySensJumpMap(model, calcSens)
 
-.rxDelaySensJumpEvents(jumpMap, st, events, addlDropSs = TRUE, resetCancelsPending = TRUE)
+.rxDelaySensJumpEvents(jumpMap, st, events, ctl = NULL)
 
 .rxDelaySensJump(model, calcSens, events)
 
@@ -31,11 +31,8 @@ sensitivity compartments).}
 \item{keyTxt}{normalized model text used as the cache key (pass \code{rxNorm(model)}
 if already computed, else it is derived).}
 
-\item{addlDropSs}{as in \code{\link[=rxSolve]{rxSolve()}}: the \code{addl} repeats of a steady-state
-dose are plain doses.}
-
-\item{resetCancelsPending}{as in \code{\link[=rxSolve]{rxSolve()}}: a reset cancels the \code{addl}
-repeats after it.}
+\item{ctl}{the solve's \code{\link[=rxControl]{rxControl()}}; its \code{addlDropSs}, \code{resetCancelsPending} and
+\code{tieOrder} decide which \code{addl} repeats of a steady-state dose are plain doses.}
 }
 \value{
 \code{.rxDelaySensJumpMap()}: list with \code{alagf}, \code{jumpMap}, and \code{st}, or

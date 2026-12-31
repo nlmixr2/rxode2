@@ -161,6 +161,13 @@ rxTest({
     .ev <- et(amt = 10, cmt = "a", ss = 1, ii = 1) |> et(c(0.1, 0.5, 0.9))
     .chk("alag past ii, jump on the dose", .lag, .ev, base::replace(.p, "tau", 0.3))
     .chk("alag past ii", paste0(.txt, "\nalag(a) <- 9.5"), .ss() |> et(.tt), .p)
+    .p53 <- base::replace(.p, "tau", 5.3)
+    .chk("alag past ii, tau > ii", paste0(.txt, "\nalag(a) <- 9.5"), .ss() |> et(.tt), .p53)
+    .chk("jump just after the dose", paste0(.txt, "\nalag(a) <- 3"), .ss() |> et(.tt), .p)
+    .ev <- et(amt = 7, cmt = "a") |> et(amt = 10, cmt = "a", time = 1.1, ss = 2, ii = 4) |> et(.tt)
+    .chk("ss = 2, tau > ii", .txt, .ev, .p53)
+    .chk("one repeat", .txt, .ss(addl = 1) |> et(.tt), .p)
+    .chk("anderson", .txt, .ss() |> et(.tt), .p, ssMethod = "anderson")
     # delay() longer than ii, one steady-state dose: no jump has arrived yet
     .chk(
       "minSS = maxSS = 1, tau > ii",
@@ -174,8 +181,22 @@ rxTest({
     # a reset before the first repeat cancels the repeats
     .jm <- list(list(stateJ = "a", sensCmt = "s"))
     .ev <- .ss(addl = 2) |> et(time = 2, evid = 3)
-    expect_equal(sum(.rxDelaySensJumpEvents(.jm, c("a", "b", "s"), .ev)$cmt %in% "s"), 0L)
-    expect_equal(sum(.rxDelaySensJumpEvents(.jm, c("a", "b", "s"), .ev, TRUE, FALSE)$cmt %in% "s"), 1L)
+    .n <- function(ev, ...) sum(.rxDelaySensJumpEvents(.jm, c("a", "b", "s"), ev, list(...))$cmt %in% "s")
+    expect_equal(.n(.ev), 0L)
+    expect_equal(.n(.ev, resetCancelsPending = FALSE), 1L)
+    .ev <- data.frame(
+      time = 0,
+      evid = c(1, 3),
+      amt = c(10, 0),
+      cmt = c("a", NA),
+      ss = c(1, 0),
+      ii = c(4, 0),
+      addl = c(2, 0)
+    )
+    expect_equal(.n(.ev, tieOrder = "data"), 0L)
+    expect_equal(.n(.ev, tieOrder = "evid"), 1L)
+    .ev <- rbind(cbind(id = 1, .ev[1, ]), cbind(id = 2, base::replace(.ev[2, ], "time", 2)))
+    expect_equal(.n(.ev), 1L)
     # ss without ii is a plain dose
     .ev <- suppressWarnings(as.data.frame(.ss() |> et(.tt)))
     .ev$ii <- 0
