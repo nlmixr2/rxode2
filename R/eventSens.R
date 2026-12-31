@@ -831,7 +831,7 @@
     warning(
       "event sensitivities: alag(",
       attr(.lag, "cmt"),
-      ") depends on a state or a delay(); the moving-time jump is not supported, so the sensitivities ",
+      ") depends on a state or a delay() and the moving-time jump cannot serve it, so the sensitivities ",
       "of this model do not include the effect of alag()/f()/rate()/dur() at the doses",
       call. = FALSE
     )
@@ -840,17 +840,20 @@
   mode
 }
 
-#' Does a modeled alag() depend on the states?
+#' Does a modeled alag() depend on the states in a way the jump cannot serve?
 #'
-#' A state-dependent lag is evaluated at the dose's own time (or the initial
-#' state), so its d(tau)/dp needs the sensitivities at that time; the jump
-#' runtime only has them at the arrival time, so such models use "fd".  A lag
-#' that reads delay() is read from the history, so it uses "fd" only at the
-#' orders the jump refuses for the right-hand side.
+#' A state-dependent lag is read at the dose's own time (or the initial state).
+#' The solve keeps the state of that read, and the derivatives of alag() read
+#' it again at the arrival (rxEsLag()), so d(alag)/dp has the sensitivities at
+#' the time the lag was read.  Not served (so the model uses "fd"): third
+#' order; an f() of that compartment that reads the time, a covariate or the
+#' history, whose rows move with the lag at the arrival's state; and a delay()
+#' in alag() whose duration reads a state, or at an order the jump refuses for
+#' the right-hand side.
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
-#' @return `TRUE` (attribute `cmt`: the lagged state) when any modeled alag() depends on a state
+#' @return `TRUE` (attribute `cmt`: the lagged state) when the jump cannot serve a modeled alag()
 #' @author Matthew L. Fidler
 #' @noRd
 .rxEventSensStateLag <- function(obj, map) {
@@ -880,15 +883,46 @@
     ) {
       return(structure(TRUE, cmt = .cmt))
     }
-    .sym <- .hold$sym
-    for (.s in map$states) {
-      .d <- tryCatch(symengine::D(.sym, .rxSEres(.s)), error = function(e) NULL)
-      if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
-        return(structure(TRUE, cmt = .cmt))
-      }
+    if (.rxEventSensReads(.hold$sym, map$states) && !.rxEventSensStateLagOk(.model, .cmt, map)) {
+      return(structure(TRUE, cmt = .cmt))
     }
   }
   FALSE
+}
+
+#' Does a symbolic expression change with one of the states?
+#' @param sym symengine expression.
+#' @param states State names.
+#' @return `TRUE` or `FALSE`.
+#' @noRd
+.rxEventSensReads <- function(sym, states) {
+  for (.s in states) {
+    .d <- tryCatch(symengine::D(sym, .rxSEres(.s)), error = function(e) NULL)
+    if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
+#' Can the jump serve a state-dependent alag() of this compartment?
+#' @param model Loaded symbolic model.
+#' @param cmt Compartment name of the alag().
+#' @param map result of `.rxEventSensMap(obj)`
+#' @return `FALSE` at third order, or when the compartment's f() moves with its arrival.
+#' @noRd
+.rxEventSensStateLagOk <- function(model, cmt, map) {
+  if (!is.null(map$map3)) {
+    return(FALSE)
+  }
+  .fn <- paste0("rx_f_", cmt, "_")
+  if (!exists(.fn, envir = model, inherits = FALSE)) {
+    return(TRUE)
+  }
+  .f <- get(.fn, envir = model)
+  length(.rxEventSensFArriveSyms(.f, .rxSEres(c(map$states, map$sensParams)))) == 0L &&
+    length(.rxTlCalls(.f)) == 0L &&
+    !grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(.f), perl = TRUE)
 }
 
 #' Can the jump move a dose at the orders the model carries?
@@ -2075,6 +2109,35 @@
   sym
 }
 
+#' Does an f() read the arrival so that the history its alag() reads is missing?
+#'
+#' The shift d of an f() row does not carry the history an alag() reads.  A
+#' tad()/tafd() of that f() alone reads the dose's own time, which does not
+#' change it, so it is left to move with nothing; `t`, or a tad()/tafd() beside
+#' a tlast()/tfirst(), has no such rule and stops.
+#'
+#' @param sym symbolic f() expression.
+#' @param follow,model the symbolic model and its follower.
+#' @param nm Compartment name.
+#' @param lagged Compartments whose f() moves with their alag().
+#' @return `TRUE` when the history calls of the f() are to be left alone.
+#' @noRd
+.rxEventSensFLagHist <- function(sym, follow, model, nm, lagged) {
+  if (!(nm %in% lagged) || length(.rxTlCalls(follow(get(paste0("rx_lag_", nm, "_"), envir = model)))) == 0L) {
+    return(FALSE)
+  }
+  .calls <- names(.rxTlCalls(sym))
+  .tad <- grepl("^(tad|tafd)0?\\(", .calls)
+  if ("t" %in% .rxEventSensFreeSyms(sym) || (any(.tad) && !all(.tad))) {
+    stop(
+      "event sensitivities are not supported for an alag() that reads the dose history together with an f() of ",
+      "the same compartment that reads t, or tad()/tafd() beside tlast()/tfirst(); use eventSens = \"fd\"",
+      call. = FALSE
+    )
+  }
+  any(.tad)
+}
+
 #' alag() text of each compartment whose f() reads the time, the dose history
 #' or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
@@ -2254,13 +2317,10 @@
   .symOf <- function(symName, nm, kind, slots = TRUE) {
     .sym <- .follow(get(symName, envir = .model))
     if (kind != "f") {
-      return(list(sym = .sym, tz = .tlZ(.sym, kind)))
+      ## (third order, `slots` = FALSE: only an alag() is refused there; rate()/dur() carry no dose-time term)
+      return(list(sym = .sym, tz = if (slots || kind == "lag") .tlZ(.sym, kind)))
     }
-    ## the shift d below is differentiated with the history of the dose's own
-    ## time, so an alag() that reads the history moves only t in f()
-    .lagHist <- nm %in%
-      names(.fLag) &&
-      length(.rxTlCalls(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)))) > 0L
+    .lagHist <- .rxEventSensFLagHist(.sym, .follow, .model, nm, names(.fLag))
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
     .tz <- if (!.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params, ownOf = if (!slots) nm)
     if (!is.null(.tz)) {
@@ -2316,10 +2376,10 @@
     list(sym = .sym, tz = .tz)
   }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  ## an alag() that reads tlast()/tfirst() also moves with the earlier doses'
-  ## lag (.rxEventSensTlZ())
+  ## an alag(), rate() or dur() that reads tlast()/tfirst() also moves with the
+  ## earlier doses' lag (.rxEventSensTlZ())
   .tlZ <- function(sym, kind) {
-    if (kind == "lag") .rxEventSensTlZ(.model, sym, .states, .params)
+    if (kind != "f") .rxEventSensTlZ(.model, sym, .states, .params)
   }
   .tlD <- function(sym, tz, kind, p, q = NULL) {
     if (is.null(tz)) {

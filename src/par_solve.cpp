@@ -602,6 +602,11 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsSsFullIi,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
    "equal to its interval (ii) are not supported; use first-order sensitivities"},
+  {rxExtErrEsLagCov,
+   "forward sensitivities of an estimated alag() are not supported with addlKeepsCov = TRUE and a linear, spline "
+   "or pchip interpolated covariate that changes within the subject; use locf, nocb or midpoint, or "
+   "addlKeepsCov = FALSE; an adjoint method also stops where the right-hand side steps with a lagged dose's covariates "
+   "(use sensMethod=\"forward\")"},
   {rxExtErrEsReread,
    "a modeled rate() or dur() changes while its infusion runs: forward sensitivities do not support this for "
    "a steady-state dose, a compartment of linCmt() or, with nonmem = TRUE, where another infusion stops; "
@@ -3035,7 +3040,7 @@ static inline void _rxPushRetime(rx_solving_options_ind *_ind, int rawStart) {
   for (int rawIdx = rawStart; rawIdx < _ind->n_all_times; rawIdx++) {
     _ind->idx = rawIdx;
     _ind->timeThread[rawIdx] = getTime__(rawIdx, _ind, 1);
-    lagTimed(_ind, rawIdx, -1);
+    lagTimed(_ind, rawIdx, -1, _ind->solve);
   }
   _ind->idx = savedIdx;
   _ind->wh = savedWh; _ind->cmt = savedCmt; _ind->wh100 = savedWh100;
@@ -3299,13 +3304,13 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
     if (startWhI == EVIDF_INF_DUR) {
       ind->timeThread[raw] = ind->timeThread[startRaw] + getAllTimes(ind, raw) -
         getAllTimes(ind, startRaw);
-      lagTimed(ind, raw, startRaw);
+      lagTimed(ind, raw, startRaw, NULL);
       return;
     }
     double t = handleInfusionItem(raw, rx, op, ind, yp);
     if (!ISNA(t)) {
       ind->timeThread[raw] = t;
-      lagTimed(ind, raw, -1);
+      lagTimed(ind, raw, -1, yp);
     }
     return;
   }
@@ -3349,7 +3354,7 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
     int naOk = startRaw >= ind->n_all_times_orig && !(rx->needSort & needSortFState);
     double t = ind->timeThread[startRaw] +
       getInfusionRateFDur(raw, infBidx, infEidx, rx, ind, yp, naOk);
-    if (!ISNA(t)) lagTimed(ind, raw, startRaw);
+    if (!ISNA(t)) lagTimed(ind, raw, startRaw, NULL);
     if (!ISNA(t) && t != ind->timeThread[raw]) {
       ind->timeThread[raw] = t;
       changed = 1;
@@ -3434,7 +3439,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     double rawTime = getAllTimes(ind, raw);
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       getLag(ind, ind->id, cmt, rawTime, yp);
-    if (!ISNA(newTime)) lagTimed(ind, raw, -1);
+    if (!ISNA(newTime)) lagTimed(ind, raw, -1, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
@@ -3493,14 +3498,14 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
     ind->idx = i;
     if (!isObs(getEvid(ind, i))) {
       time[i] = getTime__(ind->ix[i], ind, 1);
-      lagTimed(ind, i, -1);
+      lagTimed(ind, i, -1, ind->solve);
       ind->ixds++;
     } else {
       if (getEvid(ind, i) == 3) {
         ind->curShift -= rx->maxShift;
       }
       time[i] = getTime__(ind->ix[i], ind, 1);
-      lagTimed(ind, i, -1);
+      lagTimed(ind, i, -1, ind->solve);
     }
     // this subject's own times only: op->naTime stays set until the next
     // solve set-up, and a caller that solves a subject again (nlmixr2est)
@@ -7335,11 +7340,11 @@ void handleSS(int *neq,
       int wh0 = ind->wh0; ind->wh0=1;
       curLagExtra = getLag(ind, neq[1], ind->cmt, lagT, yp) - lagT;
       if (ind->idx >= 0) {
-        lagTimed(ind, ind->ix[ind->idx], -1);
+        lagTimed(ind, ind->ix[ind->idx], -1, yp);
         // its infusion starts and stops with it (a bolus has no start: its own record keeps the read that timed it)
         if (isRateDose) {
-          lagTimed(ind, ssApplied.raw(ssApplied.start), ind->ix[ind->idx]);
-          lagTimed(ind, ssApplied.raw(ssApplied.stop), ind->ix[ind->idx]);
+          lagTimed(ind, ssApplied.raw(ssApplied.start), ind->ix[ind->idx], NULL);
+          lagTimed(ind, ssApplied.raw(ssApplied.stop), ind->ix[ind->idx], NULL);
         }
       }
       ind->wh0 = wh0;

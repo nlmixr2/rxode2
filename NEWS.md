@@ -1265,6 +1265,12 @@
 
 - Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
+- Event sensitivities of an `alag()` that reads a state have their jump (the columns were 0), with
+  `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
+  linear, spline or pchip covariate that changes there now stop with a message), and a `rate()`, `dur()` or `f()`
+  reading `tlast0()` beside a modeled `alag()` carries the earlier doses' lag.
+  An adjoint method stops for an `f()` reading `tlast0()` / `tfirst0()` beside an estimated `alag()` (it
+  returned `NaN`).
 - Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,
   `tafd()`): the jump at the moved dose now reads them just after the dose (`tad() > 0` was taken as false
   there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;

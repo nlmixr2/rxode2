@@ -2,6 +2,7 @@
 #ifndef __RXODE2PARSEGETTTIME_H__
 #define __RXODE2PARSEGETTTIME_H__
 #include "needSortDefines.h"
+#include "rxMemAlloc.h"
 #include "rxode2dataErr.h"
 #if defined(__cplusplus)
 
@@ -117,9 +118,48 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
   return ind->_newind;
 }
 
-// The solve has timed the record `raw` with the alag() it just read (from = -1)
+// The state record `raw`'s alag() was last read with, or NULL
+static inline double *lagStateOf(rx_solving_options_ind *ind, int raw) {
+  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  if (!(rx->needSort & needSortAlagState) || raw < 0 || raw >= ind->lagYCap) return NULL;
+  const rx_solving_options *op = ind->op ? ind->op : &op_global;
+  double *y = ind->lagY + (size_t)raw * op->neq;
+  return ISNAN(y[0]) ? NULL : y;
+}
+
+// The state the derivatives of the current record's alag() are read at: for one that reads a state, the states and
+// their sensitivities of the read that timed the record, else `y`
+static inline double *lagStateRead(rx_solving_options_ind *ind, double *y) {
+  double *kept = ind->idx >= 0 && ind->idx < ind->n_all_times ? lagStateOf(ind, ind->ix[ind->idx]) : NULL;
+  return kept != NULL ? kept : y;
+}
+
+// Keep `y` as that state (NULL: none)
+static inline void lagStateKeep(rx_solving_options_ind *ind, int raw, const double *y) {
+  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  const rx_solving_options *op = ind->op ? ind->op : &op_global;
+  if (!(rx->needSort & needSortAlagState) || raw < 0 || op->neq <= 0) return;
+  if (raw >= ind->lagYCap) {
+    if (y == NULL) return;
+    int cap = raw >= ind->n_all_times ? raw + 1 : ind->n_all_times;
+    double *b = (double*) rxMemRealloc(indOwnAlloc, ind->lagY, (size_t)cap * op->neq * sizeof(double));
+    if (b == NULL) return;
+    for (size_t k = (size_t)ind->lagYCap * op->neq; k < (size_t)cap * op->neq; ++k) b[k] = R_NaN;
+    ind->lagY = b;
+    ind->lagYCap = cap;
+  }
+  double *to = ind->lagY + (size_t)raw * op->neq;
+  if (y == NULL) {
+    to[0] = R_NaN;
+  } else if (to != y) {
+    memcpy(to, y, (size_t)op->neq * sizeof(double));
+  }
+}
+
+// The solve has timed the record `raw` with the alag() it just read with the state `y` (from = -1)
 // or by the time of the record `from`
-static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
+static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from, const double *y) {
+  lagStateKeep(ind, raw, from < 0 ? y : lagStateOf(ind, from));
   rxLagLog *log = ind->lagLog;
   if (log != NULL) log->call(log, ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
 }
@@ -375,7 +415,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
-    lagTimed(ind, idx + 1, started ? idx : -1);
+    lagTimed(ind, idx + 1, started ? idx : -1, NULL);
   } else {
     updateDurNonPositive(idx, ind, dur, laggedStart);
   }
@@ -452,7 +492,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
-    lagTimed(ind, idx + 1, started ? idx : -1);
+    lagTimed(ind, idx + 1, started ? idx : -1, NULL);
   } else {
     updateRateNonPositive(idx, ind, laggedStart);
   }
