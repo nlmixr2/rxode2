@@ -4573,7 +4573,7 @@ static inline void solveSSCycle(int *neq,
                    tau, xp, id, i, nx, istate, op, ind, u_inis, ctx);
       xp = tau;
     }
-    _esClockJump(rx, ind, id, neq[0], yp, tau);
+    _esClockJump(rx, ind, id, neq[0], yp, tau, -1);
     *istate = 1;
     done = tau;
   }

@@ -2903,7 +2903,9 @@
   .clk <- .clk[vapply(.clk, function(.r) any(vapply(.params, function(.p) tlD(.r, .p) != "0", NA)), NA)]
   for (.r in .clk) {
     .k <- nrow(.val)
-    if (is.null(.k)) .k <- 0L
+    if (is.null(.k)) {
+      .k <- 0L
+    }
     .val <- rbind(.val, data.frame(k = .k, expr = rxFromSE(.r), stringsAsFactors = FALSE))
     .mtUsed <- unique(c(.mtUsed, setdiff(.rxEventSensFreeSyms(.r), .rxSEres(.states))))
     for (.p in .params) {

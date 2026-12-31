@@ -16,7 +16,7 @@ rxTest({
     ))
   }
   .diff <- function(f, p, v, h = 1e-4) {
-    .d <- replace(0 * p, v, h)
+    .d <- base::replace(0 * p, v, h)
     (8 * (f(p + .d) - f(p - .d)) - (f(p + 2 * .d) - f(p - 2 * .d))) / (12 * h)
   }
   # first- and second-order sensitivities of cent against central differences (of the states, and of the first order)
@@ -143,10 +143,10 @@ rxTest({
     .ev <- et(amt = 100) |> et(.obs)
     .check(.two("tad() > 1", "tad(cent) > 1"), .ev, .p["tl"])
     .m <- rxode2(.two("tad() > 1.5", "tad() > exp(tp)"), calcSens = c("tl", "tp"))
-    expect_error(
-      suppressWarnings(.slv(.m, c(tl = log(0.5), tp = log(1.5)), .ev)),
-      "another switch of the right-hand side falls at the same time"
+    .out <- capture.output(
+      expect_error(suppressWarnings(.slv(.m, c(tl = log(0.5), tp = log(1.5)), .ev)), "could not solve")
     )
+    expect_true(any(grepl("falls at the same time and does not move with it", .out)))
   })
 
   test_that("what has no jump warns", {
@@ -154,7 +154,7 @@ rxTest({
     expect_warning(rxode2(.mod("tad()^2 > 4"), calcSens = "tl"), "has no jump")
     expect_warning(rxode2(.mod("tad() > 0.1*cent"), calcSens = "tl"), "has no jump")
     expect_warning(
-      rxode2(.mod("tad() > 1"), calcSens = "tl", calcSens2 = "tl", calcSens3 = "tl"),
+      rxode2(.mod("tad() > exp(tp)", ""), calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"),
       "has no jump"
     )
     # nothing moves
