@@ -2782,10 +2782,7 @@
     ) {
       .r <- .rxClockRoot(.a[[1L]] - .a[[2L]])
       if (is.null(.r) || .delay || any(.rxEventSensFreeSyms(.r$g) %in% c("t", .st))) {
-        .free <- .rxEventSensFreeSyms(e)
-        if (any(.free %in% .rxSEres(params)) || !is.null(.rxTlSensInfo(model, states, params, list(e)))) {
-          .refused[[as.character(e)]] <<- e
-        }
+        if (.rxClockMoves(model, states, params, e)) .refused[[as.character(e)]] <<- e
       } else if (paste(.r$g) != "0") {
         .root[[as.character(.r$root)]] <<- .r$root
       }
@@ -3134,34 +3131,37 @@
   )
 }
 
-#' Warn about a switch on the dose clock that moves and has no jump
+#' The switches on the dose clock that move with a parameter
 #'
 #' `tad() > 1` moves with a modeled alag(), `tad() > exp(tp)` with `tp` too
 #' (#3251).
 #'
-#' @param model symengine environment
-#' @param states state names
-#' @param params sensitivity parameters
-#' @param what what is wrong, for the message
-#' @param second second-order sensitivities
-#' @param served whether the switches with a root have their jump
-#' @return the comparisons, invisibly
+#' @param served leave out the ones that have their jump (`.rxEventSensMtime()`)
+#' @inheritParams .rxClockSwitches
+#' @return their text
 #' @noRd
-.rxDoseClockSwitchCheck <- function(model, states, params, what = "sensitivities", second = FALSE, served = TRUE) {
+.rxClockMoving <- function(model, states, params, second = FALSE, served = FALSE) {
   .sw <- .rxClockSwitches(model, states, params, second)
-  .e <- .sw$refused
-  if (!served) {
-    .e <- c(.e, Filter(function(.r) {
-      any(.rxEventSensFreeSyms(.r) %in% .rxSEres(params)) || !is.null(.rxTlSensInfo(model, states, params, list(.r)))
-    }, .sw$root))
-  }
-  .e <- unique(vapply(.e, function(.x) rxFromSE(.x), ""))
+  .e <- c(.sw$refused, if (!served) Filter(function(.r) .rxClockMoves(model, states, params, .r), .sw$root))
+  unique(vapply(.e, function(.x) rxFromSE(.x), ""))
+}
+
+.rxClockMoves <- function(model, states, params, e) {
+  any(.rxEventSensFreeSyms(e) %in% .rxSEres(params)) || !is.null(.rxTlSensInfo(model, states, params, list(e)))
+}
+
+#' Warn about a switch on the dose clock that moves and has no jump
+#'
+#' @inheritParams .rxClockMoving
+#' @return the switches, invisibly
+#' @noRd
+.rxDoseClockSwitchCheck <- function(model, states, params, second, served) {
+  .e <- .rxClockMoving(model, states, params, second, served)
   if (length(.e) > 0L) {
     warning(
-      what,
-      ": the switch of the right-hand side at ",
+      "sensitivities: the switch of the right-hand side at ",
       paste0("'", .e, "'", collapse = ", "),
-      " moves with a sensitivity parameter (or a modeled alag()) and has no jump; ",
+      " moves with a sensitivity parameter or a modeled alag() and has no jump; ",
       "the sensitivities to it are wrong there",
       call. = FALSE
     )

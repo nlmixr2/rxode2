@@ -1271,8 +1271,11 @@
   second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
   message (#3224).
 
-- A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
-  sensitivity jump; building the forward sensitivities now warns, and the adjoint methods decline it (#3251).
+- The forward sensitivities now jump at a condition that switches a fixed time after a dose (`tad() > 1`,
+  `t > tlast(depot) + exp(tp)`, `tafd() > 2`) when a modeled `alag()` moves the dose or the threshold has a
+  parameter.  Before, the jump was missing and the sensitivities were wrong without a message.  First and
+  second order, for every dose of a regimen, steady state included; a third order, a threshold that reads a
+  state and `matExp()` models warn (#3251).
 
 - The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
   also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,
