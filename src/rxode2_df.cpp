@@ -139,29 +139,11 @@ static SEXP rxRepFromFirstSim(SEXP col, int rowsPerSim, int nsim) {
   return R_NilValue;
 }
 
-// Record that stops the fixed rate/duration infusion the output row `i` starts,
-// or -1 when none is found.  In order of preference: the pairing etTrans()
-// recorded (nlmixr2/rxode2#1348); the INFRM record, which is the stop of a
-// steady-state dose into a compartment with a modeled alag() (see
-// _rxTranslateSsLagDoseInto(), the one start whose stop carries a different
-// evid); the first stop carrying the same evid, which is what the translator
-// emits for every other start; and last the historical scan, which matches the
-// rate type and compartment alone and so took the stop of a differently
-// flagged infusion at the same rate into the same compartment.
-static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
-                                   double curAmt, int *dullRate) {
-  int cur = ind->ix[i];
-  if (isInfusionUnpaired(ind, cur)) return -1;
-  int mate = getInfusionMateRecord(ind, cur);
-  if (mate != -1) {
-#pragma omp atomic write
-    *dullRate = 0;
-    return mate;
-  }
-  int curEvid = getEvid(ind, cur);
-  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
-  getWh(curEvid, &wh, &cmt, &wh100, &whI, &wh0);
-  int ssLagged = (wh0 == EVID0_SS0 || wh0 == EVID0_SS20);
+// The historical candidate scan of rxDfInfusionStop(): the stop of the same rate
+// and compartment, preferring the evid (or INFRM for a lagged ss start).
+static inline int rxDfInfusionStopScan(rx_solving_options_ind *ind, int di_p,
+                                       double curAmt, int curEvid, int ssLagged,
+                                       int *dullRate) {
   int sameEvid = -1, loose = -1;
   for (int jjj = di_p; jjj < ind->ndoses; jjj++) {
     if (getDoseNumber(ind, jjj) != -curAmt) continue;
@@ -180,6 +162,37 @@ static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
     if (loose == -1) loose = recJ;
   }
   return sameEvid != -1 ? sameEvid : loose;
+}
+
+// Record that stops the fixed rate/duration infusion the output row `i` starts,
+// or -1 when none is found.  In order of preference: the pairing etTrans()
+// recorded (nlmixr2/rxode2#1348); the INFRM record, which is the stop of a
+// steady-state dose into a compartment with a modeled alag() (see
+// _rxTranslateSsLagDoseInto(), the one start whose stop carries a different
+// evid); the first stop carrying the same evid, which is what the translator
+// emits for every other start; and last the historical scan, which matches the
+// rate type and compartment alone and so took the stop of a differently
+// flagged infusion at the same rate into the same compartment.
+static inline int rxDfInfusionStop(rx_solving_options_ind *ind, int i, int di_p,
+                                   double curAmt, int *dullRate) {
+  int cur = ind->ix[i];
+  if (isInfusionUnpaired(ind, cur)) return -1;
+  int mate = getInfusionMateRecord(ind, cur);
+  // only a record AFTER this one can stop the infusion it starts, the same
+  // guard the other readers of the pairing apply.  The walk reaches this with
+  // a stop record of its own when a modeled alag() moves a later dose past it,
+  // and the pairing then answers with that stop's start, which is earlier.
+  if (mate != -1 && mate <= cur) mate = -1;
+  if (mate != -1) {
+#pragma omp atomic write
+    *dullRate = 0;
+    return mate;
+  }
+  int curEvid = getEvid(ind, cur);
+  int wh = 0, cmt = 0, wh100 = 0, whI = 0, wh0 = 0;
+  getWh(curEvid, &wh, &cmt, &wh100, &whI, &wh0);
+  int ssLagged = (wh0 == EVID0_SS0 || wh0 == EVID0_SS20);
+  return rxDfInfusionStopScan(ind, di_p, curAmt, curEvid, ssLagged, dullRate);
 }
 
 // The output-record walk: what rxode2_df() does at each record of a subject

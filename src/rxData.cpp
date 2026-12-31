@@ -4961,6 +4961,7 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
+double rxHmaxUserG = 0.0;   // the hmax the user gave, 0 when it is taken from the data (ros4's step limit, ros4.cpp)
 // A computed hmax (hmax=NA or NULL) comes from the observation spacing, which
 // can be far smaller than the longest stretch a solve covers in one call (a
 // record gap or a steady-state interval); keep the cap from spending more than
@@ -5063,6 +5064,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    rxHmaxUserG = hmax0;
     DataFrame dataf = as<DataFrame>(ev1);
     CharacterVector dfNames = dataf.names();
     int dfN = dfNames.size();
@@ -5098,15 +5100,42 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     if (_globals.ginfPair != NULL) free(_globals.ginfPair);
     _globals.ginfPair = NULL;
     SEXP infPairS = Rf_getAttrib(ev1, Rf_install("rxInfPair"));
-    if (TYPEOF(infPairS) == INTSXP && Rf_length(infPairS) > 1) {
+    bool infPairRec = (TYPEOF(infPairS) == INTSXP && Rf_length(infPairS) > 1);
+    // etTrans() records a pairing only for the infusions the start/stop scans
+    // would pair wrongly, so without one those scans walk the subject's whole
+    // dose list for every infusion record (nlmixr2/rxode2#3115).
+    // rxFillInfusionPairs() writes the pairing they would reach for the rest,
+    // per subject below, so the table is kept for any fixed rate or duration
+    // infusion and not only for a recorded pairing.
+    // A model that pushes doses while solving (evid_(), bolus(), infuse(), ...)
+    // adds records after this runs, and the scans pair over the records as they
+    // stand then, so such a model keeps the scans and whatever etTrans()
+    // recorded (etTrans() declines its own work for these models the same way,
+    // src/etTran.cpp).
+    SEXP mvFlagsIP = rxSolveDat->mv[RxMv_flags];
+    bool infPairPush = (TYPEOF(mvFlagsIP) == INTSXP &&
+                        Rf_length(mvFlagsIP) > RxMvFlag_evid_ &&
+                        INTEGER(mvFlagsIP)[RxMvFlag_evid_] != 0);
+    bool infPairFix = false;
+    for (int k = infPairPush ? 0 : evid.size(); k--;) {
+      int e = _globals.gevid[k];
+      if (!isDose(e)) continue;
+      int wh, dCmt, wh100, whI, wh0;
+      getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
+      if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
+        infPairFix = true;
+        break;
+      }
+    }
+    if (infPairRec || infPairFix) {
       int nr = evid.size();
       _globals.ginfPair = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
       if (_globals.ginfPair == NULL){
         rxSolveFree();
         stop(_("can not allocate enough memory to load infusion pairing"));
       }
-      int *ip = INTEGER(infPairS);
-      for (int k = 0; k + 1 < Rf_length(infPairS); k += 2) {
+      int *ip = infPairRec ? INTEGER(infPairS) : NULL;
+      for (int k = 0; infPairRec && k + 1 < Rf_length(infPairS); k += 2) {
         int s0 = ip[k] - 1, e0 = ip[k+1] - 1;
         if (s0 < 0 || s0 >= nr) continue;
         if (ip[k+1] == 0) {
@@ -5520,6 +5549,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           ind->n_all_times      = groupNAll;
           ind->n_all_times_orig = groupNAll;
           ind->ndoses           = ndoses;
+          // every id of a homogeneous group shares the one record slice, so
+          // the pairing is written once for the group
+          if (!infPairPush && gid == 0) rxFillInfusionPairs(ind);
           ind->nevid2           = groupNevid2;
           ind->HMAX             = curHmax;
           // A homogeneous group is ONE translated subject, so the per-id
@@ -5637,6 +5669,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             // Finalize last solve.
             ind->n_all_times    = ndoses+nobs;
             ind->n_all_times_orig = ind->n_all_times;
+            if (!infPairPush) rxFillInfusionPairs(ind);
             if (rx->mixnum) rxSetIndMix(ind, nsub, mixUnif);
             if (ind->n_all_times > rx->maxAllTimes) rx->maxAllTimes= ind->n_all_times;
             ind->cov_ptr = &(_globals.gcov[curcovi]);
@@ -5750,6 +5783,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       // Finalize the prior individual
       ind->n_all_times    = ndoses+nobs;
       ind->n_all_times_orig = ind->n_all_times;
+      if (!infPairPush) rxFillInfusionPairs(ind);
       if (rx->mixnum) rxSetIndMix(ind, nsub, mixUnif);
       if (ind->n_all_times > rx->maxAllTimes) rx->maxAllTimes= ind->n_all_times;
       ind->cov_ptr = &(_globals.gcov[curcovi]);
