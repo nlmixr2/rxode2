@@ -142,6 +142,10 @@ static inline int handleCmtPropertyIndLin(nodeInfo ni, char *name, char *v) {
     sAppendN(&sbDt, " = ", 3);
     sAppend(&sbt, "indLin(%s)=", v);
     aType(TASSIGN);
+    // the line assigns rx_indLin_<v>, not the symbol whose index the compartment has
+    aProp(tb.ix);
+    scMarkLhs(tb.ix);
+    scMarkTime(); // (never computed once per subject)
     // The forcing's right-hand side is parsed next; record the symbols it
     // reads so wIndLin can report the state-dependent forcings.  Cleared in
     // finalizeLine() / by ENDLINE.
@@ -260,6 +264,8 @@ static inline int handleRemainingAssignmentsCalcPropMtime(nodeInfo ni, char *nam
       tb.lho[tb.ix] = tb.lhi++;
     }
     tb.lh[tb.ix] = isLHS;
+    // one time per variable, also when it is declared again: the generated code writes one
+    if (tb.mtime[tb.ix] != 1) nmtime++;
     tb.mtime[tb.ix] = 1;
     return 1;
   }

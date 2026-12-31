@@ -4,8 +4,6 @@ rxTest({
   test_that("a moving stop at the last record reads df/dy at its own state, as one followed by later records does", {
     skip_on_cran()
     withr::local_options(rxode2.useLinCmt = FALSE)
-    .old <- .rxOneStepCtl(1L)
-    withr::defer(.rxOneStepCtl(.old))
     .base <- "d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\n f(cent) <- exp(tF + eta.F)\n"
     .p <- c(tvm = log(50), tkm = log(3), tF = -0.3, eta.F = 0.2)
     .mj <- rxode2(.base, calcSens = "eta.F")
@@ -44,5 +42,7 @@ rxTest({
     .h <- 1e-3
     .fd <- (.s(.p + c(0, .h))$central - .s(.p - c(0, .h))$central) / (2 * .h)
     expect_equal(.s(.p)[["rx__sens_central_BY_tau__"]], .fd, tolerance = 1e-5)
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p, method = "abs", hmin = 0.002, cores = 1))
+    expect_equal(.a[["rx__sens_central_BY_tau__"]], .fd, tolerance = 1e-5)
   })
 })
