@@ -356,6 +356,14 @@ static inline double *dopRecPut(const dopRec *r)
   if (r->rs && r->ys != r->rs) memcpy (r->rs, r->ys, (size_t)r->nq * sizeof(double));
   return r->ys;
 }
+/* a trial from y, its first stage (rec: rxStepRecHandle()) */
+static inline dopRec dopRecOpen(void *rec, double *yy1, double *y, int n)
+{
+  dopRec R = {NULL, yy1, y, 0, n};
+  if (rec) R.rs = rxStepRecTrial (rec, &R.nq);
+  dopRecPut (&R);
+  return R;
+}
 
 static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
                    double hmax, double h, double* rtoler, double* atoler,
@@ -657,9 +665,7 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
       ctx->nstep++;
 
       /* the twelve stages */
-      dopRec R = {NULL, yy1, y, 0, n};
-      if (rec) R.rs = rxStepRecTrial (rec, &R.nq);
-      dopRecPut (&R);   /* the first stage is y */
+      dopRec R = dopRecOpen (rec, yy1, y, n);
       dopStage1(n, dopRecAt(&R), y, h, a21, k1);
       fcn (nptr, x+c2*h, dopRecPut(&R), k2);
       dopStage2(n, dopRecAt(&R), y, h, a31, k1, a32, k2);
@@ -735,7 +741,7 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
       if (err <= 1.0)
         {
           /* step accepted */
-          if (rec) rxStepRecAccept (rec, x, h);
+          rxStepRecAccept (rec, x, h);
 
           facold = max_d (err, 1.0E-4);
           ctx->naccpt++;

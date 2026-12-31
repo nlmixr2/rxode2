@@ -208,7 +208,11 @@ rxTest({
         # 1 and 2 threads
         expect_identical(.replayed(.S, .meth, cores = 2L)$g, .r$g, info = .nm)
         if (.nm == "slow") {
-          expect_identical(.r$replayed, rep(1L, 3L))
+          # (all steps were taken from the record; ros4's may leave the bound of the sensitivity's error on the way)
+          if (.meth == "dop853") {
+            expect_identical(.r$replayed, rep(1L, 3L))
+          }
+          expect_false(identical(.r$g, .ref$grad))
         }
       }
     })

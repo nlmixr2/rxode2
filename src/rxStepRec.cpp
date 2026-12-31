@@ -101,6 +101,7 @@ void rxStepRecTrialJK(void *h, size_t nJ, size_t nk, double **J, double **k) {
 }
 void rxStepRecAccept(void *h, double t, double dt) {
   rxStepRec *r = (rxStepRec *)h;
+  if (r == NULL) return;
   const size_t sq = (size_t)r->s * (size_t)r->nq;
   if (r->bad) return;   // (the next trial overwrites this one: the buffers stop growing)
   if (r->cap != 0 && sizeof(double) * (r->ac + sq + r->jc + r->tj + r->kc + r->tk + 2 * (r->t0.size() + 1)) > r->cap) {
