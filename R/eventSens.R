@@ -2740,6 +2740,15 @@
   for (.k in c("f", "f2", "f3", "fq")) {
     .ret[[.k]] <- .rxEventSensFLag(.ret[[.k]], .fLag)
   }
+  # only a model with mtime(), or with a switch on the dose clock that can move (a modeled
+  # alag(), or a threshold with a parameter), needs the symbolic model here
+  .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
+  .txt <- if (is.null(.mv)) "" else .mv$model[["normModel"]]
+  .clock <- (length(map$lagCmt) > 0L || grepl("rx_tswc_", .txt, fixed = TRUE)) &&
+    grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast)0?[(]", .txt)
+  if (!.clock && !isTRUE(as.integer(.mv$nMtime) > 0L)) {
+    return(.ret)
+  }
   .ret$mt <- .rxEventSensMtime(obj, map, .model, function(sym, p, q = NULL) {
     .tlD(sym, .rxEventSensTlZ(.model, sym, .states, .params), "lag", p, q)
   })
