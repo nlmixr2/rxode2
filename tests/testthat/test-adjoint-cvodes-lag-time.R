@@ -99,8 +99,68 @@ rxTest({
     .check(.mk(.fc, "dur(cent) <- exp(td)"), .rst(-2)[, c("time", "evid", "amt", "rate")], "td", p = c("tcl", "tF"))
     .check(.mk(.fc, "rate(cent) <- exp(tr)"), .rst(-1)[, c("time", "evid", "amt", "rate")], "tr", p = c("tcl", "tF"))
     # an observation inside the window that the reset cuts
-    .in <- data.frame(time = c(1, 1.5, 2, 3, 6), evid = c(1, 0, 3, 0, 0), amt = c(100, 0, 0, 0, 0),
-                      rate = c(-2, 0, 0, 0, 0))
+    .in <- data.frame(
+      time = c(1, 1.5, 2, 3, 6),
+      evid = c(1, 0, 3, 0, 0),
+      amt = c(100, 0, 0, 0, 0),
+      rate = c(-2, 0, 0, 0, 0)
+    )
     .check(.mk(.fc, "dur(cent) <- exp(td)"), .in, "td", p = c("tcl", "tF"))
+  })
+
+  # f() is not smooth at a landing time (the WT record at 6) where nothing lands: no reason to refuse
+  test_that("cvodesadj: a record that the solve does not apply lands nowhere", {
+    .e <- function(evid1, t2, evid2, rate = 0) {
+      .d <- data.frame(
+        time = c(1, t2, 6, 7, 13, 14),
+        evid = c(evid1, evid2, 0, 1, 0, 0),
+        amt = c(100, 0, 0, 50, 0, 0),
+        rate = c(rate, 0, 0, 0, 0, 0)
+      )
+      .d$WT <- ifelse(.d$time < 6, 1, 1.5)
+      .d
+    }
+    .late <- function(ev) {
+      .p <- c(tcl = -1.2, tF = -0.3, tlag = log(5))
+      .m <- .mk(.fw, .lc)
+      .sim <- rxode2(.m)
+      .y <- function(q) {
+        rxSolve(.sim, q, ev, method = "dop853", atol = 1e-13, rtol = 1e-13, returnType = "data.frame")$cent
+      }
+      .a <- rxSolveAdjointRk4(
+        .m,
+        ev,
+        params = .p,
+        calcSens = names(.p),
+        method = "cvodesadj",
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+      for (.n in names(.p)) {
+        .g <- function(d) {
+          .q <- .p
+          .q[.n] <- .q[.n] + d
+          .y(.q)
+        }
+        expect_equal(
+          as.data.frame(.a)[[paste0("rx__sens_cent_BY_", .n, "__")]],
+          (8 * (.g(1e-4) - .g(-1e-4)) - (.g(2e-4) - .g(-2e-4))) / 12e-4,
+          tolerance = 1e-6,
+          label = .n
+        )
+      }
+    }
+    .late(.e(1, 3, 3)) # a lagged dose that a reset cancels
+    .late(.e(7, 2, 0)) # a phantom record
+    .late(.e(7, 3, 3)) # a phantom record and a reset
+    # the stop record of a modeled infusion that a reset cut (it would have come at 6)
+    .d <- data.frame(
+      time = c(1, 3, 6, 7, 8.5, 14),
+      evid = c(1, 3, 0, 1, 0, 0),
+      amt = c(100, 0, 0, 50, 0, 0),
+      rate = c(-2, 0, 0, 0, 0, 0)
+    )
+    .d$WT <- ifelse(.d$time < 6, 1, 1.5)
+    .check(.mk(.fw, .lc, "dur(cent) <- exp(td)"), .d, "td")
   })
 })

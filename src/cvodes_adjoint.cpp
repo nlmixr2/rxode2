@@ -159,12 +159,14 @@ static inline double cvInfusRateF(const cvInfus &F) {
   return F.amtRaw / (F.tOff - F.tOn);
 }
 
-// a dose record the solve did not apply (cancelled, e.g. by a reset before its lagged time): log holds what it applied
-static inline bool cvDoseCancelled(int ev, const rxAdjLog &log, size_t nHit) {
-  if (!isDose(ev) || ev == 3 || log.hits.size() != nHit) return false;
+// a dose record the solve did not apply: cancelled, e.g. by a reset before its lagged time (log holds what it applied),
+// or a phantom one, which only the dose history sees
+static inline bool cvDoseUnapplied(int ev, const rxAdjLog &log, size_t nHit) {
+  if (!isDose(ev) || ev == 3) return false;
   int wh, c, wh100, whI, wh0;
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-  return wh0 != EVID0_OFF;
+  if (wh0 == EVID0_PHANTOM && whI == EVIDF_NORMAL) return true;
+  return log.hits.size() == nHit && wh0 != EVID0_OFF;
 }
 
 struct cvBwdUser {   // backward RHS user data
@@ -845,7 +847,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         xp = xout;
         didEvent = 1;
       }
-      if (cvDoseCancelled(_evNow, applied, _hit0)) {   // no term of it
+      const bool _unapplied = cvDoseUnapplied(_evNow, applied, _hit0);
+      if (_unapplied) {   // no term of it
         evJumps.erase(evJumps.begin() + _ev0, evJumps.end()); infusRec.erase(infusRec.begin() + _in0, infusRec.end());
         _infusOnCmt = -1; _lagRateCmt = -1;
       }
@@ -859,7 +862,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0, _raw0});
       }
       cvMultFactor(ind, evJumps, _ev0, _dfOff < 0 ? NULL : &evY[_dfOff], xout, yp);
-      lag.dose(_iRec, _evNow, xout, yp);
+      if (!_unapplied) lag.dose(_iRec, _evNow, xout, yp);   // (nothing of it lands: f() is not read)
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
