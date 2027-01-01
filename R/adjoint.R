@@ -86,6 +86,32 @@ rxSolveAdjoint <- function(
   .cmt
 }
 
+## One row per given dose, so that every addl repeat gets its f() and alag()
+## duals and not only the record that writes it.
+.rxAdjExpandAddl <- function(ev) {
+  if (is.null(ev$addl)) {
+    return(ev)
+  }
+  .n <- pmax(ifelse(is.na(ev$addl), 0, ev$addl), 0) + 1
+  .ret <- ev[rep(seq_len(nrow(ev)), .n), , drop = FALSE]
+  .ii <- ifelse(is.na(.ret$ii), 0, as.numeric(.ret$ii))
+  .ret$time <- as.numeric(.ret$time) + (sequence(.n) - 1) * .ii
+  .ret
+}
+
+## f before minus f after the arrival of a lagged dose at tau.  The last grid
+## point within round-off of tau has the dose in; an earlier one (a grid point
+## one ulp before it) does not.
+.rxAdjArrivalJump <- function(fwd, st, denseT, tau) {
+  .kpost <- max(which(denseT <= tau + 1e-9))
+  .kpre <- max(which(denseT < tau - 1e-9))
+  vapply(
+    st,
+    function(i) fwd[[paste0("rx__fRHS_", i, "__")]][.kpre] - fwd[[paste0("rx__fRHS_", i, "__")]][.kpost],
+    numeric(1)
+  )
+}
+
 ## Reverse a backward-in-time "d/dt(L)=RHS" line to reversed-time forward form.
 .rxAdjointNegLine <- function(line) {
   .m <- regmatches(line, regexec("^\\s*(d/dt\\([^)]*\\))\\s*=\\s*(.*)$", line))[[1]]
@@ -250,7 +276,7 @@ rxSolveAdjoint <- function(
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
 
   ## event detection (identical to .rxAdjointGradBuild)
-  .ev <- as.data.frame(events)
+  .ev <- .rxAdjExpandAddl(as.data.frame(events))
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
@@ -444,6 +470,7 @@ rxSolveAdjoint <- function(
     build$evR$time,
     .doses$tau,
     .doses$tau - denseBy,
+    .doses$tau - 1e-7, # the value just before an arrival
     .infT
   )))
   .denseT <- .denseT[.denseT >= 0]
@@ -507,12 +534,8 @@ rxSolveAdjoint <- function(
       .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .w, c = .cc)
     }
     if (.c %in% names(build$dLagStr)) {
-      .kpost <- which(.denseT >= .tau - 1e-9)[1]
-      .kpre <- max(which(.denseT < .tau - 1e-9))
-      .fp <- vapply(.st, function(i) .fwd[[paste0("rx__fRHS_", i, "__")]][.kpost], numeric(1))
-      .fm <- vapply(.st, function(i) .fwd[[paste0("rx__fRHS_", i, "__")]][.kpre], numeric(1))
       .cc <- vapply(build$dLagStr[[.c]], function(s) .rxAdjEvalNum(s, params), numeric(1))
-      .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .fm - .fp, c = .cc)
+      .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .rxAdjArrivalJump(.fwd, .st, .denseT, .tau), c = .cc)
     }
   }
   ## infusion moving-boundary dual
@@ -710,7 +733,7 @@ rxSolveAdjoint <- function(
   names(.dhdp) <- calcSens
 
   ## event detection (needed before the backward model is built)
-  .ev <- as.data.frame(events)
+  .ev <- .rxAdjExpandAddl(as.data.frame(events))
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
@@ -1103,6 +1126,7 @@ rxSolveAdjoint <- function(
     obsTimes,
     .doses$tau,
     .doses$tau - denseBy,
+    .doses$tau - 1e-7, # the value just before an arrival
     .evR$time,
     .evR$time - denseBy,
     .infT
@@ -1151,7 +1175,7 @@ rxSolveAdjoint <- function(
     vapply(
       .st,
       function(i) {
-        .fwd[[paste0("rx__fRHS_", i, "__")]][which(.fwd$time >= t - 1e-9)[1]]
+        .fwd[[paste0("rx__fRHS_", i, "__")]][max(which(.fwd$time <= t + 1e-9))]
       },
       numeric(1)
     )
@@ -1341,6 +1365,7 @@ rxSolveAdjoint <- function(
     build$evR$time,
     .doses$tau,
     .doses$tau - denseBy,
+    .doses$tau - 1e-7, # the value just before an arrival
     .infT
   )))
   .denseT <- .denseT[.denseT >= 0]
@@ -1429,12 +1454,8 @@ rxSolveAdjoint <- function(
       .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .w, c = .cc)
     }
     if (.c %in% names(build$dLagStr)) {
-      .kpost <- which(.denseT >= .tau - 1e-9)[1]
-      .kpre <- max(which(.denseT < .tau - 1e-9))
-      .fp <- vapply(.st, function(i) .fwd[[paste0("rx__fRHS_", i, "__")]][.kpost], numeric(1))
-      .fm <- vapply(.st, function(i) .fwd[[paste0("rx__fRHS_", i, "__")]][.kpre], numeric(1))
       .cc <- vapply(build$dLagStr[[.c]], function(s) .rxAdjEvalNum(s, params), numeric(1))
-      .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .fm - .fp, c = .cc)
+      .duals[[length(.duals) + 1L]] <- list(k = .k - 1L, w = .rxAdjArrivalJump(.fwd, .st, .denseT, .tau), c = .cc)
     }
   }
   ## modeled-rate/dur infusion moving-boundary dual at tau2 = t1 + amt/R
