@@ -459,7 +459,9 @@ static inline void printCModelVars(const char *prefix) {
 
 // cross: register the model for its threshold crossings (_rxCrossReg(), see
 // printCrossReg() in codegen.c)
-static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross) {
+static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross, int npars) {
+  // its parameter count, which sizes the d(.)/dp_j blocks of dLagJac and dMt
+  sAppend(&sbOut, "\nint %snpars(void){\n  return %d;\n}\n", prefix, npars);
   sAppend(&sbOut,"\n//Create function to call from R's main thread that assigns the required functions. Sometimes they don't get assigned.\nextern void %sassignFuns(void){\n  _assignFuns();\n}\n", prefix);
   sAppend(&sbOut,"\n//Initialize the dll to match rxode2's calls\nvoid R_init0_%s(void){\n  // Get C callables on load; Otherwise it isn't thread safe\n", libname2);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns2\", (DL_FUNC) __assignFuns2);\n", libname, prefix);
@@ -489,6 +491,7 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagQ\", (DL_FUNC) %sdLagQ);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdDurQ\", (DL_FUNC) %sdDurQ);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdMt\", (DL_FUNC) %sdMt);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%snpars\", (DL_FUNC) %snpars);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sRate\", (DL_FUNC) %sRate);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sDur\", (DL_FUNC) %sDur);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%smtime\", (DL_FUNC) %smtime);\n", libname, prefix, prefix);

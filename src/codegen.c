@@ -808,6 +808,8 @@ static void printCrossReg(const char *prefix) {
           prefix, prefix, prefix, _rxCrossNlhs, n);
 }
 
+static int _rxCodegenNpars = 0; // length of the model variables' params, set by _rxode2_codegen()
+
 void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
@@ -824,7 +826,7 @@ void print_aux_info(const char *prefix, const char *libname,
           prefix, prefix);
 
   if (tb.nCross > 0) printCrossReg(prefix);
-  printRInit(libname, libname2, prefix, tb.nCross > 0);
+  printRInit(libname, libname2, prefix, tb.nCross > 0, _rxCodegenNpars);
 
   sFree(&bufw);
 }
@@ -2228,6 +2230,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   SET_STRING_ELT(VECTOR_ELT(mvLast, RxMv_model), 1, Rf_mkChar(me_code == NULL ? "" : me_code));
   rxProtectGuard;
   SEXP trans = rxP(VECTOR_ELT(mvLast, RxMv_trans));
+  _rxCodegenNpars = Rf_length(VECTOR_ELT(mvLast, RxMv_params));
   sbuf buf; sNull(&buf);
   sIni(&buf);
   if (strcmp(CHAR(STRING_ELT(trans, 0)), CHAR(STRING_ELT(libname, 0)))) {
