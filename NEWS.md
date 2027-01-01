@@ -5,7 +5,9 @@
 - An `alag()` that reads a state or the dose history and is 0 when the records
   are first sorted (`alag(center) = 0.02*depot`, `0.4*tad0(depot)`) is no longer
   ignored: it is read again at the time of its dose, as a non-zero one is
-  (#3271).
+  (#3271).  Read there as negative, such a lag stops the solve with a message
+  naming it, since the integration cannot go back (`liblsoda` and `lsoda`
+  failed with "could not solve the system"; `-0.02*depot` was ignored).
 
 - The sensitivities of an initial condition that reads `tafd0()` or `tad0()` of a
   dose with an estimated `alag()` (applied again at a reset) follow the moved
