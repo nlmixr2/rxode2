@@ -1599,6 +1599,78 @@
   inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
+#' The outermost `linCmtB()` calls of a text
+#' @param txt character(1), model text
+#' @return character, the calls in order of appearance
+#' @noRd
+.rxSeLinCmtCalls <- function(txt) {
+  .re <- "(?<![A-Za-z0-9_.])linCmtB(\\((?:[^()]++|(?1))*+\\))"
+  regmatches(txt, gregexpr(.re, txt, perl = TRUE))[[1L]]
+}
+
+#' The value call (`which1 = which2 = -1`) a `linCmtB()` read depends on
+#' @param calls character, `linCmtB()` state reads
+#' @return character, the value call with the arguments of each; `NA` for the value call itself and for the
+#'   eta-space carry's reads (-33 .. -36), which read what the carry's own advance computed
+#' @noRd
+.rxSeLinCmtValue <- function(calls) {
+  .re <- "^(linCmtB\\((?:[^,()]*,){5})([^,()]*),([^,()]*),"
+  .w <- regmatches(calls, regexec(.re, calls, perl = TRUE))
+  .w1 <- suppressWarnings(as.numeric(vapply(.w, `[`, "", 3L)))
+  .ret <- sub(.re, "\\1-1,-1,", calls, perl = TRUE)
+  .ret[is.na(.w1) | .w1 == -1 | .w1 < -30] <- NA_character_
+  .ret
+}
+
+#' Which `linCmtB()` calls of the whole-written nodes of `.rxSeShare()` become temporaries
+#'
+#' Only state reads are shared (`.rxOptLinCmtIsStateRead()`, as in `rxOptExpr()`); with a state-changing call among
+#' the expressions every call stays where it is, since the temporaries would move the reads ahead of it.
+#' A read needs the record's value call to have run, and the temporaries come before the lines that hold it, so the
+#' value call of every read is the first temporary.
+#' @param txt character, the text of the nodes
+#' @param n integer, how often each node is used
+#' @return character, the calls to define, in order
+#' @noRd
+.rxSeLinCmtShared <- function(txt, n) {
+  .mark <- .rxOptLinCmtMarkStateReads(paste(txt, collapse = "\n"))
+  if (grepl("linCmtB(", .mark, fixed = TRUE)) {
+    return(character(0))
+  }
+  .calls <- lapply(txt, .rxSeLinCmtCalls)
+  .all <- unlist(.calls)
+  .cnt <- tapply(rep(n, lengths(.calls)), factor(.all, unique(.all)), sum)
+  .val <- .rxSeLinCmtValue(names(.cnt))
+  .ret <- unique(c(.val[!is.na(.val)], names(.cnt)[.cnt > 1L]))
+  # (a call whose arguments read the history or draw at random is not moved)
+  .imp <- .rxOptCallRe(setdiff(c(.rxOptImpureBuiltin, .rxImpureFunNames()), "linCmtB"))
+  .ret[!grepl(.rxOptHistRe, .ret, perl = TRUE) & !grepl(.imp, .ret, perl = TRUE)]
+}
+
+#' Text of the nodes of `.rxSeShare()`'s graph that are written whole (all but symbols and constants)
+#' @param nd environment, node id -> list(e, type, kids, lit, fn)
+#' @param cn environment, node id -> how often the node is used
+#' @return list: `txt` (named by node id), `calls` (the `linCmtB()` calls to define, `.rxSeLinCmtShared()`)
+#' @noRd
+.rxSeWholeNodes <- function(nd, cn) {
+  .txt <- character(0)
+  .n <- integer(0)
+  for (.k in ls(nd, all.names = TRUE)) {
+    .node <- nd[[.k]]
+    # (a step derivative's Subs is written from its own rule, and a number through .write()'s fast path)
+    if (
+      length(.node$kids) == 0L && is.null(.node$lit) &&
+        !(.node$type %in% c("Symbol", "Constant", "Integer", "RealDouble"))
+    ) {
+      .e <- .node$e # (rxFromSE() takes its argument unevaluated)
+      .txt[[.k]] <- rxode2::rxFromSE(.e)
+      .n <- c(.n, cn[[.k]])
+    }
+  }
+  .has <- grepl("linCmtB(", .txt, fixed = TRUE)
+  list(txt = .txt, calls = if (any(.has)) .rxSeLinCmtShared(.txt[.has], .n[.has]) else character(0))
+}
+
 #' A symengine `Subs(Derivative(F(...), ...), ...)` node of a step function, resolved without its values
 #'
 #' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
@@ -1689,6 +1761,7 @@
 #' This walks the expression graph once, keyed on symengine's node hash, so each distinct sub-expression is visited
 #' once whatever the expanded size, and writes every node that is used more than once as a temporary
 #' (`<prefix><k>__~...`, in dependency order).  The text needs no pass of `rxOptExpr()` afterwards.
+#' A `linCmtB()` call that only reads the record's state is a temporary too (`.rxSeLinCmtShared()`).
 #' @param exprs list of symengine expressions (`Basic`)
 #' @param prefix prefix of the temporaries (`rx_expr_`: the names `.rxAdjointGate()` moves with their users)
 #' @return list(defs, text): the temporaries' lines and the expressions' text
@@ -1854,6 +1927,16 @@
   .temp <- function(.k, .n, .t) {
     .cn[[.k]] > 1L && !grepl(.parRe, .t) && !identical(.n$fn, "ifelse") && !grepl(.impRe, .t, perl = TRUE)
   }
+  # the linCmtB() state reads are written in their temporaries, the nodes that hold them are filled in here
+  .whole <- .rxSeWholeNodes(.nd, .cn)
+  if (length(.whole$calls) > 0L) {
+    .nm <- sprintf("%s%d__", prefix, seq_along(.whole$calls))
+    .defs <- paste0(.nm, "~", .whole$calls)
+    for (.i in seq_along(.nm)) {
+      .whole$txt[] <- gsub(.whole$calls[.i], .nm[.i], .whole$txt, fixed = TRUE)
+    }
+  }
+  list2env(as.list(.whole$txt), envir = .txt)
   .write <- function(.k) {
     .t <- .txt[[.k]]
     if (!is.null(.t)) {
@@ -2032,7 +2115,8 @@
 
 #' Put the on-request rows of a Jacobian companion back in their `if` block
 #'
-#' Their `rx_expr_` definitions that no other line reads move in with them.
+#' Their `rx_expr_` definitions that no other line reads move in with them, except a `linCmtB()` call: the reads of
+#' the other lines depend on the value call without naming it.
 #' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
 #' @param gate the \code{if (...) \{} line
 #' @param gst the states of the on-request rows
@@ -2049,12 +2133,13 @@
     return(lines)
   }
   .in <- .ddt & .lhs %in% gst
+  .keep <- .ddt | !startsWith(.lhs, "rx_expr_") | grepl("^[^~=]*[~=]linCmtB[(]", lines)
   .need <- new.env(parent = emptyenv())
   for (.i in rev(seq_along(lines))) {
     if (.in[.i]) {
       next
     }
-    if (.ddt[.i] || !startsWith(.lhs[.i], "rx_expr_") || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
+    if (.keep[.i] || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
       for (.n in .use[[.i]]) {
         assign(.n, TRUE, envir = .need)
       }
