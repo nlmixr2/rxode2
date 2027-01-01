@@ -61,9 +61,13 @@
 - A line assigning `m` before `mtime(m) <- expr` no longer follows it in a
   generated model and moves the model time.
 - `rxOptExpr()` writes `if`/`else` and `while` as blocks (before, `rxode2()` could
-  not read the result, #3133) and reads models with `mtime()`.
-- `rxSolveAdjoint()` differentiates through a variable that `lag()` reads; before,
-  the derivative was 0 or half without a message, or the call failed (#3223).
+  not read the result, #3133) and reads models with `mtime()`.  In a model with
+  blocks only what reads unchanging values is shared.
+- `rxOptExpr()` no longer gives a repeated `d/dt()` read a temporary that cannot
+  be parsed.
+- The adjoint builds differentiate through a variable that `lag()` reads, also in
+  an initial condition; before, the derivative was 0 or wrong without a message,
+  or the call failed (#3223).
 - Third-order sensitivities of a right-hand side using `dosenum()`, `podo()` or
   `dose()` with an estimated `alag()` stop with a message instead of returning
   wrong numbers (#3225).

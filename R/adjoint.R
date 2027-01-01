@@ -957,7 +957,7 @@ rxSolveAdjoint <- function(
   .rxSensIniSubs(model, st, start = TRUE)
   .ret <- list()
   for (.s in st) {
-    .iSE <- get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)
+    .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!inherits(.iSE, "Basic")) {
       next
     }

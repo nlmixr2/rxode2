@@ -85,4 +85,45 @@ alag(depot) = tw + 0.002*podo0()"
       )
     }
   })
+
+  test_that("rxOptExpr() shares nothing that a block changes", {
+    p <- c(a = 1, b = 2, c0 = 3, ka = 0.5, tcl = 2, tv = 10, sex = 1)
+    for (m in c(
+      "i = 0\ny = 0\nwhile (i < 3) {\n y = y + exp(-i*ka)\n i = i + 1\n}",
+      "cl = tcl\nv = tv\nif (sex > 0) {\n cl = tcl*0.5\n} else {\n ke0 = cl/v\n}\ny = cl/v",
+      "x = a\nif (b > 1) {\n if (c0 > 1) {\n  x = 2*a\n }\n y = exp(x) + x*exp(x)\n} else {\n y = 0\n}"
+    )) {
+      m <- paste0(m, "\nd/dt(central) = -0.01*y*central")
+      s <- function(m) rxSolve(rxode2(m), p, et(amt = 10) |> et(0:2), returnType = "data.frame")$y
+      expect_equal(s(rxOptExpr(m)), s(m))
+    }
+    # what no line changes is still shared
+    expect_match(
+      rxOptExpr("k = exp(a)\nif (b > 1) {\n y = exp(k+b)\n}\nz = exp(k+b)\nd/dt(x) = -y*z*x"),
+      "~exp\\("
+    )
+  })
+
+  test_that("rxOptExpr() does not share a d/dt() read", {
+    for (cse in c(TRUE, FALSE)) {
+      withr::local_options(list(rxode2.optExprC = cse))
+      m <- "d/dt(x) = -a*x\ny = exp(d/dt(x)) + 2*exp(d/dt(x))"
+      s <- function(m) rxSolve(rxode2(m), c(a = 0.1), et(amt = 10) |> et(0:2))$y
+      expect_equal(s(rxOptExpr(m)), s(m))
+    }
+  })
+
+  test_that("the adjoint builds follow a variable that lag() reads, also in x(0)", {
+    m <- "z = 3*k\nw = lag(z)\na(0) = z\nd/dt(a) = -z*a"
+    mod <- rxode2(m)
+    ev <- et(amt = 1) |> et(c(0.5, 1, 2))
+    s <- function(k) rxSolve(mod, c(k = k), ev, atol = 1e-12, rtol = 1e-12)$a
+    expect_equal(
+      rxSolveAdjoint(mod, c(k = 0.7), ev, calcSens = "k", atol = 1e-12, rtol = 1e-12)$rx__sens_a_BY_k__,
+      (s(0.7 + 1e-5) - s(0.7 - 1e-5)) / 2e-5,
+      tolerance = 1e-3
+    )
+    # the reference build: d(-3*k*a)/dk
+    expect_equal(c(.rxDiscreteAdjointBuild(m, "k")$FPe(c(a = 2), c(k = 0.7))), -6)
+  })
 })
