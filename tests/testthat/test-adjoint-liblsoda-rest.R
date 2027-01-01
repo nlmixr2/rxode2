@@ -44,6 +44,21 @@ rxTest({
     expect_equal(tail(.a$rx__sens_cent_BY_tF__, 5), 100 * exp(-exp(-1) * .t), tolerance = 1e-7)
   })
 
+  test_that("a resting dose with records after the time a later reset restarts at", {
+    .e <- rbind(
+      data.frame(time = 0, amt = 0, evid = 0),
+      data.frame(time = 400, amt = 100, evid = 1),
+      data.frame(time = c(401, 402, 410, 422, 440), amt = 0, evid = 0),
+      data.frame(time = 402, amt = 0, evid = 3),
+      data.frame(time = c(403, 405), amt = 0, evid = 0)
+    )
+    .e$cmt <- "cent"
+    .txt <- "cent(0) <- 0\nd/dt(cent) <- kin - kel*cent\nf(cent) <- tF"
+    .a <- .solve(.txt, .e, c(kin = 5, kel = 0.1, tF = 0), 1e-10)
+    .ref <- c(0, 100 * exp(-0.1 * c(1, 2, 10, 22, 40)), 0, 0)
+    expect_lt(max(abs(.a$rx__sens_cent_BY_tF__ - .ref)), 1e-6)
+  })
+
   test_that("a turnover state at its baseline has accurate sensitivities", {
     .a <- .solve("R(0) <- 10\nd/dt(R) <- kin - kout*R", et(.t), c(kin = 5, kout = 0.5), 1e-10)
     .ref <- (1 - exp(-0.5 * .t)) / 0.5
