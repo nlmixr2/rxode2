@@ -8903,21 +8903,27 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double hini, bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
-  // Restarted at a covariate jump: the step lsoda picks from the tolerances is
-  // too large there and the errors add up over many jumps.  It starts with a
-  // small part of its last step instead: of the one before it was cut to end at
-  // the jump, as a step cut short says nothing about the error.  Any other start
-  // takes the requested hini (0: lsoda picks)
+  // Restarted at a covariate jump: the step lsoda picks from the tolerances and
+  // the derivatives after the jump can be too large, and the errors add up over
+  // many jumps, so it is bounded by a small part of the last step: of the one
+  // before it was cut to end at the jump, as a step cut short says nothing about
+  // the error.  That part alone is no starting step: the last one belongs to the
+  // solution before the jump, and is huge when that was at a steady state.  Any
+  // other start takes the requested hini (0: lsoda picks)
   ctx->opt->h0 = hini;
   const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
   if (jumped && ctx->state == 1 && last > 0.0) {
-    ctx->opt->h0 = copysign(min2(0.03 * last, 0.5 * fabs(tout - *t)), tout - *t);
+    ctx->opt->h0 = 0.0;
+    ctx->opt->h0max = min2(0.03 * last, 0.5 * fabs(tout - *t));
   }
   if (ctx->state == 1) ctx->common->hfree = 0.0;
   jumped = false;
-  if (ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout)) return;
-  lsoda(ctx, yp, t, tout);
-  if (!ind->delayHistOn) return;
+  const bool probed = ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout);
+  if (!probed) lsoda(ctx, yp, t, tout);
+  // a steady-state or tte() solve calls lsoda() with these options too
+  ctx->opt->h0 = hini;
+  ctx->opt->h0max = 0.0;
+  if (probed || !ind->delayHistOn) return;
   if ((ctx->state == -4 || ctx->state == -5) && *t < tout) {
     if (ctx->error) {
       free(ctx->error);

@@ -691,6 +691,8 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 				sum = 1. / (tol * w0 * w0) + tol * sum * sum;
 				h0 = 1. / sqrt(sum);
 				h0 = fmin(h0, tdist);
+				if (opt->h0max > 0.)
+					h0 = fmin(h0, opt->h0max);
 				h0 = h0 * ((tout - *t >= 0.) ? 1. : -1.);
 			}		/* end if ( h0 == 0. )   */
 			/*
