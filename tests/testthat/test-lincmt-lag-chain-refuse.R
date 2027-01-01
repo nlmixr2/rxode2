@@ -98,6 +98,14 @@ rxTest({
     )
   }
 
+  test_that("one delay of depot and central is not refused for other assignments", {
+    .same <- c("alag(depot) <- ld", "alag(central) <- ld")
+    ode <- c("ld <- exp(tlag)", .same, "lm <- exp(tlm)", "alag(eff) <- lm", "d/dt(eff) <- -0.1*eff")
+    expect_s3_class(rxode2(.readModel(ode, "exp(tlag)")), "rxode2")
+    branch <- c("if (FED == 1) {", "ld <- exp(tlag)*2", .same, "} else {", "ld <- exp(tlag)", .same, "}")
+    expect_s3_class(rxode2(.readModel(branch, "exp(tlag)*(1 + (FED == 1))")), "rxode2")
+  })
+
   test_that("a delay that changes through a condition is refused", {
     .pk <- function(cond) c(sprintf("if (%s) { fl <- 2 } else { fl <- 1 }", cond), "alag(depot) <- exp(tlag)*fl")
     expect_error(rxode2(.readModel(.pk("t > 10"), "exp(tlag)*fl")), "changes within a subject")

@@ -1211,18 +1211,34 @@
   stats::setNames(.expr[.keep], .cmt[.keep])
 }
 
-#' Is a variable of the `alag()` lines assigned between two of them?
+#' Is a variable two compartments' `alag()` share reassigned between them?
 #'
 #' Then the same text (`alag(depot) <- ld; ld <- 2 * ld; alag(central) <- ld`)
-#' is two delays.
+#' is two delays.  Only lines of one block are compared: the branches of an
+#' `if` each have their own delay.
+#'
+#' @param mv Model vars.
+#' @param cmts `linCmt()` compartments with a modeled `alag()`
 #' @noRd
-.rxLinCmtLagReassigned <- function(mv) {
+.rxLinCmtLagReassigned <- function(mv, cmts) {
   .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
-  .re <- "^alag\\([^)]+\\)=(.*);$"
+  .re <- "^alag\\(([^)]+)\\)=(.*);$"
   .at <- grep(.re, .norm)
-  .vars <- unlist(lapply(sub(.re, "\\1", .norm[.at]), function(x) all.vars(str2lang(x))))
-  .between <- .norm[seq(min(.at), max(.at))]
-  any(sub("^(mtime\\()?([A-Za-z._][A-Za-z0-9._]*)\\)?[=~].*$", "\\2", .between) %in% .vars)
+  .cmt <- sub(.re, "\\1", .norm[.at])
+  .at <- .at[.cmt %in% cmts]
+  .cmt <- .cmt[.cmt %in% cmts]
+  .vars <- lapply(sub(.re, "\\2", .norm[.at]), function(x) all.vars(str2lang(x)))
+  .asg <- sub("^(mtime\\()?([A-Za-z._][A-Za-z0-9._]*)\\)?[=~].*$", "\\2", .norm)
+  any(vapply(
+    seq_along(.at)[-1],
+    function(i) {
+      .between <- seq(.at[i - 1L], .at[i])
+      .cmt[i] != .cmt[i - 1L] &&
+        !any(grepl("[{}]", .norm[.between])) &&
+        any(.asg[.between] %in% intersect(.vars[[i - 1L]], .vars[[i]]))
+    },
+    logical(1)
+  ))
 }
 
 #' Refuse `linCmtB(which1 = -3)` when it cannot give a correct answer
@@ -1284,7 +1300,7 @@
     return(invisible(NULL))
   }
   .cmts <- unique(names(.lag))
-  if (length(.cmts) < 2L || (length(unique(unname(.lag))) < 2L && !.rxLinCmtLagReassigned(mv))) {
+  if (length(.cmts) < 2L || (length(unique(unname(.lag))) < 2L && !.rxLinCmtLagReassigned(mv, .cmts))) {
     return(invisible(NULL))
   }
   stop(
