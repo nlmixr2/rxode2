@@ -26,6 +26,37 @@ rxTest({
     }
   })
 
+  test_that("a covariate that only a random draw of the output reads does not stop the solver", {
+    vars <- function(m) attr(rxModelVars(rxode2(m))$flags, "solveVars")
+    ode <- "d/dt(central) <- -0.1 * central; cp <- central / 5;\n"
+    draws <- c(
+      "p <- expit(x); y <- rxord(p)",
+      "y <- rxnorm(x)",
+      "y <- cp + x * rxnorm()",
+      "y <- 0; if (x > 2) { y <- rxpois(cp) }",
+      "y <- rinorm(x); z <- y + 1"
+    )
+    for (i in draws) {
+      expect_false("x" %in% vars(paste0(ode, i)), info = i)
+    }
+    # the draw reaches a state or the amount of a dose
+    expect_true("x" %in% vars(paste0(ode, "y <- rxnorm(x); d/dt(b) <- y - b")))
+    expect_true("x" %in% vars(paste0(ode, "d/dt(b) <- rxnorm(x) - b")))
+    expect_true("x" %in% vars(paste0(ode, "y <- rxnorm(x); f(central) <- y")))
+    expect_true("x" %in% vars(paste0(ode, "y <- 0; if (x > 2) { y <- rxnorm() }; d/dt(b) <- y - b")))
+
+    m <- rxode2(paste0(ode, draws[1]))
+    d <- data.frame(time = c(0, 1, 2.5, 7, 24), evid = c(1, 0, 0, 0, 0), amt = c(100, 0, 0, 0, 0), x = 1:5)
+    const <- d
+    const$x <- 1
+    for (mt in meth) {
+      one <- function(data) {
+        rxSolve(m, NULL, data, method = mt, covsInterpolation = "locf", returnType = "data.frame")$central
+      }
+      expect_identical(one(d), one(const), info = mt)
+    }
+  })
+
   test_that("THETA[n], ETA[n] and CMT columns stop the solver", {
     d <- data.frame(time = c(0, 6, 6.25, 12), evid = 0, x = c(0, 200, 0, 0))
     exact <- 2000 * (1 - exp(-0.025))
