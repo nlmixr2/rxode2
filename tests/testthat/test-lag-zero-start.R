@@ -86,4 +86,47 @@ rxTest({
     h <- 1e-5
     expect_equal(s(p)$rx__sens_center_BY_tlag__, (s(p + h)$center - s(p - h)$center) / (2 * h), tolerance = 1e-5)
   })
+
+  test_that("the sensitivities of an x(0) that reads tad0()/tafd0() follow the moved dose", {
+    e <- et(amt = 300, cmt = "depot") |>
+      et(evid = 3, time = 2.8) |>
+      et(amt = 10, cmt = "center", time = 3) |>
+      et(c(0.2, 1, 2.9, 3.9, 6))
+    par <- c("tlag", "a")
+    for (x0 in c("a*tafd0(depot)+5", "a*tad0(depot)+5", "0.3*tafd0(depot)^2+a")) {
+      m <- rxode2(paste0("d/dt(depot) = -depot; d/dt(center) = depot - 0.1*center; alag(depot) = exp(tlag); ",
+        "center(0) = ", x0), calcSens = par, calcSens2 = par)
+      s <- function(p) {
+        rxSolve(
+          m,
+          p,
+          e,
+          atol = 1e-12,
+          rtol = 1e-12,
+          atolSens = 1e-12,
+          rtolSens = 1e-12,
+          addDosing = FALSE,
+          returnType = "data.frame"
+        )
+      }
+      p <- c(tlag = log(0.437), a = 2)
+      d <- function(col, who, h = 1e-5) {
+        up <- down <- p
+        up[[who]] <- p[[who]] + h
+        down[[who]] <- p[[who]] - h
+        (s(up)[[col]] - s(down)[[col]]) / (2 * h)
+      }
+      got <- s(p)
+      for (i in par) {
+        expect_equal(got[[paste0("rx__sens_center_BY_", i, "__")]], d("center", i), tolerance = 1e-5)
+        for (j in par) {
+          expect_equal(
+            got[[paste0("rx__sens_center_BY_", i, "_BY_", j, "__")]],
+            d(paste0("rx__sens_center_BY_", i, "__"), j),
+            tolerance = 1e-5
+          )
+        }
+      }
+    }
+  })
 })

@@ -7,6 +7,10 @@
   ignored: it is read again at the time of its dose, as a non-zero one is
   (#3271).
 
+- The sensitivities of an initial condition that reads `tafd0()` or `tad0()` of a
+  dose with an estimated `alag()` (applied again at a reset) follow the moved
+  dose; they were 0.
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`

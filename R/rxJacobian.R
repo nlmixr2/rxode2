@@ -1067,6 +1067,33 @@ rxExpandGrid <- function(x, y, type = 0L) {
   se
 }
 
+# An initial condition that reads tlast()/tfirst() (tad0()/tafd0(); applied again at
+# a reset) moves with the dose time too: its sensitivity is the total derivative of
+# x(0), the slots `rx__tls_<i>__` standing for the moved dose times.  `.l` is the
+# derivative at fixed dose times of row `.full` of the grid, parameters `.v`.
+.rxTlSensIni <- function(.l, x0, tl, .v, vars, vars2) {
+  .p <- match(.v[1], vars) - 1L
+  .d <- lapply(tl$calls, function(.c) .rxTlD(x0, .c$call) * .c$sgn)
+  .sum <- function(terms) Reduce(`+`, terms, symengine::S("0"))
+  if (length(.v) == 1L) {
+    return(.l + .sum(Map(function(.d1, .c) .d1 * .rxTlSym(tl, .c, .p), .d, tl$calls)))
+  }
+  .q <- match(.v[2], vars) - 1L
+  .q2 <- match(.v[2], vars2) - 1L
+  # the dose-time part of d(e)/d(q)
+  .moved <- function(e) {
+    .sum(lapply(tl$calls, function(.c) .rxTlD(e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .q)))
+  }
+  .dp <- symengine::D(x0, .v[1])
+  .l + .moved(.dp) + .sum(Map(
+    function(.d1, .c) {
+      (symengine::D(.d1, .v[2]) + .moved(.d1)) * .rxTlSym(tl, .c, .p) +
+        .d1 * .rxTlSym(tl, .c, .p, .q2, length(vars2))
+    },
+    .d, tl$calls
+  ))
+}
+
 ## Assumes .rxJacobian called on model c(state,vars)
 #'  Sensitivity for model
 #'
@@ -1217,7 +1244,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .se <- .rxHistSensAugment(model, .grd, .se, .hist, .state, .vars)
     }
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
-    .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
+    .tl <- if (missing(vars2)) {
+      .rxTlSensInfo(model, .state, vars, unlist(lapply(
+        c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__")),
+        get0, envir = model, inherits = FALSE
+      )))
+    } else {
+      get0("..tlSens", envir = model)
+    }
     if (!is.null(.tl)) {
       .share <- FALSE
       if (!missing(vars3)) {
@@ -1228,6 +1262,17 @@ rxExpandGrid <- function(x, y, type = 0L) {
         )
       }
       .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+      for (.i in which(!.skip)) {
+        .x0 <- get0(.grd$s0[.i], envir = model, inherits = FALSE)
+        if (!inherits(.x0, "Basic") || !grepl("tlast|tfirst|tad0|tafd0", as.character(.x0))) next
+        .v <- .rxSensRowVars(.full[.i], length(.state), vars, .rxSensArgOrNull(vars2), NULL)
+        .ini <- paste0("rx_", .grd$ddS2[.i], "_ini_0__")
+        # the chained rows hold theirs in the model, the others only in `.s0se`
+        .l <- if (.grd$ddS2[.i] %in% .chain) get(.ini, envir = model) else eval(parse(text = .grd$s0D[.i]))
+        .l <- .rxTlSensIni(.l, .x0, .tl, .v, vars, .rxSensArgOrNull(vars2))
+        assign(.ini, .l, envir = model)
+        if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
+      }
     }
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
