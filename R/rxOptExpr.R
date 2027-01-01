@@ -463,6 +463,9 @@
   c(.l[.up], .l[!.up])
 }
 
+# a line opening an if/while block
+.rxOptBlockRe <- "(^|\n)[ \t}]*(if|while)[ \t]*\\("
+
 # The variables of a model with if/while blocks whose value changes: assigned
 # more than once, in a block, after a line that reads it, or by mtime().  A
 # block that runs zero, one or many times leaves no place to say which value a
@@ -1104,9 +1107,12 @@
   # below it against 3-9x gained above, so the threshold sits below the knee.
   # A model with few but enormous lines is chunked; one with many short lines is
   # not, which is the opposite of what the line count would have decided.
+  # A model with if/while blocks is not split: a chunk could hold part of a
+  # block, and what changes in it is a property of the whole model.
   if (
     nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
-      length(.ln) <= chunkLines
+      length(.ln) <= chunkLines ||
+      grepl(.rxOptBlockRe, .txt)
   ) {
     return(.rxOptExprOnce(
       .txt,
@@ -1721,7 +1727,7 @@ rxOptExpr <- function(
     .norm <- .ssa$txt
   }
   # (with blocks, a temporary can read only what never changes; a linCmtB() state read does)
-  .block <- grepl("(^|\n)[ \t}]*(if|while)[ \t]*\\(", .norm)
+  .block <- grepl(.rxOptBlockRe, .norm)
   ## The C pass first; it returns NA when it will not reproduce the R walker
   ## exactly, and the R implementation below then runs.  Chunking calls this
   ## same whole-model path once per chunk, so chunks go through C too.

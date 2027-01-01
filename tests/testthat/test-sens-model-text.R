@@ -96,6 +96,8 @@ alag(depot) = tw + 0.002*podo0()"
       m <- paste0(m, "\nd/dt(central) = -0.01*y*central")
       s <- function(m) rxSolve(rxode2(m), p, et(amt = 10) |> et(0:2), returnType = "data.frame")$y
       expect_equal(s(rxOptExpr(m)), s(m))
+      # a model with blocks is not split into chunks
+      withr::with_options(list(rxode2.optExprChunkChars = 0L), expect_equal(s(rxOptExpr(m, chunkLines = 3L)), s(m)))
     }
     # what no line changes is still shared
     expect_match(
