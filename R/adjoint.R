@@ -260,6 +260,7 @@ rxSolveAdjoint <- function(
   ## event detection (identical to .rxAdjointGradBuild)
   .ev <- as.data.frame(events, all = TRUE)
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
+  .rxAdjRefuseClassic(.ev, .model, .st, calcSens)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
   .rateCol[is.na(.rateCol)] <- 0
@@ -723,6 +724,7 @@ rxSolveAdjoint <- function(
   ## event detection (needed before the backward model is built)
   .ev <- as.data.frame(events, all = TRUE)
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
+  .rxAdjRefuseClassic(.ev, .model, .st, calcSens)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
   .rateCol[is.na(.rateCol)] <- 0
@@ -998,6 +1000,31 @@ rxSolveAdjoint <- function(
   .evid <- .rxEvCol(as.data.frame(events), "evid")
   if (any(.evid %in% evids, na.rm = TRUE)) {
     stop(msg, call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+## Stop for classic (evid >= 100) records when a dosing modifier depends on a
+## calcSens parameter: the dose duals are built from evid = 1 records only
+.rxAdjRefuseClassic <- function(ev, model, st, calcSens) {
+  if (!any(ev$evid >= 100, na.rm = TRUE)) {
+    return(invisible(NULL))
+  }
+  for (.nm in paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(st)), "_", st, "_")) {
+    .mSE <- get0(.nm, envir = model, inherits = FALSE)
+    if (!inherits(.mSE, "Basic")) {
+      next
+    }
+    for (.p in calcSens) {
+      .d <- symengine::D(.mSE, .rxSEres(.p))
+      if (rxode2::rxFromSE(.d) != "0") {
+        stop(
+          "the continuous adjoint does not support classic event records (evid >= 100) when f(), alag(), rate() or ",
+          "dur() depends on a sensitivity parameter; use evid = 1 records or rxSolveAdjointRk4()",
+          call. = FALSE
+        )
+      }
+    }
   }
   invisible(NULL)
 }

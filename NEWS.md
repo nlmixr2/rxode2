@@ -6460,7 +6460,8 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
   `RATE`, `II` and `TIME` columns.  Before, data spelled that way skipped
   them, so an unsupported steady-state case (for example with
   `method = "abs"`) or `minSS = maxSS` returned wrong sensitivities instead
-  of an error.
+  of an error.  They also see the steady-state doses of a table imported with
+  `as.et()`, which hides its `ss` column.
 
 - The symbolic adjoint builders (`rxSolveAdjoint()`, `.rxAdjointSolveBuild()`,
   `.rxAdjointGradBuild()`) now take a `data.frame` event table in either
@@ -6470,6 +6471,8 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
   skipped the refusal of a reset (`EVID` 3 or 4).  `.rxAdjointGradPop()`
   likewise reads `id`, `time` and `dv` in any case; an upper-case table, or one
   without an id column, gave an all-zero gradient.
+  Classic records (`evid >= 100`) are refused when `f()`, `alag()`, `rate()`
+  or `dur()` depends on a sensitivity parameter; that term was zero.
 
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`

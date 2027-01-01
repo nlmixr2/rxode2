@@ -4671,7 +4671,11 @@ rxSolve.default <- function(
     .ctl$method >= 200L &&
       (any(.mvSolve$lhs == "rx__adjFX_0_0__") || any(startsWith(.mvSolve$lhs, "rx__adjVjp_")))
   ) {
-    .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
+    # all = TRUE: an imported event table hides its ss column
+    .evDf <- tryCatch(
+      if (is.rxEt(events)) as.data.frame(events, all = TRUE) else as.data.frame(events),
+      error = function(e) NULL
+    )
     .ssv <- .rxEvCol(.evDf, "ss")
     if (!is.null(.ssv) && any(.ssv != 0, na.rm = TRUE)) {
       # The ss IC term is the derivative of the converged steady state, not of

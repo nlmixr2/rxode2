@@ -815,6 +815,24 @@ rxTest({
     expect_error(rxode2::.rxAdjointGradBuild(paste0(mText, "\ncp=center/v"), c("ka", "cl"), "cp", up), msg)
   })
 
+  test_that("the builders refuse classic records only when a dosing modifier needs its dual", {
+    cEv <- data.frame(TIME = c(0, 6), AMT = c(100, 50), EVID = 101L)
+    cP <- c(ka = 1.1, cl = 3, v = 20, x = 0.3)
+    msg <- "does not support classic event records"
+    for (mod in c("f(depot)=x", "alag(depot)=x", "rate(depot)=x", "dur(depot)=x")) {
+      txt <- paste0(mText, "\n", mod, "\ncp=center/v")
+      expect_error(rxode2::.rxAdjointSolveBuild(txt, c("ka", "x"), cEv), msg)
+      expect_error(rxode2::.rxAdjointGradBuild(txt, c("ka", "x"), "cp", rxode2::as.et(cEv)), msg)
+    }
+    # x is not a sensitivity parameter: as the same doses with evid = 1
+    txt <- paste0(mText, "\nf(depot)=x\ncp=center/v")
+    s <- lapply(c(101L, 1L), function(e) {
+      cEv$EVID <- e
+      rxode2::.rxAdjointSolveEvalC(rxode2::.rxAdjointSolveBuild(txt, c("ka", "cl"), cEv), cP, c(2, 9))
+    })
+    expect_equal(s[[1]], s[[2]], tolerance = 1e-12)
+  })
+
   test_that("adjoint builders send a numeric or missing dose cmt to its state in the f()/alag() duals", {
     # a NONMEM table with CMT = 1, one with no CMT column, and an rxEt with
     # cmt = 1 all dose the first state, depot, like the named table

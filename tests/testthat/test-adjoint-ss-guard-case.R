@@ -23,5 +23,27 @@ rxTest({
       "adjoint sensitivities do not yet support this steady-state (ss) case",
       fixed = TRUE
     )
+    # an ss = 2 infusion needs an interval: RATE and II decide
+    .inf <- .up
+    .inf$SS <- c(2, 0, 0, 0)
+    .inf$RATE <- c(10, 0, 0, 0)
+    .inf$II <- 0
+    expect_error(
+      rxSolveAdjointRk4(.txt, .inf, params = .p, calcSens = names(.p), method = "rk4s"),
+      "adjoint sensitivities do not yet support this steady-state (ss) case",
+      fixed = TRUE
+    )
+  })
+
+  test_that("the adjoint ss guard sees the ss column an imported event table hides", {
+    # every record at one time: the backward fill never reaches the steady state
+    .up <- data.frame(ID = 1, TIME = 0, AMT = c(100, 0), EVID = c(1, 0), SS = c(1, 0), II = c(12, 0), CMT = "depot")
+    for (.e in list(.up, as.et(.up))) {
+      expect_error(
+        rxSolveAdjointRk4(.txt, .e, params = .p, calcSens = names(.p), method = "rk4s"),
+        "adjoint sensitivities do not yet support this steady-state (ss) case",
+        fixed = TRUE
+      )
+    }
   })
 })
