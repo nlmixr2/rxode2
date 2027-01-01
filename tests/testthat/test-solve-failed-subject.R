@@ -288,8 +288,8 @@ rxTest({
       paste0(
         "forward sensitivities of an estimated alag() are not supported with addlKeepsCov = TRUE and a linear, ",
         "spline or pchip interpolated covariate that changes within the subject; use locf, nocb or midpoint, or ",
-        "addlKeepsCov = FALSE; an adjoint method also stops where the right-hand side steps with a lagged dose's ",
-        "covariates (use sensMethod=\"forward\")"
+        "addlKeepsCov = FALSE; an adjoint method (use sensMethod=\"forward\") and third-order sensitivities also ",
+        "stop where the right-hand side steps with a lagged dose's covariates"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free

@@ -3063,6 +3063,7 @@
   }
   list(
     n = nrow(.val),
+    clock = length(.clk) > 0L,
     d1 = .d1,
     d2 = .d2,
     val = .val,
@@ -3683,7 +3684,8 @@
   ## and one per model parameter (1 when a moving modeled time reads it)
   .linesMt <- character(0)
   ## then one flag per mtime() (1 when a switch that is not a record, from
-  ## .rxEventSensFixedSwitch(), falls within 128 ulps of the moving tau_k)
+  ## .rxEventSensFixedSwitch(), falls within 128 ulps of the moving tau_k, or
+  ## 4096 with a dose clock: _esMtJump() reads both sides of tau_k that far off)
   .linesMtFix <- function(mt, o9) {
     if (is.null(mt$fix) || nrow(mt$fix) == 0L) {
       return(character(0))
@@ -3693,9 +3695,10 @@
     .g <- .cx(mt$fix$expr)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
-        "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
+        "  if (fabs((%s) - (%s)) <= %d.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
         .g,
         .tau[.i],
+        if (mt$clock) 4096L else 128L,
         .tau[.i],
         as.integer(o9 + .k[.i])
       )

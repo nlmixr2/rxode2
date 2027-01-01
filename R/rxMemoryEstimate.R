@@ -252,13 +252,15 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #' Whether a solve keeps the states an alag() was read with
 #'
 #' Mirrors `lagStateKeep()` in `inst/include/rxode2parseGetTime.h`: a
-#' sensitivity model whose `alag()` reads a state (`needSortAlagState`).
+#' sensitivity model (with `rx__sens_` states, or the `rx_as_` ones of an
+#' adjoint) whose `alag()` reads a state (`needSortAlagState`).
 #'
 #' @param mv `rxModelVars()` of the model.
 #' @return `TRUE` or `FALSE`
 #' @noRd
 .rxMemKeepsLagState <- function(mv) {
-  length(mv[["sens"]]) > 0L && isTRUE(bitwAnd(as.integer(mv[["needSort"]]), 32L) != 0L)
+  (length(mv[["sens"]]) > 0L || any(startsWith(mv[["state"]], "rx_as_"))) &&
+    isTRUE(bitwAnd(as.integer(mv[["needSort"]]), 32L) != 0L)
 }
 
 #' How many ODE states delay() looks back on
