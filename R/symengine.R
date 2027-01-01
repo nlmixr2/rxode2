@@ -155,8 +155,12 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   ## Absent from this arity table they fell through to the user-function path
   ## and were rejected as "requires 0 arguments (supplied 1)", blocking every
   ## SECOND derivative through the incomplete gamma/beta shape parameter.
+  ## tetragamma/pentagamma: the third and fourth derivatives of an lgamma()
+  ## term, converted a second time when a registered derivative is nested.
   "digamma" = 1,
   "trigamma" = 1,
+  "tetragamma" = 1,
+  "pentagamma" = 1,
   "bessel_i" = 3,
   "bessel_j" = 2,
   "bessel_k" = 3,
@@ -5257,9 +5261,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 ## Central
                 .a1 <- .args
                 .fn <- .fun[1]
-                .a1[.with] <- paste0(.a1[.with], "-", (0.5 * .rxDelta))
+                .a1[.with] <- paste0(.a1[.with], "+", (0.5 * .rxDelta))
                 .a2 <- .args
-                .a2[.with] <- paste0(.a2[.with], "+", (0.5 * .rxDelta))
+                .a2[.with] <- paste0(.a2[.with], "-", (0.5 * .rxDelta))
                 return(paste0(
                   "(",
                   .fn,
@@ -5331,6 +5335,28 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## .fun/.args with each step's result
           .fun0 <- .fun
           .args0 <- .args
+          ## Without a derivative rule every order is a difference of the one
+          ## below it, with the same step .rxDelta: two of them still agree to
+          ## about 1e-5, the third is rounding noise.  Refuse it, by name.
+          .rule <- if (exists(.fun0, envir = .rxD)) get(.fun0, envir = .rxD) else list()
+          .noRule <- vapply(
+            .vars,
+            function(.v) {
+              .w <- which(.v == unlist(.args))
+              length(.w) != 1L || length(.rule) < .w || is.null(.rule[[.w]])
+            },
+            logical(1)
+          )
+          if (sum(.noRule) >= 3L) {
+            stop(
+              sprintf(
+                gettext("cannot take a derivative of order %d of '%s': it has no derivative rule, see rxD()"),
+                sum(.noRule),
+                .fun0
+              ),
+              call. = FALSE
+            )
+          }
           .ok <- TRUE
           .res <- NULL
           ## Differentiate an EXPRESSION (in rxode2 syntax) once more, by handing it
@@ -5350,6 +5376,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ## quantile chain is `Q(phiU(z))`, and with it the analytic outer
           ## gradient for any such model (`ui$foceiOuter` returned NULL, and
           ## est="vae" nonMuTheta="grad" silently fell back).
+          .numDer <- c("error", "forward", "central")[.rxSEstate$fromNumDer + 1L]
           .derivMore <- function(.txt, .var) {
             ## the nested rxToSE()/rxFromSE() below reset the walk's globals: put them back
             .glob <- .rxSEglobalsSave()
@@ -5381,7 +5408,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             ## through `.rxFromSE`, so an eta reads `ETA[1]`, which is not a
             ## symengine symbol.  (.derivMore's .rxSEglobalsRestore() puts back
             ## the linCmt() context that rxToSE() replaces.)
-            .out <- .rxEtaDistD(.txt, .var)
+            .out <- .rxEtaDistD(.txt, .var, .numDer, .rxFromSE.envir$parent)
             if (is.null(.out)) {
               return(NULL)
             }

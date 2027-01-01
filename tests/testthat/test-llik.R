@@ -205,11 +205,17 @@ rxTest({
 
     # Check the derivatives
 
-    # this is forward difference with no correction
-    expect_equal(rxFromSE("Derivative(llikNbinom(x,size,prob),size)"), "0")
+    # size may be non-integer: exact derivative (checked in test-llik-second-derivatives.R)
+    expect_equal(
+      rxFromSE("Derivative(llikNbinom(x,size,prob),size)"),
+      "(digamma(trunc(x) + (size)) - digamma((size)) + log((prob)))"
+    )
     expect_equal(rxFromSE("Derivative(llikNbinom(x,size, prob),prob)"), "llikNbinomDprob(x, size, prob)")
 
-    expect_equal(rxFromSE("Derivative(llikXNbinom(i,x,size,prob),size)"), "0")
+    expect_equal(
+      rxFromSE("Derivative(llikXNbinom(i,x,size,prob),size)"),
+      "(digamma(trunc(x) + (size)) - digamma((size)) + log((prob)))"
+    )
     expect_equal(rxFromSE("Derivative(llikXNbinom(i,x,size, prob),prob)"), "llikXNbinomDprob(i, x, size, prob)")
 
     et <- et(0:10)
@@ -259,11 +265,23 @@ rxTest({
 
     # Check the derivatives
 
-    # this is forward difference with no correction
-    expect_equal(rxFromSE("Derivative(llikNbinomMu(x,size,mu),size)"), "0")
+    # size may be non-integer: exact derivative (checked in test-llik-second-derivatives.R)
+    expect_equal(
+      rxFromSE("Derivative(llikNbinomMu(x,size,mu),size)"),
+      paste0(
+        "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
+        "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
+      )
+    )
     expect_equal(rxFromSE("Derivative(llikNbinomMu(x,size, mu),mu)"), "llikNbinomMuDmu(x, size, mu)")
 
-    expect_equal(rxFromSE("Derivative(llikXNbinomMu(i,x,size,mu),size)"), "0")
+    expect_equal(
+      rxFromSE("Derivative(llikXNbinomMu(i,x,size,mu),size)"),
+      paste0(
+        "(digamma(trunc(x) + (size)) - digamma((size)) + (log((size)) + (size) * (1/(size))) - ",
+        "(log((size) + (mu)) + (trunc(x) + (size)) * (1/((size) + (mu)))))"
+      )
+    )
     expect_equal(rxFromSE("Derivative(llikXNbinomMu(i,x,size, mu),mu)"), "llikXNbinomMuDmu(i, x, size, mu)")
 
     et <- et(0:10)

@@ -1776,7 +1776,8 @@
     return(any(vapply(
       symengine::get_args(.a),
       function(.x) {
-        identical(symengine::get_type(.x), "Integer") && identical(as.character(.x), "1")
+        # (1 as an integer, or as the double a model writes: log(1.0 + exp(x)))
+        symengine::get_type(.x) %in% c("Integer", "RealDouble") && isTRUE(as.numeric(as.character(.x)) == 1)
       },
       NA
     )))

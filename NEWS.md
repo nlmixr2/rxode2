@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- The shared-expression writer of the sensitivity equations keeps
+  `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
+  the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
+  for a large one.
+
 - `dop853`, `lsoda`, `bdf`, `lsode`, the steady-state search and the `dop853s`, `ros4s`, `radauiia5s` methods
   now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
   failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
@@ -1090,6 +1095,9 @@
 
 ### Plotting
 
+- A derivative of order 3 of a function without a derivative rule (`rxD()`) is refused with the function's
+  name.  It was a difference of differences of differences with the step of a first derivative, which is rounding
+  noise (100% wrong); first and second derivatives are unchanged.
 - The adjoint expansion of a model with `w <- lag0(wt)` (or `lag()`, `diff0()`) read by `d/dt()` no longer
   stops with "parameters required: w".
 
@@ -1421,6 +1429,22 @@
 
 - A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
   stop, in some sessions only, with "could not solve the system".
+
+- `rxFromSE(unknownDerivatives = "central")` returned the negative of the derivative.
+- Second and higher derivatives of the `llik*()` functions are exact.  The derivative of `llikExpDrate()`,
+  `llikPoisDlambda()` and the other first derivatives was a finite difference with a fixed step of 6e-6, which is
+  wrong when the parameter is small: a hand-written `ll(y) ~ llikExp(DV, rate)` with a small rate got a wrong
+  inner Hessian in nlmixr2est with `fast = TRUE`, without a message.  They now follow from one table of log
+  densities.
+- The `size` of `llikNbinom()` and `llikNbinomMu()`, which may be non-integer, has its exact derivative instead of
+  0, and so does the observation of the continuous densities (before: a finite difference).  The derivatives of a
+  count density truncate the count, as its value does.
+- `rxFromSE()` converts `tetragamma()` and `pentagamma()`.  A third derivative through `lgamma()` inside a registered
+  derivative stopped with "'tetragamma' not supported", so nlmixr2est fell back to finite differences.
+- `rxFromSE(unknownDerivatives = "error")` holds for second and higher derivatives too; they used to turn into a
+  finite difference.
+- `rxFromSE()` finds the caller's user functions after and inside a higher-order derivative; a function
+  named like an attached one (for example `mad()`) stopped with a wrong number of arguments.
 - With `rxControl(nonmem = TRUE)`, `rxOptExpr()` could change the solution of a model that reads `time` in a
   `d/dt()` line: the expression it moved into a temporary was read with the record time.  A temporary now gives
   each line that reads it that line's own time (#3132).
