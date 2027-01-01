@@ -2568,9 +2568,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (identical(x[[1]], quote(`podo`))) {
       return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
-    if (identical(x[[1]], quote(`podo0`))) {
-      return(paste0("podo0(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
-    }
+    # (podo0() is the current dose whatever the compartment; podo() alone is
+    # the parser's podo of the last d/dt())
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)

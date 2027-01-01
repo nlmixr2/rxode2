@@ -177,6 +177,8 @@
       return(paste0("alag(", ..rxOptLhs(x[[2]]), ")"))
     } else if (identical(x[[1]], quote(`dur`))) {
       return(paste0("dur(", ..rxOptLhs(x[[2]]), ")"))
+    } else if (identical(x[[1]], quote(`mtime`))) {
+      return(paste0("mtime(", ..rxOptLhs(x[[2]]), ")"))
     } else if (identical(x[[1]], quote(`past`))) {
       ## The delay duration is an ordinary expression, not a left-hand side, so it
       ## is rendered by the right-hand-side optimizer rather than by this one --
@@ -420,6 +422,10 @@
       return(paste(c(.extra, .ret), collapse = "\n"))
     } else if (identical(x[[1]], quote(`[`))) {
       return(paste0(..rxOpt(x[[2]]), "[", ..rxOpt(x[[3]]), "]"))
+    } else if (identical(x[[1]], quote(`if`)) || identical(x[[1]], quote(`while`))) {
+      return(.rxOptBlock(x))
+    } else if (identical(x[[1]], quote(`break`))) {
+      return("break")
     } else {
       .ret0 <- lapply(x, ..rxOpt)
       .ret <- paste0(.ret0[[1]], "(")
@@ -431,6 +437,39 @@
       return(.ret)
     }
   }
+}
+
+# An `if` / `else` or `while` statement, written as the blocks the parser reads
+.rxOptBlock <- function(x) {
+  # (the condition as written: nothing in it is shared, and a string keeps its quotes)
+  .ret <- c(paste0(as.character(x[[1]]), " (", deparse1(x[[2]]), ") {"), .rxOptBody(x[[3]]))
+  if (length(x) == 4L) {
+    .ret <- c(.ret, "}", "else {", .rxOptBody(x[[4]]))
+  }
+  .rxOptHoist(c(.ret, "}"))
+}
+
+.rxOptBody <- function(x) {
+  unlist(..rxOpt(if (identical(x[[1]], quote(`{`))) x else call("{", x)))
+}
+
+# A temporary is defined at its first use, which in a block only runs with the
+# block; what follows would read it unset.  So a temporary that reads nothing the
+# block assigns is defined in front of the block.
+.rxOptHoist <- function(lines) {
+  .l <- unlist(strsplit(lines, "\n", fixed = TRUE))
+  .lhs <- .rxOptSsaLhs(.l)
+  .tmp <- !is.na(.lhs) & grepl("(^|__)rx_expr_", .lhs) & grepl("~", .l, fixed = TRUE)
+  .set <- unique(.lhs[!is.na(.lhs) & !.tmp])
+  .up <- logical(length(.l))
+  for (.i in which(.tmp)) {
+    .read <- regmatches(.l[.i], gregexpr(.rxOptSsaIdRe, .l[.i], perl = TRUE))[[1]][-1]
+    .up[.i] <- !any(.read %in% .set)
+    if (!.up[.i]) {
+      .set <- c(.set, .lhs[.i])
+    }
+  }
+  c(.l[.up], .l[!.up])
 }
 
 # -- Chunked optimization ------------------------------------------------------
@@ -871,7 +910,8 @@
 
 .rxOptPrefixUsed <- function(prefix, txt) {
   any(grepl(
-    paste0("(^|[^A-Za-z0-9_.])", prefix, "[0-9]+($|[^A-Za-z0-9_.])"),
+    # (.rxOptSsa() writes a reassigned temporary as rx__ssa<k>__<name>)
+    paste0("(^|[^A-Za-z0-9_.]|rx__ssax*[0-9]+__)", prefix, "[0-9]+($|[^A-Za-z0-9_.])"),
     txt
   ))
 }
