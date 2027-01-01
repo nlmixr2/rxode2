@@ -6461,7 +6461,7 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
   them, so an unsupported steady-state case (for example with
   `method = "abs"`) or `minSS = maxSS` returned wrong sensitivities instead
   of an error.  They also see the steady-state doses of a table imported with
-  `as.et()`, which hides its `ss` column.
+  `as.et()`, which hides its `ss` column, and of one given as `params`.
 
 - The symbolic adjoint builders (`rxSolveAdjoint()`, `.rxAdjointSolveBuild()`,
   `.rxAdjointGradBuild()`) now take a `data.frame` event table in either

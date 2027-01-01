@@ -4277,6 +4277,17 @@ rxSolveCacheEnv$.order <- character()
   length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40), na.rm = TRUE)
 }
 
+# The event table the adjoint steady-state refusals read, as a data.frame, or
+# NULL.  One given as params is swapped into events later, and all = TRUE keeps
+# the ss column an imported event table hides.
+.rxAdjSsEvents <- function(params, events) {
+  .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
+  tryCatch(
+    if (is.rxEt(.ev)) as.data.frame(.ev, all = TRUE) else as.data.frame(.ev),
+    error = function(e) NULL
+  )
+}
+
 # Stops a solve whose event table has no rows, with the error the event
 # translation gives, before the memory estimate (the max() of no subjects) and
 # the nesting expansion (a model with no levels for an occasion) read it.
@@ -4643,12 +4654,12 @@ rxSolve.default <- function(
   }
   # The ss solve of a delay() model records the steady-state history that
   # delay() reads after the dose; no adjoint driver carries its sensitivity
-  # (#2386).  An event table given as params is swapped into events later.
+  # (#2386).
   if (
     .ctl$method >= 200L &&
       isTRUE(.mvSolve$flags[["hasDelay"]] == 1L) &&
       any(.mvSolve$lhs == "rx__adjFX_0_0__") &&
-      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
+      .rxEventsHaveSs(.rxAdjSsEvents(params, events))
   ) {
     stop(
       "adjoint sensitivities do not yet support a steady-state (ss) dose ",
@@ -4671,11 +4682,7 @@ rxSolve.default <- function(
     .ctl$method >= 200L &&
       (any(.mvSolve$lhs == "rx__adjFX_0_0__") || any(startsWith(.mvSolve$lhs, "rx__adjVjp_")))
   ) {
-    # all = TRUE: an imported event table hides its ss column
-    .evDf <- tryCatch(
-      if (is.rxEt(events)) as.data.frame(events, all = TRUE) else as.data.frame(events),
-      error = function(e) NULL
-    )
+    .evDf <- .rxAdjSsEvents(params, events)
     .ssv <- .rxEvCol(.evDf, "ss")
     if (!is.null(.ssv) && any(.ssv != 0, na.rm = TRUE)) {
       # The ss IC term is the derivative of the converged steady state, not of

@@ -46,4 +46,20 @@ rxTest({
       )
     }
   })
+
+  test_that("the adjoint ss guards read an event table given as params, and an imported one with delay()", {
+    .up <- data.frame(TIME = c(0, 1, 6), AMT = c(100, 0, 0), EVID = c(1, 0, 0), SS = c(1, 0, 0), II = c(12, 0, 0))
+    .m <- .rxAdjointModel(.txt, names(.p), stiff = FALSE)$model
+    expect_error(
+      rxSolve(.m, .up, .p, method = "abs", hmin = 0.001),
+      "adjoint sensitivities do not yet support this steady-state (ss) case",
+      fixed = TRUE
+    )
+    .dtxt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*delay(center, 0.5)"
+    expect_error(
+      rxSolveAdjointRk4(.dtxt, as.et(.up), params = .p, calcSens = names(.p), method = "dop853s"),
+      "do not yet support a steady-state (ss) dose into a delay() model",
+      fixed = TRUE
+    )
+  })
 })
