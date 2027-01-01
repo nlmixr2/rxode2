@@ -19,7 +19,8 @@ void xerrwd_(int *ix, int *fatal) {
 
 /* DLSODA and DLSODE run on one thread */
 static int rxOdepackHeld = 0;
-static char rxOdepackMsg[2048];
+/* more than one call prints with the default mxhnil (10) */
+static char rxOdepackMsg[4096];
 
 void rxOdepackHold(void) {
 	rxOdepackHeld = 1;
@@ -37,11 +38,17 @@ void rxOdepackPrintf(const char *fmt, ...) {
 	va_start(ap, fmt);
 	vsnprintf(msg, sizeof(msg), fmt, ap);
 	va_end(ap);
-	size_t n = strlen(rxOdepackMsg);
-	/* too much to hold: printed from here on */
-	if (rxOdepackHeld && n + strlen(msg) >= sizeof(rxOdepackMsg)) rxOdepackRelease(1);
-	if (rxOdepackHeld) strcpy(rxOdepackMsg + n, msg);
-	else Rprintf("%s", msg);
+	if (!rxOdepackHeld) {
+		Rprintf("%s", msg);
+		return;
+	}
+	/* when full the oldest lines go: the failure is reported last */
+	while (strlen(rxOdepackMsg) + strlen(msg) >= sizeof(rxOdepackMsg)) {
+		const char *nl = strchr(rxOdepackMsg, '\n');
+		const char *from = nl == NULL ? rxOdepackMsg + strlen(rxOdepackMsg) : nl + 1;
+		memmove(rxOdepackMsg, from, strlen(from) + 1);
+	}
+	strcat(rxOdepackMsg, msg);
 }
 
 void F77_SUB(xerrwd)(int *ix, int *fatal) {
