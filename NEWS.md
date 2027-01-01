@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `rxSolveAdjoint()` differentiates `f()` and `alag()` at every dose of an
+  `addl` record, not only at the first.
+
 - `rxSolveAdjoint()` no longer returns 0 for the sensitivity to an `alag()`
   parameter when the arrival time is within round-off of a point of its grid (a
   dose at 0 with `alag = 3 * 0.1`), and reads the model just before an arrival

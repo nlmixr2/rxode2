@@ -86,6 +86,19 @@ rxSolveAdjoint <- function(
   .cmt
 }
 
+## One row per given dose, so that every addl repeat gets its f() and alag()
+## duals and not only the record that writes it.
+.rxAdjExpandAddl <- function(ev) {
+  if (is.null(ev$addl)) {
+    return(ev)
+  }
+  .n <- pmax(ifelse(is.na(ev$addl), 0, ev$addl), 0) + 1
+  .ret <- ev[rep(seq_len(nrow(ev)), .n), , drop = FALSE]
+  .ii <- ifelse(is.na(.ret$ii), 0, as.numeric(.ret$ii))
+  .ret$time <- as.numeric(.ret$time) + (sequence(.n) - 1) * .ii
+  .ret
+}
+
 ## f before minus f after the arrival of a lagged dose at tau.  The last grid
 ## point within round-off of tau has the dose in; an earlier one (a grid point
 ## one ulp before it) does not.
@@ -263,7 +276,7 @@ rxSolveAdjoint <- function(
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
 
   ## event detection (identical to .rxAdjointGradBuild)
-  .ev <- as.data.frame(events)
+  .ev <- .rxAdjExpandAddl(as.data.frame(events))
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
@@ -720,7 +733,7 @@ rxSolveAdjoint <- function(
   names(.dhdp) <- calcSens
 
   ## event detection (needed before the backward model is built)
-  .ev <- as.data.frame(events)
+  .ev <- .rxAdjExpandAddl(as.data.frame(events))
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
