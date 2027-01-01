@@ -538,9 +538,10 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
 // step formula as before.
 struct lsAdjProbe {
   std::vector<std::vector<int> > rest;      // per segment, in the order they open: its resting states
+  std::vector<double> t0;                   // per segment: where its solver started
   std::vector<double> lip;                  // per segment: the largest |J_cc| (the Adams steps' stability)
   bool found = false;                       // some segment has one
-  bool failed = false;                      // the displaced solve failed where the solution did not have to
+  bool failed = false;                      // the last displaced solve failed where the solution did not have to
   size_t seg = 0; bool on = false;          // segments opened so far; the current one is displaced
   double doseMax = 1.0;                     // the subject's largest dose: the scale of a sensitivity to f()
   int n = 0; _lsoda_f f = NULL; void *data = NULL;
@@ -548,6 +549,8 @@ struct lsAdjProbe {
   double atolD = 0.0;
   struct lsoda_context_t ctx = {}; struct lsoda_opt_t opt = {};
   lsAdjProbe() {}
+  // the next segment of the first forward starts at t (its solver may have been short of the stop by 100 eps)
+  bool opens(double t) const { return seg < t0.size() && fabs(t0[seg] - t) <= 1e-12 * (1.0 + fabs(t)); }
   lsAdjProbe(const lsAdjProbe &) = delete;
   lsAdjProbe &operator=(const lsAdjProbe &) = delete;
   ~lsAdjProbe() { if (ctx.common != NULL) lsoda_free(&ctx); }
@@ -609,8 +612,12 @@ extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, d
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active || T.probe == NULL) return 0;
   lsAdjProbe &P = *T.probe;
+  // where the first forward had to restart after a failed step (rxLsodaStop::go()) this one does so at once
+  if (ctx->state == 2 && P.opens(*t)) ctx->state = 1;
   if (ctx->state == 1) {
-    const size_t s = P.seg++;
+    P.failed = false;
+    // a restart that only this forward needs goes on with the same resting states
+    const size_t s = P.opens(*t) || P.seg == 0 ? P.seg++ : P.seg - 1;
     T.lip = s < P.lip.size() ? P.lip[s] : 0.0;
     P.on = s < P.rest.size() && !P.rest[s].empty() && lsAdjProbeStart(P, ctx, y, P.rest[s]);
   }
@@ -719,6 +726,8 @@ static void lsAdjRestFind(lsAdjTlsT &T, rx_solving_options_ind *ind, int nBase, 
   const lsAdjRec ST{*T.R, (size_t)nBase, lsAdjElcoTab()};
   rxMemAssign(adjointSweep, P.rest, SG.size(), std::vector<int>());
   rxMemAssign(adjointSweep, P.lip, SG.size(), 0.0);
+  rxMemAssign(adjointSweep, P.t0, SG.size(), 0.0);
+  for (size_t sg = 0; sg < SG.size(); ++sg) P.t0[sg] = SG[sg].tS;
   lsAdjRestScan scan(ind, nBase, np, dx0, SG.empty() ? 0.0 : SG[0].t0, P);
   double upTo = R_NegInf;
   for (size_t sg = 0; sg < SG.size(); ++sg) {
