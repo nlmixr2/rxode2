@@ -2510,6 +2510,23 @@ static inline bool etTransCovDiffers(SEXP col, int a, int b) {
   }
 }
 
+// The evid column of a table that holds its knots (evid 8 rows), else NULL
+static inline const int *etTransKnotEvid(const IntegerVector &inEvid) {
+  return std::find(inEvid.begin(), inEvid.end(), 8) == inEvid.end() ? NULL : inEvid.begin();
+}
+
+// Does data row b need a knot of its own after the one of row a?  A table that
+// holds its knots gets them from those rows alone
+static bool etTransRowsCovDiffer(const List &inData, const std::vector<int> &covCol,
+                                 const CharacterVector &lName, const int *knotEvid, int a, int b) {
+  if (knotEvid != NULL && knotEvid[b] != 8) return false;
+  for (size_t c = 0; c < covCol.size(); ++c) {
+    int cc = covCol[c];
+    if (cc >= 0 && as<std::string>(lName[cc]) != "cmt" && etTransCovDiffers(inData[cc], a, b)) return true;
+  }
+  return false;
+}
+
 // Can input row `row` share the record that stands for row `old` (-1: none) at
 // its data time, taking it over when it should?  A data record replaces an added
 // one, never the other way around.  With a lag() of a covariate or of time
@@ -2519,7 +2536,7 @@ template <class HasCov, class Differs>
 static bool etTransKnotShared(int &old, int row, const std::vector<char> &inAdded, HasCov hasCov,
                               Differs differs) {
   if (row < 0 || row == old) return true;
-  if (old >= 0 && inAdded.empty() && differs(old, row)) return false;
+  if (old >= 0 && inAdded.empty() && hasCov(old) && hasCov(row) && differs(old, row)) return false;
   if (old >= 0 && !inAdded.empty() && !inAdded[old]) return inAdded[row] != 0;
   if (old < 0 || etTransKnotTakes(inAdded, row, old, hasCov(old))) old = row;
   return true;
@@ -3233,16 +3250,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     return false;
   };
-  // do the covariates of input rows a and b differ?  A translated table that
-  // holds its knots (evid 8 rows, found below) gets them from those rows alone
+  // the input's evid, when it holds knots already (set below)
   const int *knotEvid = NULL;
   auto rowCovDiffers = [&](int a, int b) -> bool {
-    if ((knotEvid != NULL && knotEvid[b] != 8) || !rowHasCovData(a) || !rowHasCovData(b)) return false;
-    for (size_t c = 0; c < covCol.size(); ++c) {
-      int cc = covCol[c];
-      if (cc >= 0 && as<std::string>(lName[cc]) != "cmt" && etTransCovDiffers(inData[cc], a, b)) return true;
-    }
-    return false;
+    return etTransRowsCovDiffer(inData, covCol, lName, knotEvid, a, b);
   };
   std::vector<int> doseId;
   doseId.reserve(resSize);
@@ -3294,7 +3305,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto addKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
-    if (it != knotRow.end() && etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData, rowCovDiffers)) return;
+    if (it != knotRow.end() &&
+        etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData, rowCovDiffers)) return;
     knotRow[key] = (int)idxInput.size();
     id.push_back(kid);
     evid.push_back(8);
@@ -3398,7 +3410,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (rxIsNumIntLgl(inData[evidCol])){
       inEvid = as<IntegerVector>(inData[evidCol]);
       hasEvid=true;
-      if (std::find(inEvid.begin(), inEvid.end(), 8) != inEvid.end()) knotEvid = INTEGER(inEvid);
+      knotEvid = etTransKnotEvid(inEvid);
     } else {
       stop(_("event id ('evid') needs to be an integer"));
     }

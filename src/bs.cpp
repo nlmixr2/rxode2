@@ -4,6 +4,13 @@
 #include "odeinter.h"
 #include "odeintDense.h"
 
+// The time of the first record at or after position i that restarts the dense
+// stepper (any but a passed observation), else of the last record
+static inline double rxBsDenseEnd(rx_solving_options_ind *ind, int i) {
+  while (i + 1 < ind->n_all_times && rxPassObs(getEvid(ind, ind->ix[i]))) i++;
+  return ind->timeThread[ind->ix[i]];
+}
+
 extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
   // delay() models solve on the dense segment driver, which records the
@@ -109,9 +116,7 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
                           stepper_initialized = true;
-                          int last = i;
-                          while (last + 1 < ind->n_all_times && rxPassObs(getEvid(ind, ind->ix[last]))) last++;
-                          denseEnd = ind->timeThread[ind->ix[last]];
+                          denseEnd = rxBsDenseEnd(ind, i);
                       }
                       // a step runs on past this observation: the model is held
                       // at the end of the dense segment, not here
