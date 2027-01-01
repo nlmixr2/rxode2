@@ -2266,7 +2266,8 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
 // one that reads a state or the dose history is read again
 static void etTransLagStopFirst(std::vector<int> &idxOutput, const std::vector<int> &id,
                                 const std::vector<double> &time, const std::vector<int> &evid,
-                                const IntegerVector &curAlag) {
+                                const IntegerVector &curAlag, bool stateLag, bool dataTieOrder) {
+  if (!stateLag || !dataTieOrder) return;
   auto keeps = [&](int r) {
     if (!isCmtDose(evid[r])) return true;
     int wh, wCmt, wh100, whI, wh0;
@@ -5089,7 +5090,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     IntegerVector ivEvid = wrap(sortKey);
     etTransPairModeledRateDur(idxOutput, id, time, evid, ivEvid, idLvl);
   }
-  if (stateLag && dataTieOrder) etTransLagStopFirst(idxOutput, id, time, evid, curAlag);
+  etTransLagStopFirst(idxOutput, id, time, evid, curAlag, stateLag, dataTieOrder);
   if (hasIcov) {
     ordI = order1(inIdCov);
     ordI = ordI-1;
