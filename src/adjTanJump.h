@@ -127,11 +127,12 @@ struct rxAdjTanUse {
       "every state needs one, in a model built with eventSens = \"jump\"";
   }
 };
-// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can)
-static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np) {
+// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can).
+// With an eta in a dosing modifier (op->adjoint & 16) they move at the doses, whether the model was built to move them
+// in the solve or not
+static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind) {
   if ((op->adjoint & 4) == 0) return NULL;
-  const rxAdjTanLay L(nBase, np, (op->adjoint & 16) != 0);
-  if (!(L.on() && L.nP > 0) && !rxAdjHasMult(ind, true)) return NULL;
+  if ((op->adjoint & 16) == 0 && !rxAdjHasMult(ind, true)) return NULL;
   return "the eta tangents move at these dosing records, and this method has no jump for them";
 }
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an

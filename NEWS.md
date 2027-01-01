@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+- `method = "cvodesadj"` and `"abs"` now refuse a seeded solve with eta tangent states (`rx_as_*`) and an eta in
+  `alag()`, `f()`, `rate()` or `dur()`: they have no jump for those tangents and returned wrong gradients.
+
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
   (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these

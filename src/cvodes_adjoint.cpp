@@ -438,7 +438,7 @@ template <class Ev> static void cvMultFactor(rx_solving_options_ind *ind, std::v
 }
 // abs and cvodesadj reverse no jump of the eta tangents: refuse (and say so) a subject whose tangents move
 static bool rxAdjTanRefused(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, int sensOff) {
-  const char *why = rxAdjTanNone(op, ind, nBase, np);
+  const char *why = rxAdjTanNone(op, ind);
   if (why != NULL) rk4sRefuse(op, ind, nBase, np, sensOff, why);
   return why != NULL;
 }
