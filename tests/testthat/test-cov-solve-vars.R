@@ -34,7 +34,8 @@ rxTest({
       "y <- rxnorm(x)",
       "y <- cp + x * rxnorm()",
       "y <- 0; if (x > 2) { y <- rxpois(cp) }",
-      "y <- rinorm(x); z <- y + 1"
+      "y <- rinorm(x); z <- y + 1",
+      "y <- 0; if (rxnorm(x) > 0) { y <- 1 }"
     )
     for (i in draws) {
       expect_false("x" %in% vars(paste0(ode, i)), info = i)
@@ -44,6 +45,7 @@ rxTest({
     expect_true("x" %in% vars(paste0(ode, "d/dt(b) <- rxnorm(x) - b")))
     expect_true("x" %in% vars(paste0(ode, "y <- rxnorm(x); f(central) <- y")))
     expect_true("x" %in% vars(paste0(ode, "y <- 0; if (x > 2) { y <- rxnorm() }; d/dt(b) <- y - b")))
+    expect_true("x" %in% vars(paste0(ode, "y <- 0; if (rxnorm(x) > 0) { y <- 1 }; d/dt(b) <- y - b")))
 
     m <- rxode2(paste0(ode, draws[1]))
     d <- data.frame(time = c(0, 1, 2.5, 7, 24), evid = c(1, 0, 0, 0, 0), amt = c(100, 0, 0, 0, 0), x = 1:5)
@@ -55,6 +57,16 @@ rxTest({
       }
       expect_identical(one(d), one(const), info = mt)
     }
+  })
+
+  test_that("rxImpureFun() keeps a draw with other side effects", {
+    vars <- function() {
+      attr(rxModelVars(rxode2("d/dt(central) <- -0.1 * central; y <- rxpois(x)"))$flags, "solveVars")
+    }
+    expect_false("x" %in% vars())
+    rxImpureFun("rxpois")
+    on.exit(rxRmImpureFun("rxpois"), add = TRUE)
+    expect_true("x" %in% vars())
   })
 
   test_that("THETA[n], ETA[n] and CMT columns stop the solver", {

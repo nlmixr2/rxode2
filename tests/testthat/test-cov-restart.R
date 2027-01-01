@@ -63,6 +63,90 @@ rxTest({
     }
   })
 
+  test_that("it does not stop the solve after a long last step to that record", {
+    # the solver's own time is then short of the record by more than the rounding of its time
+    m <- rxode2("d/dt(a) = (t > 100) * 500 + x - k * a; a(0) = 1")
+    times <- c(0, 100, 140, 180)
+    x <- c(2, 2, 6, 1)
+    k <- 1e-4
+    exact <- linearInput(times, k, 1, x[-4] + c(0, 500, 500), x[-1] + c(0, 500, 500))
+    d <- data.frame(time = times, evid = 0, x = x)
+    for (mt in meth) {
+      s <- rxSolve(
+        m,
+        c(k = k),
+        d,
+        covsInterpolation = "linear",
+        method = mt,
+        atol = 1e-8,
+        rtol = 1e-8,
+        returnType = "data.frame"
+      )
+      expect_equal(s$a, exact, tolerance = 5e-7, info = mt)
+    }
+  })
+
+  test_that("nor does a switch where a spline covariate turns", {
+    m <- rxode2("d/dt(a) = (t > 100) * 500 + x - 0.2 * a; a(0) = 40")
+    d <- data.frame(time = c(0, 50, 90, 100, 101, 105, 120), evid = 0, x = c(2, 2, 8, 3, 3, 6, 1))
+    for (interp in c("spline", "pchip")) {
+      one <- function(method, tol) {
+        rxSolve(
+          m,
+          NULL,
+          d,
+          covsInterpolation = interp,
+          method = method,
+          atol = tol,
+          rtol = tol,
+          returnType = "data.frame"
+        )$a
+      }
+      ref <- one("dop853", 1e-12)
+      for (mt in meth) {
+        expect_equal(one(mt, 1e-9), ref, tolerance = 5e-8, info = paste(mt, interp))
+      }
+    }
+  })
+
+  # the lines DLSODA or DLSODE print on their own (not the warning of the solve)
+  solverLines <- function(...) {
+    out <- capture.output(expect_error(rxSolve(..., returnType = "data.frame"), "could not solve"))
+    grep("DLSOD[AE]-", out, value = TRUE)
+  }
+
+  test_that("a failed solve with a changing covariate keeps the message of the solver", {
+    m <- rxode2("d/dt(a) = x - 1e4 * a; d/dt(b) = a * sin(50 * t)")
+    d <- data.frame(time = c(0, 1, 2, 3, 60), evid = 0, x = c(1, 1, 2, 2, 5))
+    for (mt in c("lsoda", "bdf")) {
+      expect_match(
+        solverLines(m, NULL, d, covsInterpolation = "linear", method = mt, maxsteps = 200),
+        "At current T",
+        info = mt
+      )
+    }
+  })
+
+  test_that("an R error in d/dt() does not silence the solver in later solves", {
+    fails <- function(a, t) {
+      if (t > 5) {
+        stop("stopped in d/dt()")
+      }
+      -a
+    }
+    m <- rxode2("d/dt(a) = fails(a, t) + x; a(0) = 1")
+    later <- rxode2("d/dt(a) = 1 - 1e4 * a; d/dt(b) = a * sin(50 * t)")
+    d <- data.frame(time = c(0, 1, 2, 3, 60), evid = 0, x = c(1, 1, 2, 2, 5))
+    for (mt in c("lsoda", "bdf")) {
+      expect_error(rxSolve(m, NULL, d, covsInterpolation = "linear", method = mt), info = mt)
+      expect_match(
+        solverLines(later, NULL, d[c("time", "evid")], method = mt, maxsteps = 50),
+        "At current T",
+        info = mt
+      )
+    }
+  })
+
   test_that("the adjoint sensitivities are those of the solve that restarts there", {
     d <- data.frame(time = c(0, 50, 90, 100, 101, 105, 120), evid = 0, x = c(2, 2, 8, 3, 3, 6, 1))
     txt <- "d/dt(a) = (t > 100) * 500 + x - k * a; a(0) = 40"
@@ -83,6 +167,29 @@ rxTest({
     expect_equal(adj, fwd, tolerance = 1e-7)
   })
 
+  test_that("the adjoint sensitivities of a state at rest until then are accurate", {
+    kin <- 5
+    kout <- 0.05
+    d <- data.frame(time = c(0, 50, 90, 100, 101, 105, 120, 160), evid = 0, x = c(0, 0, 0, 0, 0.5, 1, 0.2, 0))
+    txt <- "R(0) <- kin / kout\nd/dt(R) <- kin * (1 + x) - kout * R + (t > 100) * 50"
+    m <- rxode2(.rxAdjointExpand(txt, c("kin", "kout"))$text)
+    # dR/dkin follows s' = 1 + x - kout s from 1 / kout
+    exact <- linearInput(d$time, kout, 1 / kout, 1 + d$x[-8], 1 + d$x[-1])
+    for (tol in c(1e-8, 1e-10)) {
+      s <- rxSolve(
+        m,
+        c(kin = kin, kout = kout),
+        d,
+        covsInterpolation = "linear",
+        method = "liblsodaadj",
+        atol = tol,
+        rtol = tol,
+        returnType = "data.frame"
+      )
+      expect_equal(s$rx__sens_R_BY_kin__, exact, tolerance = 50 * tol, info = paste(tol))
+    }
+  })
+
   test_that("a decay with a covariate that changes at every record keeps its values", {
     times <- c(seq(0, 24, by = 0.5), seq(28, 200, by = 4))
     d <- data.frame(time = times, evid = 0, x = 1 + times / 100)
@@ -101,7 +208,7 @@ rxTest({
           returnType = "data.frame"
         )
         # an absolute error: far below atol the solution has no relative accuracy, nor a sign
-        expect_lt(max(abs(s$a - exact)), 5e-8)
+        expect_lt(max(abs(s$a - exact)), 5e-8, label = paste("error of", mt, "at k =", k))
       }
     }
   })

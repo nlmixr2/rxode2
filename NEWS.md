@@ -2,20 +2,19 @@
 
 ## Bug fixes
 
-- `liblsoda` (the default solver) solves a stiff model across a covariate that
-  jumps between records (#3282).  It started after the jump with a fixed part of
-  its last step, whatever the derivatives were there.  After a long time at a
-  steady state that step is too long by orders of magnitude, and the solve
-  stopped with `IDID=-5`.  It now starts with the step it picks from the
-  tolerances and the derivatives after the jump, and that part is only the
-  largest it may take.  A steady-state dose or a `tte()` event after the jump no
-  longer starts with that step either.
+- `liblsoda` (the default solver) and `liblsodaadj` solve a stiff model across a
+  covariate that jumps between records (#3282).  They started after the jump with
+  a fixed part of their last step, which after a long steady state is far too
+  long, and the solve stopped with `IDID=-5`.  They now pick that step from the
+  derivatives after the jump, up to the same part of the last one.  A
+  steady-state dose or a `tte()` event after the jump no longer starts with that
+  step either.
 
 - `liblsoda`, `lsoda`, `bdf` and `liblsodaadj` solve a model that switches on
   time (`t > 100`) at a record where a `"linear"` or spline covariate turns
-  (#3282).  They stop at such a record and go on with the history from before it,
-  which has nothing of the switch: they refused every step they tried there and
-  stopped with `IDID=-4`.  They now restart at that record.
+  (#3282).  They stop there and go on with the history from before it, which has
+  nothing of the switch, and stopped with `IDID=-4` when every size of the first
+  step failed.  They now restart there in that case.
 
 - A covariate that only a random draw of the output reads, as in the simulation
   of a categorical or count endpoint (`y ~ c(p)`), no longer stops and restarts
