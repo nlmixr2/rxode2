@@ -1396,8 +1396,8 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
 #' @param var Endpoint variable
 #' @param cond Endpoint condition
 #' @param taken Names that are already used
-#' @return `rx.<var>.<cond>`, suffixed with `.1`, `.2`, ... if needed; the
-#'   names derived from it (see [.errEndpointDerivedNames()]) are free too
+#' @return \code{rx.<var>.<cond>}, suffixed with \code{.1}, \code{.2}, ... if needed; the
+#'   names derived from it (see \code{.errEndpointDerivedNames()}) are free too
 #' @author Matthew L. Fidler
 #' @noRd
 .errEndpointAliasName <- function(var, cond, taken) {
