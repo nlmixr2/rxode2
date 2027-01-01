@@ -119,6 +119,37 @@ rxTest({
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
 
+  # The forcing dR/dtheta ends with the window: the backward piece after an infusion's stop must not read it at
+  # the stop (rxode2#3274).  With it read there this is 5e-6 off the differences at these tolerances.
+  test_that("cvodesadj: an infusion's forcing is not read beyond its stop", {
+    skip_on_cran()
+    .txt <- paste0(
+      "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center\n",
+      "dur(depot) <- 50/r*(1 + 0.02*t)"
+    )
+    .p <- c(ka = 1.2, k = 0.19, r = 25)
+    .ev <- et(amt = 100, cmt = "depot", time = 6, rate = -2) |> et(c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40))
+    .fd <- .adjFd(.txt, .ev, .p, rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
+    .a <- as.data.frame(rxSolveAdjointRk4(
+      .txt,
+      .ev,
+      params = .p,
+      calcSens = names(.p),
+      method = "cvodesadj",
+      atol = 1e-8,
+      rtol = 1e-8,
+      rateAtDoseTime = TRUE,
+      durAtDoseTime = TRUE
+    ))
+    for (.n in names(.fd)) {
+      expect_equal(.a[[.n]], .fd[[.n]], tolerance = 1e-6, label = .n)
+    }
+  })
+})
+
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
   # the seeded liblsodaadj sweep (dense lhs or the Jacobian companion) reads the
   # window rows at the dose as dop853s does (#2475)
   test_that("seeded liblsodaadj: a time-dependent modeled rate()/dur() or f() at an infusion matches dop853s", {
