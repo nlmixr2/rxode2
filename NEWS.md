@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- `rxSolveAdjoint()` no longer returns 0 for the sensitivity to an `alag()`
+  parameter when the arrival time is within round-off of a point of its grid (a
+  dose at 0 with `alag = 3 * 0.1`), and reads the model just before an arrival
+  there and not `denseBy` earlier (#3269).
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
