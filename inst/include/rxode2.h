@@ -750,20 +750,35 @@ static inline double _powerDLambdaX(double x, double lambda, int yj0, double low
   double p; int yj, dist;
   _splitYj(&yj0, &dist, &yj);
   switch(yj){
-  case 0: return _bcDLx(x, lambda);
-  case 1: return _yjDLx(x, lambda);
-  case 2: case 3: case 4: case 6: return 0.0;
+  case 0:
+    return _bcDLx(x, lambda);
+  case 1:
+    return _yjDLx(x, lambda);
+  case 2:
+  case 3:
+  case 4:
+  case 6:
+    return 0.0;
   case 5:
-    if (!(x > low && x < high)) return R_NaN; p = log(x-low) - log(high-x);
+    if (!(x > low && x < high))
+      return R_NaN;
+    p = log(x-low) - log(high-x);
     return _yjDLx(p, lambda)*_powerDD(x, lambda, 4, low, high);
   case 7:
-    p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
+    p = (x-low)/(high-low);
+    if (p >= 1 || p <= 0)
+      return R_NaN;
+    p = Rf_qnorm5(p, 0, 1, 1, 0);
     return _yjDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
   case 8:
-    p = _powerD(x, lambda, 4, low, high); if (ISNAN(p)) return p;
+    p = _powerD(x, lambda, 4, low, high);
+    if (ISNAN(p))
+      return p;
     return _bcDLx(p, lambda)*_powerDD(x, lambda, 4, low, high);
   case 9:
-    p = _powerD(x, lambda, 6, low, high); if (ISNAN(p)) return p;
+    p = _powerD(x, lambda, 6, low, high);
+    if (ISNAN(p))
+      return p;
     return _bcDLx(p, lambda)*_powerDD(x, lambda, 6, low, high);
   }
   return NA_REAL;

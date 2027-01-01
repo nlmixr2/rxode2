@@ -624,7 +624,7 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
 #' `L <- t(chol(R))` has unit-norm rows when `diag(R) == 1`, so each row
 #' can be written with one unconstrained parameter per off diagonal:
 #'
-#'   L[i, j] = tanh(y[i, j]) * s[i, j - 1],  s[i, j] = s[i, j-1]*sqrt(1 - tanh(y[i,j])^2)
+#'   \code{L[i, j] = tanh(y[i, j]) * s[i, j - 1],  s[i, j] = s[i, j-1]*sqrt(1 - tanh(y[i,j])^2)}
 #'
 #' with `s[i, 0] = 1` and `L[i, i] = s[i, i - 1]`.  The row norm is one by
 #' construction, so `R = L L'` is always an exact correlation matrix no
