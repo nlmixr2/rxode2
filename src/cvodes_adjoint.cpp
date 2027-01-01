@@ -841,7 +841,8 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         didEvent = 1;
       }
       if (cvDoseCancelled(_evNow, applied, _hit0)) {   // no term of it
-        evJumps.resize(_ev0); infusRec.resize(_in0); _infusOnCmt = -1; _lagRateCmt = -1;
+        evJumps.erase(evJumps.begin() + _ev0, evJumps.end()); infusRec.erase(infusRec.begin() + _in0, infusRec.end());
+        _infusOnCmt = -1; _lagRateCmt = -1;
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
       if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
