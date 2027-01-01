@@ -42,10 +42,17 @@ rxTest({
       jac = c(.jac, list(blk = .blk))
     )
   }
+  # dose records into depot (columns as in the data) and the observations
   .events <- function(...) {
-    .e <- as.data.frame(et(..., cmt = "depot") |> et(.obs))
-    .e$id <- 1L
-    .e
+    .d <- data.frame(...)
+    for (.v in setdiff(c("time", "amt", "rate", "ii", "ss", "addl"), names(.d))) {
+      .d[[.v]] <- 0
+    }
+    .o <- .d[rep(1L, length(.obs)), ]
+    .o[] <- 0
+    .o$time <- .obs
+    .e <- rbind(cbind(.d, evid = 1, cmt = "depot"), cbind(.o, evid = 0, cmt = "cent"))
+    cbind(id = 1L, .e[order(.e$time, .e$evid == 0), ])
   }
   .sweep <- function(S, ev, comb) {
     .c <- matrix(sin(1.3 * seq_len(2 * length(.obs))), ncol = 2)
@@ -98,9 +105,7 @@ rxTest({
       .same(.s, .events(amt = 100, ii = 24, ss = 1), paste(.n, "ss = 1"))
       .same(.s, .events(amt = 100, ii = 24, ss = 1, addl = 1), paste(.n, "ss = 1, addl"))
       .same(.s, .events(amt = 100, ii = 12, ss = 1, time = 5), paste(.n, "ss = 1 inside"))
-      .ss2 <- et(amt = 100, ii = 24, ss = 1, cmt = "depot") |> et(amt = 50, ii = 24, ss = 2, time = 3, cmt = "depot")
-      .e <- as.data.frame(et(.ss2, .obs))
-      .e$id <- 1L
+      .e <- .events(amt = c(100, 50), ii = 24, ss = c(1, 2), time = c(0, 3))
       .same(.s, .e, paste(.n, "ss = 2"))
     }
   })
