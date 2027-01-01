@@ -1156,6 +1156,10 @@ rxTest({
     expect_identical(.s$id, c(2L, 1L))
     expect_identical(.s$nobs, c(1L, 1L))
     expect_identical(.s$ndoses, c(1L, 1L))
+    # the id column is found whatever its case
+    .s <- .rxMemSummarizeDat(data.frame(ID = c(1L, 1L, 2L), evid = c(1L, 0L, 0L)))
+    expect_identical(.s$id, c(1L, 2L))
+    expect_identical(.s$nobs, c(1L, 1L))
     # a missing evid counts as neither
     .s <- .rxMemSummarizeDat(.d(c(1L, 1L, 2L), c(1L, NA_integer_, 0L)))
     expect_identical(.s$nobs, c(0L, 1L))

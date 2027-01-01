@@ -860,7 +860,7 @@
     return(df)
   }
   # whether a name converts depends on the name alone, so one name that is not
-  # a number settles it.  A data set that names its compartments names one in
+  # NA, a sentinel, or a number settles it.  A data set that names its compartments names one in
   # its first records, so read a prefix before hashing the whole column, and
   # the distinct names before converting every record.
   if (length(.cmt) > 2048L && !.etCmtNamesAreNumbers(.cmt[seq_len(2048L)])) {

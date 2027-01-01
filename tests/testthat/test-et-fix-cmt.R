@@ -52,5 +52,9 @@ rxTest({
     .early <- .df(c("depot", .num))
     expect_identical(.etFixCmtForSolve(.early), .early)
     expect_identical(.etFixCmtForSolve(.df(.num))$cmt, rep(c(1L, 2L), 2000))
+    # sentinels and NA filling the prefix do not rule the conversion out
+    expect_identical(.etFixCmtForSolve(.df(c(rep("(obs)", 3000), "2")))$cmt, c(rep(1L, 3000), 2L))
+    expect_identical(.etFixCmtForSolve(.df(c(rep("(default)", 3000), "2")))$cmt, c(rep(1L, 3000), 2L))
+    expect_identical(.etFixCmtForSolve(.df(c(rep(NA, 3000), "2")))$cmt, c(rep(NA, 3000), 2L))
   })
 })

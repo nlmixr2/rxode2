@@ -21,9 +21,8 @@
 
 ## Internal
 
-- `rxSolve()` stops reading a character `cmt` column twice over.  One name that
-  is not a number settles the question, so a prefix is read before the distinct
-  names and the distinct names before every record.
+- `rxSolve()` no longer hashes a whole character `cmt` column when one of its
+  first 2048 records names a compartment.
 
 - `rxMemoryEstimate()` summarizes a data set's observations and doses from its
   id and `evid` columns rather than copying every column into a data.table.
