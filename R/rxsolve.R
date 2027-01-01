@@ -4190,6 +4190,26 @@ rxSolveCacheEnv$.order <- character()
   )
 }
 
+# A table etTrans() translated holds the covariates that are constant in each
+# subject apart from its columns (cov1, one row per ID).  Another model
+# translates the table again, so they go back into columns.
+.rxEtTranConstCov <- function(x) {
+  .cls <- class(x)
+  .cov1 <- attr(.cls, ".rxode2.lst")$cov1
+  .new <- setdiff(names(.cov1), names(x))
+  .new <- .new[tolower(.new) != "cmt"]
+  if (length(.new) == 0L) {
+    return(x)
+  }
+  .ret <- unclass(x)
+  .row <- match(as.integer(.ret$ID), .cov1$ID)
+  for (.n in .new) {
+    .ret[[.n]] <- .cov1[[.n]][.row]
+  }
+  class(.ret) <- .cls
+  .ret
+}
+
 # A model derived from `from` with the same parameters and states (its Jacobian
 # or device model) has the same data columns: a table etTrans() translated for
 # `from` is marked as a table of `to`, so it is not translated again, which

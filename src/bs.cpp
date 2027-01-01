@@ -34,8 +34,11 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
 
   typedef boost::numeric::odeint::bulirsch_stoer_dense_out<zero_copy_state> dense_stepper_type;
-  dense_stepper_type dense_stepper(ind->atol2[0], ind->rtol2[0]);
+  // control_interpolation: without it a step across a switch in the right-hand
+  // side (if (tad() > c)) is accepted (as in rxBsDenseSegment())
+  dense_stepper_type dense_stepper(ind->atol2[0], ind->rtol2[0], 1.0, 1.0, 0.0, true);
   bool stepper_initialized = false;
+  double denseEnd = 0.0; // the time of the record that restarts the dense stepper
 
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   rxode2_system sys(c_dydt, neq, ind);
@@ -106,7 +109,13 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
                           stepper_initialized = true;
+                          int last = i;
+                          while (last + 1 < ind->n_all_times && rxPassObs(getEvid(ind, ind->ix[last]))) last++;
+                          denseEnd = ind->timeThread[ind->ix[last]];
                       }
+                      // a step runs on past this observation: the model is held
+                      // at the end of the dense segment, not here
+                      sys.xout_ = denseEnd;
                       if (xout > xp) {
                           while (dense_stepper.current_time() < xout) {
                               dense_stepper.do_step(sys);
