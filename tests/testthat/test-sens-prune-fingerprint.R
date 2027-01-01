@@ -10,7 +10,12 @@ rxTest({
       "cl <- exp(tcl + eta.cl)*(1 + 0.1*cos(2*pi*t/24))",
       "cl <- pi*exp(tcl + eta.cl)",
       ## rxOptExpr() moves the condition to its own line
-      "if (SEX == 1) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }"
+      "if (SEX == 1) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
+      "if ((SEX == 1)*(RACE == 1)) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
+      ## Rx_pow(center, 1.5)
+      "cl <- exp(tcl + eta.cl)*center*sqrt(center)",
+      ## one condition is moved inside the other
+      "if (OCC == 1) { f1 <- a1 } else { f1 <- 0 }\n if (SEX == 1) { f2 <- a2 } else { f2 <- 0 }\n cl <- exp(tcl + eta.cl)*f1*f2"
     )) {
       .m <- sprintf(.ode, .cl)
       .txt <- withr::with_options(list(rxode2.sensPrune = TRUE), rxNorm(rxode2(.m, calcSens = .e, calcSens2 = .e)))
@@ -49,6 +54,10 @@ rxTest({
     expect_identical(.v("ifelse(((SEX==1)!=0), a, b)"), .v("ifelse((SEX==1), a, b)"))
     expect_identical(.v("max(a, b)"), .v("max(b, a)"))
     expect_identical(.v("log1p(x)"), .v("log(1+x)"))
+    expect_identical(.v("Rx_pow(x,1.5)"), .v("x^1.5"))
+    expect_identical(.v("ifelse((a==1), b, 0)*d"), .v("ifelse((a==1), b*d, 0)"))
+    expect_false(.v("10-d*tc-2.4e-8*vir*tc") == .v("10-d*tc-4.8e-8*vir*tc"))
+    expect_false(.v("kin-kout*abs(e)") == .v("kin-kout*e"))
     ## differing operators, branches, constants, names and arguments are told apart
     .d <- c(
       "ifelse((SEX==1), a, b)",

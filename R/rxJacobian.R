@@ -841,12 +841,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .rxSensNameValue(paste0(name, "(", length(.v))) + sum(.w * .v)
 }
 
-# Is this call a comparison or logical operation (parentheses ignored)?
-.rxSensIsLogical <- function(x) {
-  while (is.call(x) && identical(x[[1]], quote(`(`))) {
-    x <- x[[2]]
-  }
-  is.call(x) && as.character(x[[1]])[1] %in% c("==", "!=", "<", ">", "<=", ">=", "&&", "||", "&", "|", "!")
+# A stand-in for a comparison: 0 or 1, as a condition can be nested in itself
+# or multiplied with another.
+.rxSensBit <- function(name, args) {
+  ## squared, so the shift from editing a constant differs between the numbers tried
+  as.numeric((.rxSensMix(name, args)^2 * 997) %% 1 < 0.5)
+}
+
+# The truth value (0 or 1) of a condition.
+.rxSensTruth <- function(x) {
+  if (x == 0 || x == 1) as.numeric(x) else .rxSensBit("!=", list(x, 0))
 }
 
 # The functions rxToSE()/rxFromSE()/rxOptExpr() rewrite into one another, real
@@ -859,6 +863,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .phi <- function(x) stats::pnorm(x)
   list(
     "^" = .pow,
+    pow = .pow,
+    R_pow = .pow,
+    R_pow_di = .pow,
+    Rx_pow = .pow,
+    Rx_pow_di = .pow,
     sqrt = function(x) sqrt(abs(x)),
     log = .log,
     log1p = function(x) .log(1 + x),
@@ -885,39 +894,63 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## symengine orders the arguments of these
     max = function(...) .rxSensMix("max", sort(c(...))),
     min = function(...) .rxSensMix("min", sort(c(...))),
+    ifelse = function(cond, yes, no) if (.rxSensTruth(cond) == 1) yes else no,
+    "==" = function(x, y) .rxSensBit("==", list(x, y)),
+    "<" = function(x, y) .rxSensBit("<", list(x, y)),
+    ">" = function(x, y) .rxSensBit(">", list(x, y)),
+    "<=" = function(x, y) .rxSensBit("<=", list(x, y)),
+    ">=" = function(x, y) .rxSensBit(">=", list(x, y)),
     ## rxOptExpr() moves a condition to its own line, reloaded as (<condition>)!=0
-    "!=" = function(x, y) {
-      if (identical(y, 0) && .rxSensIsLogical(substitute(x))) x else .rxSensMix("!=", list(x, y))
-    }
+    "!=" = function(x, y) if (identical(y, 0)) .rxSensTruth(x) else .rxSensBit("!=", list(x, y)),
+    "!" = function(x) 1 - .rxSensTruth(x),
+    "&&" = function(x, y) .rxSensTruth(x) * .rxSensTruth(y),
+    "||" = function(x, y) max(.rxSensTruth(x), .rxSensTruth(y))
   )
 })
 
 # The value of a model expression with every name at a number of its own, to 7
-# digits.  Its text cannot be compared: reloading writes cos(2*pi*t) for
-# cospi(2*t), and orders terms differently.  Text that does not evaluate is
-# returned as it is.
+# digits: at those numbers, at their negatives (abs()), at a few other numbers
+# (the branches of a condition), and with each name made large in turn (a term
+# too small to show otherwise).  Its text cannot be
+# compared: reloading writes cos(2*pi*t) for cospi(2*t), and orders terms
+# differently.  Text that does not evaluate is returned as it is.
 .rxSensExprValue <- function(text) {
   .e <- tryCatch(parse(text = text, keep.source = FALSE)[[1]], error = function(e) NULL)
   if (is.null(.e)) {
     return(text)
   }
-  .vars <- all.vars(.e)
   .known <- c("+", "-", "*", "/", "(", "exp", "expm1", "sin", "cos", "tan", names(.rxSensValueFuns))
   .funs <- setdiff(all.names(.e), .known)
   .mix <- lapply(stats::setNames(.funs, .funs), function(.n) {
     force(.n)
     function(...) .rxSensMix(.n, list(...))
   })
-  .val <- lapply(stats::setNames(.vars, .vars), function(.n) {
-    if (.n %in% names(.rxSEcnt)) {
-      eval(parse(text = .rxSEcnt[[.n]])[[1]], list(E = exp(1)), baseenv())
-    } else {
-      .rxSensNameValue(.n)
-    }
-  })
-  .env <- list2env(.val, parent = list2env(c(.rxSensValueFuns, .mix), parent = baseenv()))
-  .v <- tryCatch(suppressWarnings(as.numeric(eval(.e, .env))), error = function(e) NULL)
-  if (length(.v) != 1L) text else sprintf("%.6e", .v + 0)
+  .vars <- all.vars(.e)
+  .isCnt <- .vars %in% names(.rxSEcnt)
+  .cnt <- lapply(.rxSEcnt[.vars[.isCnt]], function(.c) eval(str2lang(.c), list(E = exp(1)), baseenv()))
+  .parent <- list2env(c(.rxSensValueFuns, .mix, .cnt), parent = baseenv())
+  .base <- vapply(.vars[!.isCnt], .rxSensNameValue, numeric(1))
+  .at <- c(
+    list(.base),
+    if (length(.base) > 0L) list(-.base),
+    if (length(.base) > 0L) {
+      lapply(1:12, function(.i) vapply(paste0(names(.base), ":", .i), .rxSensNameValue, numeric(1)))
+    },
+    lapply(seq_along(.base), function(.i) .base * ifelse(seq_along(.base) == .i, 1e4, 1))
+  )
+  .v <- tryCatch(
+    suppressWarnings(vapply(
+      .at,
+      function(.p) as.numeric(eval(.e, stats::setNames(as.list(.p), names(.base)), .parent)),
+      numeric(1)
+    )),
+    error = function(e) NULL
+  )
+  if (is.null(.v)) {
+    return(text)
+  }
+  ## sorted: a rewrite can reorder the names
+  paste(sort(ifelse(is.finite(.v), sprintf("%.6e", .v + 0), "x"), method = "radix"), collapse = " ")
 }
 
 # The fingerprint line of a pruned second order (character(0) when none).
