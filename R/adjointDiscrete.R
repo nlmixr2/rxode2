@@ -538,6 +538,7 @@
   }
   attr(.ret, "tangents") <- !is.null(.tan)
   attr(.ret, "eta") <- .rxAdjointInModifier(model, .tan$state, .tan$param)
+  attr(.ret, "etaDose") <- .rxAdjointInModifier(model, .tan$state, .tan$param, c("f", "lag"))
   attr(.ret, "nModel") <- length(unique(.tan$state))
   if (!is.null(.tan)) {
     .rxAdjointHistoryRhs(model, unique(.tan$state), unique(.tan$param))
@@ -1020,12 +1021,12 @@
   # the adjoint contribution mu += amt*dF/dtheta*lambda[c].
   .mod <- .rxAdjointModifierRows(.model, .st, calcSens, rxode2::rxModelVars(object), pairs = length(hvp) > 0L)
   # tells the engine about the tangent states ("Plain": no f(), alag(), rate() or dur(); "Eta": an eta is in
-  # one of them)
+  # one of them; "EtaInf": only in rate() or dur(), which move the modeled infusions alone)
   .plain <- bitwAnd(as.integer(rxode2::rxModelVars(object)$needSort), 15L) == 0L
   .tanKind <- if (.plain) {
     "Plain"
   } else if (attr(.mod, "eta")) {
-    "Eta"
+    if (attr(.mod, "etaDose")) "Eta" else "EtaInf"
   }
   .tanLine <- if (attr(.mod, "tangents")) paste0("rx__adjTan", .tanKind, "__=0")
   # the rows of f(), alag() and rate()/dur(): a comparison has a derivative of 0, as in the forward event

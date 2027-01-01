@@ -11257,13 +11257,14 @@ static int rxAdjSecondaryRefuse(SEXP mv, int stiff2, int rc, int *why) {
 
 // the bits that the lhs adds to lay[0]: + 32 with time rows after the dlag block (at dlagOff); the marker of tangent
 // states (.rxAdjointExpand()): + 4, and + 8 in a model without f(), alag(), rate() and dur(), + 16 in one with an eta
-// in one of those (the etas are the last parameters then)
+// in one of those (the etas are the last parameters then), + 64 with that in rate() and dur() only
 static int rxAdjLhsMarks(CharacterVector &lhs, int dlagOff) {
   const int ret = dlagOff >= 0 && rxAdjTimeRows(lhs) > 0 ? 32 : 0;
   for (int i = lhs.size(); i-- > 0;) {
     if (strncmp(CHAR(lhs[i]), "rx__adjTan", 10) != 0) continue;
     const char *kind = CHAR(lhs[i]) + 10;
-    return ret | (strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 : 4);
+    return ret | (strcmp(kind, "Plain__") == 0 ? 12 : strcmp(kind, "Eta__") == 0 ? 20 :
+                  strcmp(kind, "EtaInf__") == 0 ? 84 : 4);
   }
   return ret;
 }

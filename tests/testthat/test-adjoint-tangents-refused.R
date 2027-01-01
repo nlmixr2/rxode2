@@ -82,6 +82,17 @@ rxTest({
     })
   }
 
+  test_that("cvodesadj serves an eta in rate() or dur() when no record has a modeled rate or duration", {
+    for (.c in list(c("rate(cent) <- exp(trate + eta.d)", "trate"), c("dur(cent) <- exp(tdur + eta.d)", "tdur"))) {
+      .cs <- c("tcl", .c[2], "eta.cl", "eta.d")
+      .t <- .txt(.c[1], c("eta.cl", "eta.d"))
+      .e <- .ev(0)
+      .g <- .seeded(.t, .e, .cs, "cvodesadj")
+      expect_equal(.g$ok, 1L)
+      expect_equal(unname(.g$grad[[1]][1, ]), unname(.differences(.t, .e, .cs)), tolerance = 1e-4)
+    }
+  })
+
   test_that("abs and cvodesadj serve tangents that no dose moves: the modifiers have no eta", {
     .cs <- c("tcl", "tF", "eta.cl")
     .t <- .txt("f(cent) <- exp(tF)", "eta.cl")
