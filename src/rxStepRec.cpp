@@ -198,21 +198,24 @@ static void rxKeepDrop(int sub) {
   }
   for (size_t i = 0; i < rxKeepSlots.size(); ++i) if (sub < 0 || (int)i == sub) rxKeepSlots[i].valid.store(false);
 }
+static void rxKeepAllow(int sub, bool allow) {
+  rxFlushAll();
+  if (sub >= 0 && sub < (int)rxKeepSlots.size()) rxKeepSlots[(size_t)sub].allow = allow;
+}
+// the memory all records may take (kb < 0: the default); those that no longer fit are dropped
+static void rxKeepLimit(int kb) {
+  rxKeepKb = kb < 0 ? RX_STEP_KEEP_KB : kb;
+  for (rxStepKeepSlot &K : rxKeepSlots) if (!rxKeepFit(K.rec)) K.valid.store(false);
+}
 // est's control (rxode2AdjKeepCtl): 0 size, 1 layout, 2 this thread's solves keep their record, 3 subject may
-// replay, 4 drop
+// replay, 4 drop, 10 memory limit
 void rxStepKeepCtl(int what, int sub, const int *lay) {
   if (what == 0) rxKeepReset(sub);
   else if (what == 1) rxRecNq = lay != NULL ? lay[1] : 0;
   else if (what == 2) rxRecStash = sub != 0;
-  else if (what == 3) {
-    rxFlushAll();
-    if (sub >= 0 && sub < (int)rxKeepSlots.size()) rxKeepSlots[(size_t)sub].allow = lay != NULL;
-  }
+  else if (what == 3) rxKeepAllow(sub, lay != NULL);
   else if (what == 4) rxKeepDrop(sub);
-  else if (what == 10) {
-    rxKeepKb = sub < 0 ? RX_STEP_KEEP_KB : sub;
-    for (rxStepKeepSlot &K : rxKeepSlots) if (!rxKeepFit(K.rec)) K.valid.store(false);
-  }
+  else if (what == 10) rxKeepLimit(sub);
 }
 // 5 kept, 6 bytes, 7 did the last gradient solve replay
 // (5: asked by the thread that ran the solve; 6: the main thread),
