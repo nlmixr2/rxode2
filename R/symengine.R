@@ -1803,6 +1803,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   assign(paste0("rx__mtimeRhs_", var, "__"), .val, envir = envir)
   .op <- if (identical(x[[1]], quote(`~`))) "~" else "="
   .line <- paste0("mtime(", rxFromSE(var), ")", .op, rxFromSE(.val))
+  # the mtime() assigns the variable: the lines that assigned it before would
+  # follow it in the generated model and set the model time
+  .pre <- paste0("^", gsub(".", "\\.", rxFromSE(var), fixed = TRUE), "[=~]")
+  for (.l in c("..lhs", "..lhs0")) {
+    .cur <- get0(.l, envir = envir, inherits = FALSE)
+    assign(.l, .cur[!grepl(.pre, .cur)], envir = envir)
+  }
   # a re-declared variable keeps one declaration, the last
   .w <- match(var, envir$..mtimeOrd)
   if (is.na(.w)) {
