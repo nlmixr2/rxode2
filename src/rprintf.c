@@ -19,7 +19,7 @@ void xerrwd_(int *ix, int *fatal) {
 
 /* DLSODA and DLSODE run on one thread */
 static int rxOdepackHeld = 0;
-/* more than one call prints with the default mxhnil (10) */
+/* room for what one attempt prints at ODEPACK's default of 10 warnings, which rxSolve() selects by mxhnil = 0 */
 static char rxOdepackMsg[4096];
 
 void rxOdepackHold(void) {
