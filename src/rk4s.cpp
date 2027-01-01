@@ -8967,7 +8967,12 @@ static inline int rk4sCompN(void *sp, int nRec) {
   const rk4sBlkLay l = rk4sBlkLayOf(nRec, sp);
   bool first = l.on();
   for (int i = 0; first && !l.at.empty() && i < l.n; ++i) first = l.at[i] == i;
-  return first ? l.n : nRec;
+  if (!first) return nRec;
+  // (the layout may come from the names alone: a plain state that reads a later one keeps all of them)
+  std::vector<int> rs, col, slot;
+  rk4sSpRows(sp, nRec, rs, col, slot);
+  const bool own = std::none_of(col.begin(), col.begin() + rs[l.n], [&](int c) { return c >= l.n && c < nRec; });
+  return own ? l.n : nRec;
 }
 // comp's derivatives of the companion, row by row on its nonzero values
 static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec) {

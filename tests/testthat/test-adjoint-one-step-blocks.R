@@ -181,3 +181,46 @@ test_that("the Jacobian lines of an adjoint expansion are the whole Jacobian", {
   .x <- .rxAdjointExpand("d/dt(a) <- -exp(lk)*a\nd/dt(b) <- exp(lk)*a - b*b", calcSens = "lk", stiff = TRUE)
   expect_equal(rxModelVars(.x$text)$trans[["jac"]], "fulluser")
 })
+
+test_that("dop853s: a plain state that reads a state named as a tangent keeps the whole sensitivity", {
+  skip_on_cran()
+  # at rest every step passes the states' error test: only the sensitivity chooses them
+  .txt <- "param(kin, s0)
+    d/dt(a) = kin - 0.1*a + (rx_as_a_e - s0)
+    d/dt(b) = 0.1*a - 0.1*b
+    d/dt(rx_as_a_e) = 3*(s0 - rx_as_a_e)
+    d/dt(rx_as_b_e) = 0.1*rx_as_a_e - 0.1*rx_as_b_e
+    a(0) = 10
+    b(0) = 10
+    rx_as_a_e(0) = 2
+    rx_as_b_e(0) = 2"
+  .obs <- c(5, 10)
+  .ev <- as.data.frame(et(.obs))
+  .ev$id <- 1L
+  .cov <- matrix(0, 2, 4)
+  .cov[, 1] <- 1
+  .x <- .rxAdjointExpand(.txt, c("kin", "s0"), slots = FALSE, jac = FALSE)
+  .mod <- rxode2(.x$text)
+  .jl <- list(
+    model = .rxAdjointVjpModel(.mod, .x$jacComp$text),
+    row = .x$jacComp$row,
+    col = .x$jacComp$col,
+    val = .x$jacComp$val,
+    h2 = .x$jacComp$h2
+  )
+  .r <- .rxAdjointSeeded(
+    .mod,
+    c(kin = 1, s0 = 2),
+    .ev,
+    NULL,
+    .x$np,
+    passes = list(list(list(.cov))),
+    method = "dop853s",
+    atol = 1e-8,
+    rtol = 1e-8,
+    jac = .jl
+  )
+  expect_equal(.r$ok, 1L)
+  .exact <- c(sum((1 - exp(-0.1 * .obs)) / 0.1), -sum(exp(-0.1 * .obs) - exp(-3 * .obs)) / 2.9)
+  expect_lt(max(abs(.r$grad[[1]][[1]][1, ] - .exact)), 1e-8)
+})
