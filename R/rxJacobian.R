@@ -929,6 +929,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(calls = .ret, ns = .ns, params = params)
 }
 
+# Does a right-hand side read dosenum()/podo()/dose() while a dose time moves
+# with a calcSens parameter?
+.rxMovedDoseReads <- function(model, state, params) {
+  .f <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  any(grepl("(^|[^A-Za-z0-9_.])(dosenum|podo0?|dose0?)\\(", vapply(.f, function(.e) paste(.e), ""))) &&
+    ## (the tlast() of some compartment then moves too)
+    !is.null(.rxTlSensInfo(
+      model,
+      state,
+      params,
+      lapply(.rxSEres(state), function(.s) symengine::Function("tlast")(symengine::Symbol(.s)))
+    ))
+}
+
 # d(expr)/d(call) for a tlast()/tfirst() call
 .rxTlD <- function(expr, call) {
   .z <- symengine::Symbol("rx_tlZ_")
@@ -1154,6 +1168,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
         )
       }
       .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+    }
+    ## and they change dosenum()/podo()/dose() at the moved time, for which the
+    ## third order has no jump
+    if (!missing(vars3) && .rxMovedDoseReads(model, .state, vars)) {
+      stop(
+        "third-order sensitivities are not supported for a right-hand side using ",
+        "dosenum()/podo()/dose() with a modeled alag()",
+        call. = FALSE
+      )
     }
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
