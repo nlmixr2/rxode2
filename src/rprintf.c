@@ -11,7 +11,10 @@ void xerrwd_(int *ix, int *fatal) {
 #else
 #include <R.h>
 #include <Rinternals.h>
+/* no message of DLSODA or DLSODE is printed while set (par_solve.cpp) */
+int rxOdepackQuiet = 0;
 void F77_SUB(xerrwd)(int *ix, int *fatal) {
+	if (rxOdepackQuiet) return;
 #endif
 
 char err[47][180] = {

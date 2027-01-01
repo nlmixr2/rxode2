@@ -8934,6 +8934,9 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
   }
 }
 
+// DLSODA and DLSODE print nothing while set (they run on one thread)
+extern "C" int rxOdepackQuiet;
+
 // The stop time (tcrit, with itask 4) an lsoda-family solver integrates
 // toward record i with: the first record from i on that is not a plain
 // observation (evid 0, or the time-0 placeholder 9) -- a dose, an infusion
@@ -8946,6 +8949,7 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
 // steps at every record) it stops at every record.
 struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
+  bool odepack = false; // the Fortran DLSODA or DLSODE, which print their failures
   rxCovSteps cov;
   mutable bool jumped = false; // a covariate jump restarted the solver
 
@@ -8987,7 +8991,19 @@ struct rxLsodaStop {
       if (rx->op->stiff < 200) {
         rxCovStretch(xp, stop, 0.5 * (xp + (next == times.end() ? stop : min2(*next, stop))));
       }
+      const double from = xp;
+      const bool kept = *state != 1;
+      if (odepack) rxOdepackQuiet = kept;
       solve(to, stop);
+      if (odepack) rxOdepackQuiet = 0;
+      // The model can switch on the clock at the record the solver stopped at, as
+      // (t > 100) at 100: the history ends there and has nothing of the switch, so
+      // a step from there is refused until it is too short for the switch to show,
+      // and the solver gives up before.  It restarts there
+      if (kept && (*state == -4 || *state == -5) && isSameTime(xp, from)) {
+        *state = 1;
+        solve(to, stop);
+      }
       if (!before || *state < 0) break;
       // a kink (linear, spline) only has to be stepped to; a jump restarts
       if (cov.how[j] == 2) restart(state);
@@ -9989,6 +10005,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // the subject's own tolerances (a failed solve may have loosened them)
   double rtolInd = rxIndTol(ind, op->RTOL), atolInd = rxIndTol(ind, op->ATOL);
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
+  lsStop.odepack = true;
   ind->solvedIdx = 0;
   for(i=0; i < ind->n_all_times; i++) {
     ind->idx=i;
@@ -10212,6 +10229,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
   // the subject's own tolerances (a failed solve may have loosened them)
   double rtolInd = rxIndTol(ind, op->RTOL), atolInd = rxIndTol(ind, op->ATOL);
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
+  lsStop.odepack = true;
   ind->solvedIdx = 0;
   for (int i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;

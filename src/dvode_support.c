@@ -156,6 +156,8 @@ void F77_NAME(rprinti1)(const char *msg, int *i1
   Rprintf("%s %d\n", msg, *i1);
 }
 
+extern int rxOdepackQuiet; /* rprintf.c */
+
 /* ---- dlsode_errwd: full XERRWD for DLSODE (renamed to avoid conflict) -----
  * Signature: DLSODE_ERRWD(MSG, NMES, NERR, LEVEL, NI, I1, I2, NR, R1, R2)
  * MSG is a character string (Fortran), NMES = length.
@@ -169,6 +171,7 @@ void F77_NAME(dlsode_errwd)(const char *msg, int *nmes, int *nerr,
 #endif
                              ) {
   (void)nerr; (void)msg_len;
+  if (rxOdepackQuiet && *level < 2) return;
   int n = *nmes;
   /* Print message (trim trailing spaces) */
   while (n > 0 && msg[n-1] == ' ') n--;
