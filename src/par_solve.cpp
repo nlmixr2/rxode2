@@ -8895,6 +8895,12 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   return (tc > xout) ? tc : xout;
 }
 
+// The message of a failed lsoda() that is not reported
+static inline void rxLsodaClearError(struct lsoda_context_t *ctx) {
+  free(ctx->error);
+  ctx->error = NULL;
+}
+
 // lsoda() toward tout, stepping no further than tcrit (the next event), so
 // the solver stops at it and a delay() history never runs past one.  For a
 // delay() model, if a step fails on the history from before a delay
@@ -8904,6 +8910,7 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double hini, bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
+  if (ctx->state == 1) rxLsodaClearError(ctx);
   // After a covariate jump lsoda picks its first step, but no more than a small
   // part of the last one before it was cut to end there: the errors of its own
   // pick add up over many jumps.  Any other start takes hini (0: lsoda picks)
@@ -8922,10 +8929,7 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
   ctx->opt->h0max = 0.0;
   if (probed || !ind->delayHistOn) return;
   if ((ctx->state == -4 || ctx->state == -5) && *t < tout) {
-    if (ctx->error) {
-      free(ctx->error);
-      ctx->error = NULL;
-    }
+    rxLsodaClearError(ctx);
     ctx->state = 1;
     lsoda(ctx, yp, t, tout);
   }
@@ -8963,6 +8967,13 @@ struct rxLsodaStop {
     return j;
   }
 
+  // Whether a solve from the stop at `from` ended at t without leaving it.  The
+  // solver's own time may be short of a stop it reports exactly, by 100 eps of
+  // its time and its last step, which is no longer than the solve so far
+  bool stuck(double from, double t) const {
+    return fabs(t - from) <= 100.0 * DBL_EPSILON * (fabs(from) + fabs(from - cov.times.front()));
+  }
+
   // Calls solve(to, tcrit) from xp to xout.  Such a solver reads the right-hand
   // side at its step ends only, so a change in between is stepped over: it stops
   // at each change, and restarts after a jump, as at a dose
@@ -8991,7 +9002,7 @@ struct rxLsodaStop {
       solve(to, stop);
       // Where the model also switches on time at the stop, the history has nothing
       // of the switch and the first step can fail at every size tried: start anew
-      const bool again = kept && (*state == -4 || *state == -5) && isSameTime(xp, from);
+      const bool again = kept && (*state == -4 || *state == -5) && stuck(from, xp);
       if (odepack) rxOdepackRelease(!again);
       if (again) {
         *state = 1;
@@ -9559,10 +9570,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
-    if (ctx->error) {
-      free(ctx->error);
-      ctx->error = NULL;
-    }
+    rxLsodaClearError(ctx);
   } else {
     lsoda_free(ctx);
     free(ctx);
