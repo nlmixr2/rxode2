@@ -205,6 +205,20 @@ rxTest({
     )
   })
 
+  test_that("a delay that reads the record or the dose history is refused", {
+    for (.v in c("newind", "NEWIND", "podo0()", "dose0()", "dosenum()", "cmt")) {
+      expect_error(
+        rxode2(.lagModel(
+          c(pk[-4], sprintf("alag(depot) <- exp(tlag)*(1+%s/1000)", .v)),
+          "cp <- linCmt(cl, v, ka)",
+          etas
+        )),
+        "changes within a subject",
+        info = .v
+      )
+    }
+  })
+
   test_that("a lag read behind a comparison, in a suppressed line, is found", {
     read <- "(OCC==1)*linCmtB(rx__PTR__,t,2,1,1,-3,-3,1,cl,v,0,0,0,0,ka,exp(tlag)*WT);"
     for (lhs in c("rx_e=", "rx_e~")) {

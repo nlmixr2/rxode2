@@ -1188,7 +1188,7 @@
   }
   .msg <- .rxLinCmtDelayVaryMsg(
     mv,
-    c("t", "time", "tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0", "dosenum", rxState(mv))
+    c("t", "time", "newind", "NEWIND", "amt", "AMT", "cmt", "CMT", "rxFlag", .rxToSEDualVarFunction, rxState(mv))
   )
   if (!is.null(.msg)) {
     stop(.msg, call. = FALSE)
