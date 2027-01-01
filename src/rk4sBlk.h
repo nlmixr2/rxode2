@@ -513,6 +513,20 @@ static inline void rk4sLaneGather(const rk4sSpPat &P, int S, std::vector<double>
     rk4sBlkActive(P.n, P.nb, w.lamQ[k], &w.act[(size_t)k * P.nb]);
   }
 }
+// the sets' lanes for a step of sN stages: their costates in w.Y0, w.MU zeroed; the number of sets with a costate
+static inline int rk4sLaneBegin(const rk4sSpPat &P, int sN, int S, std::vector<double> *const *lamS, rk4sLaneScr &w) {
+  int A2 = 0;
+  rk4sLaneGather(P, S, lamS, w);
+  w.L2 = rk4sLaneBuild(S, P.nb, P.n, w.act.data(), w.lamQ.data(), w, A2);
+  w.m = P.n * w.L2;
+  if (A2 == 0) return 0;
+  const size_t m = (size_t)w.m;
+  rxMemResize(adjointSweep, w.Y, m); rxMemResize(adjointSweep, w.KB, (size_t)sN * m);
+  rxMemResize(adjointSweep, w.Y0, m); rxMemResize(adjointSweep, w.AB, (size_t)sN * m);
+  rxMemAssign(adjointSweep, w.MU, (size_t)P.np * A2, 0.0);
+  rk4sLaneIn(P, w.L2, A2, w, w.lamQ.data(), w.Y0.data());
+  return A2;
+}
 // the step's costates (w.Y) and parameter sums (w.MU) back to the sets
 static inline void rk4sLaneEnd(const rk4sSpPat &P, const rk4sLaneScr &w, int A2, std::vector<double> *const *lamS,
                                std::vector<double> *const *muS) {
@@ -527,15 +541,8 @@ static inline void rk4sLaneEnd(const rk4sSpPat &P, const rk4sLaneScr &w, int A2,
 static inline void rk4sLaneStep(const rk4sSpPat &P, int sN, const double *A, const double *b, double h,
                                 const double *const *Jv, int S, std::vector<double> *const *lamS,
                                 std::vector<double> *const *muS, rk4sLaneScr &w) {
-  int A2 = 0;
-  rk4sLaneGather(P, S, lamS, w);
-  const int L2 = rk4sLaneBuild(S, P.nb, P.n, w.act.data(), w.lamQ.data(), w, A2), m = P.n * L2, np = P.np;
-  w.L2 = L2; w.m = m;
+  const int A2 = rk4sLaneBegin(P, sN, S, lamS, w), L2 = w.L2, m = w.m;
   if (A2 == 0) return;
-  rxMemResize(adjointSweep, w.Y, (size_t)m); rxMemResize(adjointSweep, w.KB, (size_t)sN * m);
-  rxMemResize(adjointSweep, w.Y0, (size_t)m); rxMemResize(adjointSweep, w.AB, (size_t)sN * m);
-  rxMemAssign(adjointSweep, w.MU, (size_t)np * A2, 0.0);
-  rk4sLaneIn(P, L2, A2, w, w.lamQ.data(), w.Y0.data());
   for (int i = sN - 1; i >= 0; --i) {
     double *kbi = w.KB.data() + (size_t)i * m;
     rk4sLaneKb(sN, i, A, b, h, m, w.Y0.data(), w.AB.data(), kbi);
@@ -702,15 +709,9 @@ static inline void rk4sLaneRos(const rk4sSpPat &P, const rk4sRosTen &H, const Ta
                                const int *piv, const double *const *Jv, const double *Hv, const double *k, int nBase,
                                int S, std::vector<double> *const *lamS, std::vector<double> *const *muS,
                                rk4sLaneScr &w) {
-  int A2 = 0;
-  rk4sLaneGather(P, S, lamS, w);
-  const int L2 = rk4sLaneBuild(S, P.nb, P.n, w.act.data(), w.lamQ.data(), w, A2), m = P.n * L2, np = P.np, sN = T.s;
-  w.L2 = L2; w.m = m;
+  const int sN = T.s, A2 = rk4sLaneBegin(P, sN, S, lamS, w), L2 = w.L2, m = w.m, np = P.np;
   if (A2 == 0) return;
-  rxMemResize(adjointSweep, w.Y, (size_t)m); rxMemResize(adjointSweep, w.KB, (size_t)sN * m);
-  rxMemResize(adjointSweep, w.Y0, (size_t)m); rxMemResize(adjointSweep, w.AB, (size_t)sN * m);
-  rxMemAssign(adjointSweep, w.MU, (size_t)np * A2, 0.0); rxMemAssign(adjointSweep, w.MJ, (size_t)np * A2, 0.0);
-  rk4sLaneIn(P, L2, A2, w, w.lamQ.data(), w.Y0.data());
+  rxMemAssign(adjointSweep, w.MJ, (size_t)np * A2, 0.0);
   std::copy(w.Y0.data(), w.Y0.data() + m, w.Y.data());
   double *Y = w.Y.data();
   for (int i = sN - 1; i >= 0; --i) {
