@@ -1471,11 +1471,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     .lhs <- .e[[2]]
     .rhs <- do.call(substitute, list(.e[[3]], .def))
-    if (is.name(.lhs)) {
+    .var <- .rxLinCmtDelayVar(.lhs)
+    if (!is.null(.var)) {
       # a linCmt() solution stays a symbol
-      if (!any(grepl("^linCmt", all.names(.rhs)))) {
-        .def[[as.character(.lhs)]] <- .rhs
-      }
+      .def[[.var]] <- if (!any(grepl("^linCmt", all.names(.rhs)))) .rhs
     } else if (is.call(.lhs) && as.character(.lhs[[1]])[1] %in% c("alag", "lag") && length(.lhs) == 2L) {
       .ret[[as.character(.lhs[[2]])]] <- .rhs
     }
@@ -5287,7 +5286,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             }
             # the solve ignores the linCmtB() delay argument: a difference in
             # it is identically 0, so an unsupported derivative is an error
-            if (.fun[1] == "linCmtB" && .with == 16L) {
+            # (so is one of a second-order lag read, whose difference leaves
+            # out the recorded amounts)
+            if (.fun[1] == "linCmtB" && (.with == 16L || as.numeric(.args[6]) %in% -14:-12)) {
               return(do.call(.derFun, as.list(.args)))
             }
             .ret <- try(do.call(.derFun, as.list(.args)), silent = TRUE)
@@ -5885,6 +5886,7 @@ local({
 #'   depends on time or, while solving, on a covariate that changes within a
 #'   subject.  Only the lag is covered: a parameter that is also in `rate()` or
 #'   `dur()` of a `linCmt()` dose gets the lag's part of its derivative.
+#'   `TRUE` implies `promoteLinSens = TRUE`.
 #'   `FALSE` (the default) leaves the delay out; it is right for a
 #'   caller that adds the derivative of the delay itself.
 #' @param timeSwitch When `TRUE`, a comparison of time with an expression of
@@ -6040,7 +6042,7 @@ rxS <- function(
       assign(x, symengine::Symbol(x), envir = .env)
     }
   })
-  .rxSEstate$promoteLinB <- promoteLinSens
+  .rxSEstate$promoteLinB <- promoteLinSens || isTRUE(linCmtLag)
   .expr <- eval(parse(text = paste0("quote({", rxNorm(.mv), "})")))
   if (isTRUE(linCmtLag)) {
     .rxSElinCmtLagBind(.expr, .env)

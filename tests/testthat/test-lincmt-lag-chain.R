@@ -83,6 +83,18 @@ rxTest({
     .lagCheck(single, m, cov = c(WT = 140))
   })
 
+  test_that("a delay through an mtime() variable or a parameter named dose has its derivative", {
+    m <- .lagModel(c(.lagPk[-4], "mtime(tl) <- exp(tlag)", "alag(depot) <- tl"), "cp <- linCmt(cl, v, ka)", .lagEtas)
+    expect_match(m, ",-3,", fixed = TRUE)
+    m <- .lagModel(c(.lagPk[-4], "alag(depot) <- exp(tlag)*(1 + dose/1000)"), "cp <- linCmt(cl, v, ka)", .lagEtas)
+    .lagCheck(single, m, cov = c(dose = 100))
+  })
+
+  test_that("linCmtLag = TRUE promotes linCmt() by itself", {
+    s <- rxS(rxode2(paste(c(.lagPk, "cp <- linCmt(cl, v, ka)"), collapse = "\n")), linCmtLag = TRUE)
+    expect_match(.lagTxt(.lagD(get("cp", envir = s), "tlag")), ",-3,", fixed = TRUE)
+  })
+
   test_that("rxS() has no delay argument unless it is asked for", {
     base <- rxode2(paste(c(.lagPk, "cp <- linCmt(cl, v, ka)"), collapse = "\n"))
     cpSE <- get("cp", envir = rxS(base, promoteLinSens = TRUE))

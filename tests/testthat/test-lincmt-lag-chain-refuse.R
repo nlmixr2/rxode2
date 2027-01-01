@@ -70,6 +70,51 @@ rxTest({
     }
   })
 
+  test_that("two delays written with the same text are refused", {
+    pk <- c(.lagPk[-4], "ld <- exp(tlag)", "alag(depot) <- ld", "ld <- ld*2", "alag(central) <- ld")
+    expect_error(rxode2(.lagModel(pk, "cp <- linCmt(cl, v, ka)", .lagEtas)), "differently")
+  })
+
+  test_that("a third order derivative of a translated lag read is an error", {
+    for (w1 in c("-12", "-13", "-14")) {
+      .e <- symengine::S(sprintf("linCmtB(rx__PTR__,t,2,1,1,%s,0,1,tcl,tv,0,0,0,0,tka,tlag)", w1))
+      expect_error(.lagTxt(.lagD(.e, "tcl")), "third order", info = w1)
+    }
+  })
+
+  # a model with the lag read written out, as a caller assembles it
+  .readModel <- function(pk, lag) {
+    .b <- "linCmtB(rx__PTR__,t,2,1,1,%s,1,cl,v,0,0,0,0,ka%s)"
+    paste(
+      c(
+        "cl <- exp(tcl)",
+        "v <- exp(tv)",
+        "ka <- exp(tka)",
+        pk,
+        paste0("cp <- ", sprintf(.b, "-1,-1", "")),
+        paste0("gl <- ", sprintf(.b, "-3,-3", paste0(",", lag)), "*", lag)
+      ),
+      collapse = "\n"
+    )
+  }
+
+  test_that("a delay that changes through a condition is refused", {
+    .pk <- function(cond) c(sprintf("if (%s) { fl <- 2 } else { fl <- 1 }", cond), "alag(depot) <- exp(tlag)*fl")
+    expect_error(rxode2(.readModel(.pk("t > 10"), "exp(tlag)*fl")), "changes within a subject")
+    m <- rxode2(.readModel(.pk("OCC == 2"), "exp(tlag)*fl"))
+    ev <- as.data.frame(et(et(amt = 100, cmt = "depot", ii = 12, addl = 1), .lagObs))
+    ev$OCC <- 1
+    expect_false(anyNA(rxSolve(m, .lagTheta, ev, returnType = "data.frame")$gl))
+    ev$OCC <- ifelse(ev$time > 10, 2, 1)
+    expect_error(rxSolve(m, .lagTheta, ev), "OCC.*changes within a subject")
+  })
+
+  test_that("a sigma variable in the delay is refused", {
+    m <- rxode2(.readModel("alag(depot) <- exp(tlag + eps.lag)", "exp(tlag + eps.lag)"))
+    ev <- et(et(amt = 100, cmt = "depot"), .lagObs)
+    expect_error(rxSolve(m, .lagTheta, ev, sigma = lotri::lotri(eps.lag ~ 0.1)), "eps.lag.*changes within a subject")
+  })
+
   test_that("a lag read behind a comparison, in a suppressed line, is found", {
     read <- "(OCC==1)*linCmtB(rx__PTR__,t,2,1,1,-3,-3,1,cl,v,0,0,0,0,ka,exp(tlag)*WT);"
     for (lhs in c("rx_e=", "rx_e~")) {

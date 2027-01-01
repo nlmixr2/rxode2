@@ -72,7 +72,8 @@
 
 - `rxS(linCmtLag = TRUE)` gives the first and second derivatives of a `linCmt()` solution with respect to the
   parameters of a modeled `alag()`.  They hold for one lag per subject; a lag that changes within a subject is
-  an error.  The default, `FALSE`, leaves the lag out as before.
+  an error.  A parameter that is also in `rate()` or `dur()` gets the lag's part only.  The default, `FALSE`,
+  leaves the lag out as before.
 
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
   `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model

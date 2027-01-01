@@ -1073,6 +1073,61 @@
   length(.rxLinCmtDoseTimeReads(strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]])) > 0L
 }
 
+#' Variables and called functions (written `f()`) of an expression
+#' @noRd
+.rxLinCmtDelayReads <- function(e) {
+  .v <- all.vars(e)
+  .f <- setdiff(all.names(e, unique = TRUE), .v)
+  # a name can be both: dose/dose()
+  .call <- intersect(.v, .rxToSEDualVarFunction)
+  .call <- .call[vapply(.call, .rxLinCmtCalls, logical(1), e = e, USE.NAMES = FALSE)]
+  c(.v, paste0(c(.f, .call), rep("()", length(.f) + length(.call))))
+}
+
+#' Does an expression call the function `f`?
+#' @noRd
+.rxLinCmtCalls <- function(f, e) {
+  is.call(e) &&
+    (identical(e[[1]], as.name(f)) || any(vapply(as.list(e)[-1], .rxLinCmtCalls, logical(1), f = f)))
+}
+
+#' What each variable of a model reads, with the conditions around its assignments
+#'
+#' @param e quoted model
+#' @param cond what the enclosing `if`/`while` conditions read
+#' @return list with one named element (the variable) per assignment
+#' @noRd
+.rxLinCmtDelayDefs <- function(e, cond = character(0)) {
+  if (!is.call(e)) {
+    return(list())
+  }
+  .f <- as.character(e[[1]])[1]
+  if (.f == "{") {
+    return(do.call(c, lapply(as.list(e)[-1], .rxLinCmtDelayDefs, cond = cond)))
+  }
+  if (.f %in% c("if", "while")) {
+    .cond <- c(cond, .rxLinCmtDelayReads(e[[2]]))
+    return(do.call(c, lapply(as.list(e)[-(1:2)], .rxLinCmtDelayDefs, cond = .cond)))
+  }
+  .var <- if (.f %in% c("=", "<-", "~") && length(e) == 3L) .rxLinCmtDelayVar(e[[2]])
+  if (is.null(.var)) {
+    return(list())
+  }
+  stats::setNames(list(c(cond, .rxLinCmtDelayReads(e[[3]]))), .var)
+}
+
+#' The variable a left hand side assigns (`v` or `mtime(v)`), or `NULL`
+#' @noRd
+.rxLinCmtDelayVar <- function(lhs) {
+  if (is.call(lhs) && identical(lhs[[1]], quote(mtime)) && length(lhs) == 2L) {
+    lhs <- lhs[[2]]
+  }
+  if (is.name(lhs)) as.character(lhs)
+}
+
+# .rxLinCmtDelayNames() of the models solved in this session, by model md5
+.rxLinCmtDelayCache <- new.env(parent = emptyenv())
+
 #' What the differentiated delay of the `linCmt()` doses depends on
 #'
 #' A dose-time read written by `rxS(linCmtLag = TRUE)` carries the delay as its
@@ -1081,26 +1136,30 @@
 #' the delay is the same for all doses of a subject.
 #'
 #' @param mv Model vars.
-#' @return names (variables and functions) the delay reads, directly or through
-#'   other assignments; `character(0)` without such a read
+#' @return variables and functions (`f()`) the delay reads, directly or through
+#'   other assignments and the conditions around them; `character(0)` without such a read
 #' @noRd
 .rxLinCmtDelayNames <- function(mv) {
-  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
-  .reads <- .rxLinCmtDoseTimeReads(.norm)
-  .need <- unique(unlist(lapply(.reads, function(a) if (length(a) == 16L) all.names(a[[16]]))))
-  if (length(.need) == 0L) {
-    return(character(0))
+  .md5 <- mv$md5["parsed_md5"]
+  .cached <- length(.md5) == 1L && !is.na(.md5) && nzchar(.md5)
+  if (.cached && !is.null(.rxLinCmtDelayCache[[.md5]])) {
+    return(.rxLinCmtDelayCache[[.md5]])
   }
-  .re <- "^([A-Za-z._][A-Za-z0-9._]*)[=~](.*);$"
-  .asg <- grep(.re, .norm, value = TRUE)
-  .rhs <- split(sub(.re, "\\2", .asg), sub(.re, "\\1", .asg))
-  .todo <- .need
-  while (length(.todo) > 0L) {
-    .new <- unlist(lapply(unlist(.rhs[intersect(.todo, names(.rhs))]), function(e) {
-      tryCatch(all.names(str2lang(e)), error = function(e) NULL)
-    }))
-    .todo <- setdiff(.new, .need)
-    .need <- c(.need, .todo)
+  .norm <- rxNorm(mv)
+  .reads <- .rxLinCmtDoseTimeReads(strsplit(.norm, "\n", fixed = TRUE)[[1]])
+  .need <- unique(unlist(lapply(.reads, function(a) if (length(a) == 16L) .rxLinCmtDelayReads(a[[16]]))))
+  if (length(.need) == 0L) {
+    .need <- character(0)
+  } else {
+    .defs <- .rxLinCmtDelayDefs(str2lang(paste0("{\n", .norm, "\n}")))
+    .todo <- .need
+    while (length(.todo) > 0L) {
+      .todo <- setdiff(unlist(.defs[names(.defs) %in% .todo]), .need)
+      .need <- c(.need, .todo)
+    }
+  }
+  if (.cached) {
+    assign(.md5, .need, envir = .rxLinCmtDelayCache)
   }
   .need
 }
@@ -1108,7 +1167,7 @@
 #' Refuse the delay derivatives when the delay changes within a subject
 #'
 #' Called when a model is built (time and the states) and, from `rxSolve_()`,
-#' with the covariates that change within a subject.
+#' with the covariates that change within a subject and the `sigma` variables.
 #'
 #' @param mv Model vars.
 #' @param vary names that change within a subject
@@ -1152,6 +1211,20 @@
   stats::setNames(.expr[.keep], .cmt[.keep])
 }
 
+#' Is a variable of the `alag()` lines assigned between two of them?
+#'
+#' Then the same text (`alag(depot) <- ld; ld <- 2 * ld; alag(central) <- ld`)
+#' is two delays.
+#' @noRd
+.rxLinCmtLagReassigned <- function(mv) {
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  .re <- "^alag\\([^)]+\\)=(.*);$"
+  .at <- grep(.re, .norm)
+  .vars <- unlist(lapply(sub(.re, "\\1", .norm[.at]), function(x) all.vars(str2lang(x))))
+  .between <- .norm[seq(min(.at), max(.at))]
+  any(sub("^(mtime\\()?([A-Za-z._][A-Za-z0-9._]*)\\)?[=~].*$", "\\2", .between) %in% .vars)
+}
+
 #' Refuse `linCmtB(which1 = -3)` when it cannot give a correct answer
 #'
 #' `linCmtB(which1 = -3)` is the derivative wrt ONE delay applied to every dose
@@ -1188,7 +1261,20 @@
   }
   .msg <- .rxLinCmtDelayVaryMsg(
     mv,
-    c("t", "time", "newind", "NEWIND", "amt", "AMT", "cmt", "CMT", "rxFlag", .rxToSEDualVarFunction, rxState(mv))
+    c(
+      "t",
+      "time",
+      "tlast",
+      "newind",
+      "NEWIND",
+      "amt",
+      "AMT",
+      "cmt",
+      "CMT",
+      "rxFlag",
+      paste0(.rxToSEDualVarFunction, "()"),
+      rxState(mv)
+    )
   )
   if (!is.null(.msg)) {
     stop(.msg, call. = FALSE)
@@ -1198,7 +1284,7 @@
     return(invisible(NULL))
   }
   .cmts <- unique(names(.lag))
-  if (length(.cmts) < 2L || length(unique(unname(.lag))) < 2L) {
+  if (length(.cmts) < 2L || (length(unique(unname(.lag))) < 2L && !.rxLinCmtLagReassigned(mv))) {
     return(invisible(NULL))
   }
   stop(

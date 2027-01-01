@@ -47,6 +47,7 @@ delay per subject: a model that reads them is refused when the delay
 depends on time or, while solving, on a covariate that changes within a
 subject.  Only the lag is covered: a parameter that is also in \code{rate()} or
 \code{dur()} of a \code{linCmt()} dose gets the lag's part of its derivative.
+\code{TRUE} implies \code{promoteLinSens = TRUE}.
 \code{FALSE} (the default) leaves the delay out; it is right for a
 caller that adds the derivative of the delay itself.}
 
