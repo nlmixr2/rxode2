@@ -123,6 +123,15 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
 
   extern double maxAtolRtolFactor;
 
+  // A tolerance of one subject: the solve's `base` times the subject's sticky
+  // tolerance factor, loosened no further than maxAtolRtolFactor.  A base
+  // already past that cap stays: a factor of 1 gives the base, and a held
+  // ssAtol stays Inf.  Every solver reads tolerances this way (iniSubject()
+  // makes ind->atol2 ... with it), so a retry after a loosened tolerance
+  // changes the solve.
+  static inline double rxIndTol(const rx_solving_options_ind *ind, double base) {
+    return min2(base * ind->tolFactor, max2(maxAtolRtolFactor, base));
+  }
 
   // The subject's evaluated linCmt() initial amounts (cmt(0) may depend on
   // its parameters and covariates), from a state x right after u_inis() and
@@ -326,10 +335,10 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     // ran before it.
     if (ind->atol2 != NULL && op->atol2 != NULL) {
       for (int _i = op->neq; _i--;) {
-        ind->atol2[_i]  = min2(op->atol2[_i]  * ind->tolFactor, maxAtolRtolFactor);
-        ind->rtol2[_i]  = min2(op->rtol2[_i]  * ind->tolFactor, maxAtolRtolFactor);
-        ind->ssAtol[_i] = min2(op->ssAtol[_i] * ind->tolFactor, maxAtolRtolFactor);
-        ind->ssRtol[_i] = min2(op->ssRtol[_i] * ind->tolFactor, maxAtolRtolFactor);
+        ind->atol2[_i]  = rxIndTol(ind, op->atol2[_i]);
+        ind->rtol2[_i]  = rxIndTol(ind, op->rtol2[_i]);
+        ind->ssAtol[_i] = rxIndTol(ind, op->ssAtol[_i]);
+        ind->ssRtol[_i] = rxIndTol(ind, op->ssRtol[_i]);
       }
     }
 		for (int i=rxLlikSaveSize*op->nLlik; i--;) {

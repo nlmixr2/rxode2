@@ -1,9 +1,39 @@
 # rxode2 (development version)
 
+## Bug fixes
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
   for a large one.
+
+- `dop853`, `lsoda`, `bdf`, `lsode`, the steady-state search and the `dop853s`, `ros4s`, `radauiia5s` methods
+  now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
+  failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
+  loosened subject are unchanged.
+- `ss = 2` no longer counts the amount of a compartment turned off by
+  `evid = 2` twice (#3108).
+
+- `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
+  longer step over a covariate that changes between records. A short change (an
+  infusion rate given as a covariate, a dialysis flag, a weight followed closely
+  by another record) was missed or taken from the next record. These solvers now
+  stop where a covariate changes course, and restart after a jump, as at a dose
+  (`liblsoda` then starts with 0.03 of its last step, so that the errors of many
+  restarts do not add up).
+  Solutions of models with such covariates change within the tolerances or, where
+  a change was missed, by the size of that error. With a `"linear"` covariate
+  that changes at every record a `liblsoda` solve takes about 35% more instructions.
+  Only covariates that `d/dt()`, `rate()`, `dur()`, `f()` or `past()` read,
+  directly or through other variables and `if` blocks, stop the solver; one used
+  only in the output does not.  A covariate resampled from another subject also
+  stops the lsoda family at that subject's data times.
+  With `dense = TRUE`, a subject with such a change is solved record to record.
+  Where a ramp (`"linear"`, spline) starts, these solvers also stop in the middle
+  of its first interval.  A change at the last data time is found too, as the
+  solve goes past it to a lagged dose.
+- With `delay()`, the default solver and `dop853`, `dop5`, `bs` and `ros4` now keep
+  the history up to an `evid = 3` reset (#3262).
 
 ## Deprecations
 
@@ -363,6 +393,11 @@
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
+- The lhs store also keeps the rows of a peer model's solve, with each record's `rx_yj_`, `rx_lambda_`,
+  `rx_hi_` and `rx_low_` after them, only when asked with `rxLhsStoreSet(rx, 2)` (which returns minus the
+  row width to say so).
+- `rxLhsStoreGet()` gives no rows for a subject whose `tteTime()`/`tteCount()` was read at one of its event
+  times while solving: there the solve counts the event and the output does not.
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
@@ -1114,6 +1149,9 @@
   expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
   allocated about 10 GB of temporary memory, and in a long R session could end in
   "Cannot allocate memory" at the next process start.
+- `rxSolveFree()` clears the per-subject solver counters, which pointed into the memory it frees.  Code that
+  read them before the next solve read freed memory.
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
@@ -1966,9 +2004,8 @@
   It used to get a smoothed (`tanh`) step derivative.  A switch that does not
   move with a sensitivity parameter keeps its comparison.  Other comparisons
   that read time and move with a sensitivity parameter (`t - tb >= 0`,
-  `tad() >= tlag`) or a state-dependent switch time keep the smoothed step
-  derivative, with one warning naming them (the sensitivity there is
-  approximate).  Models without sensitivities are unchanged.
+  `tad() >= tlag`) or a state-dependent switch time leave out the jump, with
+  one warning naming them (the sensitivity there is approximate).  Models without sensitivities are unchanged.
 
 - Two switches at the same moving time are no longer counted twice.  The same
   time written two ways (`t >= exp(ltsw)` and `t >= sqrt(exp(2 * ltsw))`, or an
@@ -2316,6 +2353,14 @@
   `sim.id` or `resetno` column, and an error otherwise (#2119).
 
 ### Symbolic translation
+
+- The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0,
+  except for an estimated threshold: data compared with an expression of population parameters alone (`x <= p`,
+  `x <= exp(p)`), also inside `&&`, `||`, `!` or `ifelse()`.  That keeps the derivative of a smoothed (`tanh`) step,
+  so a gradient-based fit can move the threshold.  Before, every comparison of a plain variable was smoothed and every
+  comparison of an expression was not.  The derivatives of `max()` and `min()` are now exact near the switch.  Terms
+  that are 0 are dropped before the symengine text is translated, which makes higher-order derivatives of a guarded
+  expression faster to translate.
 
 - `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
   as an operand: the mixed second derivative of `linCmt()` with

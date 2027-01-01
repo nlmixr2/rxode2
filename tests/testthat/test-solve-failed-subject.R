@@ -354,7 +354,12 @@ rxTest({
         recursive = TRUE
       )
     )
-    expect_true(all(c("odeinter.h", "implicit_euler_rxode2.h") %in% basename(.f)))
+    expect_true("odeinter.h" %in% basename(.f))
+    # implicit_euler_rxode2.h is written when the package is configured (.gitignore), so a
+    # source tree that was never built in place does not have it
+    if (file.exists(file.path(.src, "Makevars"))) {
+      expect_true("implicit_euler_rxode2.h" %in% basename(.f))
+    }
     expect_true(any(grepl("/ode/", .f, fixed = TRUE)))
     # = 1, |= 1, += 1, = 1u, = (1) or = rxErrCorruptETSort on an err field
     .gate <- "(->|\\.)err *(\\|=|\\+=|=) *(1u?\\b|\\(1\\))|(->|\\.)err *= *rxErrCorruptETSort\\b"

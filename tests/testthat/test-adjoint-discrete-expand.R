@@ -370,6 +370,12 @@ rxTest({
       txt = "x(0) <- a\ny(0) <- b*x\nd/dt(x) <- -k*x\nd/dt(y) <- -k*y",
       ev = et(c(0, 0.5, 1, 2, 3)),
       p = c(k = 0.5, a = 2, b = 3)
+    ),
+    # ... through a 1e30-scaled guard
+    chainGuard = list(
+      txt = "x(0) <- a\ny(0) <- b*(1 + (x*1e30 <= 1e30))\nd/dt(x) <- -k*x\nd/dt(y) <- -k*y",
+      ev = et(c(0, 0.5, 1, 2, 3)),
+      p = c(k = 0.5, a = 2, b = 3)
     )
   )
 
