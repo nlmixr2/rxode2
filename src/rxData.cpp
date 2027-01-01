@@ -3788,6 +3788,8 @@ LogicalVector rxSolveFree(){
   rx_solving_options_ind *_inds = rxIndsGlobal(&_nInd);
   for (int _i = 0; _i < _nInd; _i++) {
     rxFreeInd(&_inds[_i]);
+    // the counters point into gsolve, which is freed below; a later solve sets them again
+    _inds[_i].slvr_counter = _inds[_i].dadt_counter = _inds[_i].jac_counter = NULL;
   }
   if (rx->splitBolus != NULL) free(rx->splitBolus);
   rx->splitBolus = NULL;

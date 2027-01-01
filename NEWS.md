@@ -388,6 +388,11 @@
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
+- The lhs store also keeps the rows of a peer model's solve, with each record's `rx_yj_`, `rx_lambda_`,
+  `rx_hi_` and `rx_low_` after them, only when asked with `rxLhsStoreSet(rx, 2)` (which returns minus the
+  row width to say so).
+- `rxLhsStoreGet()` gives no rows for a subject whose `tteTime()`/`tteCount()` was read at one of its event
+  times while solving: there the solve counts the event and the output does not.
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
@@ -1136,6 +1141,9 @@
   expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
   allocated about 10 GB of temporary memory, and in a long R session could end in
   "Cannot allocate memory" at the next process start.
+- `rxSolveFree()` clears the per-subject solver counters, which pointed into the memory it frees.  Code that
+  read them before the next solve read freed memory.
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
