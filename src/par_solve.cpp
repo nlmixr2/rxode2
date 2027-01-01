@@ -8850,7 +8850,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y);
-extern "C" int  lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout);
+extern "C" int  lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout, int again);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -8910,6 +8910,8 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double hini, bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
+  // started anew after a failure, not at an event
+  const bool again = ctx->state == 1 && ctx->error != NULL;
   if (ctx->state == 1) rxLsodaClearError(ctx);
   // After a covariate jump lsoda picks its first step, but no more than a small
   // part of the last one before it was cut to end there: the errors of its own
@@ -8922,7 +8924,7 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
   }
   if (ctx->state == 1) ctx->common->hfree = 0.0;
   jumped = false;
-  const bool probed = ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout);
+  const bool probed = ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout, again);
   if (!probed) lsoda(ctx, yp, t, tout);
   // a steady-state or tte() solve calls lsoda() with these options too
   ctx->opt->h0 = hini;

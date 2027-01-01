@@ -550,10 +550,15 @@ struct lsAdjProbe {
   double atolD = 0.0;
   struct lsoda_context_t ctx = {}; struct lsoda_opt_t opt = {};
   lsAdjProbe() {}
-  // the next segment of the first forward starts at t, on the way to record i (its solver may have been short of the
-  // stop by 100 eps)
+  // the next segment of the first forward starts at t (to rounding), on the way to record i
   bool opens(double t, int i) const {
     return seg < t0.size() && rec[seg] == i && fabs(t0[seg] - t) <= 1e-12 * (1.0 + fabs(t));
+  }
+  // the segment that an event on the way to record i opens: by record, as an mtime() that reads a state has not quite
+  // the same time in both forwards
+  size_t next(int i) const {
+    const auto at = std::find(rec.begin() + std::min(seg, rec.size()), rec.end(), i);
+    return at == rec.end() ? seg : (size_t)(at - rec.begin());
   }
   lsAdjProbe(const lsAdjProbe &) = delete;
   lsAdjProbe &operator=(const lsAdjProbe &) = delete;
@@ -612,17 +617,19 @@ static bool lsAdjProbeStart(lsAdjProbe &P, struct lsoda_context_t *ctx, const do
 }
 
 // lsoda() of a recorded forward toward tout when the current segment is displaced (0: it is not, nothing done)
-extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout) {
+// again: a restart after a failed step
+extern "C" int lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout, int again) {
   lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active || T.probe == NULL) return 0;
   lsAdjProbe &P = *T.probe;
   // where the first forward had to restart after a failed step (rxLsodaStop::go()) this one does so at once
-  const bool opens = P.opens(*t, T.ind->idx);
-  if (ctx->state == 2 && opens) ctx->state = 1;
+  const int rec = T.ind->idx;
+  if (ctx->state == 2 && P.opens(*t, rec)) ctx->state = 1;
   if (ctx->state == 1) {
     P.failed = false;
     // a restart that only this forward needs goes on with the same resting states
-    const size_t s = opens || P.seg == 0 ? P.seg++ : P.seg - 1;
+    const size_t s = again && P.seg > 0 ? P.seg - 1 : P.next(rec);
+    P.seg = s + 1;
     T.lip = s < P.lip.size() ? P.lip[s] : 0.0;
     P.on = s < P.rest.size() && !P.rest[s].empty() && lsAdjProbeStart(P, ctx, y, P.rest[s]);
   }

@@ -59,6 +59,28 @@ rxTest({
     expect_lt(max(abs(.a$rx__sens_cent_BY_tF__ - .ref)), 1e-6)
   })
 
+  test_that("a resting dose after an mtime() that reads a state", {
+    # the event has not quite the same time in the forward that the resting states are displaced in
+    .e <- et(amt = 100, cmt = "g") |>
+      et(amt = 100, cmt = "h", time = 120) |>
+      et(c(10, 50, 100, 121, 122, 125, 130))
+    .txt <- paste(
+      "d/dt(g) <- -0.02*g",
+      "f(g) <- tF",
+      "d/dt(h) <- -k*h",
+      "f(h) <- tF",
+      "a(0) <- 1",
+      "d/dt(a) <- 0.01*a",
+      "mtime(mt) <- 40 + 10*a",
+      "d/dt(o) <- (t > mt) - 0.01*o",
+      sep = "\n"
+    )
+    .a <- .solve(.txt, .e, c(tF = 0, k = 1), 1e-8)
+    .a <- .a[.a$time > 120, ]
+    expect_equal(.a$time, c(121, 122, 125, 130))
+    expect_lt(max(abs(.a$rx__sens_h_BY_tF__ - 100 * exp(-(.a$time - 120)))), 1e-4)
+  })
+
   test_that("a turnover state at its baseline has accurate sensitivities", {
     .a <- .solve("R(0) <- 10\nd/dt(R) <- kin - kout*R", et(.t), c(kin = 5, kout = 0.5), 1e-10)
     .ref <- (1 - exp(-0.5 * .t)) / 0.5
