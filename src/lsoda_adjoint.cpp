@@ -19,6 +19,7 @@
 // par_solve.cpp; no include guard, so do not re-include).
 
 #include "rxStepRec.h"
+#include "adjSsPeriod.h"
 // liblsoda's corrector coefficients el[1 .. nq + 1] of each method (1 Adams, 2 BDF) and order: constants (cfode), one
 // table for every solve, so a recorded step points at its row
 extern "C" void cfode(struct lsoda_context_t *ctx, int meth);
@@ -276,24 +277,22 @@ static void lsKeepLoadInd(const lsAux &K, const rx_solving_options *op, rx_solvi
 // values, and how they are interpolated
 static void lsKeyCov(std::vector<double> &key, const rx_solving_options *op, const rx_solving_options_ind *ind) {
   if (!op->do_par_cov || op->ncov <= 0 || ind->cov_ptr == NULL) return;
-  uint64_t h = 14695981039346656037ULL;
-  for (size_t q = 0; q < (size_t)op->ncov * (size_t)ind->n_all_times_orig; ++q) {
-    uint64_t b; std::memcpy(&b, &ind->cov_ptr[q], sizeof(b));
-    h = (h ^ b) * 1099511628211ULL; h ^= h >> 32;
-  }
+  const uint64_t h = rxHashDoubles(rxHashStart, ind->cov_ptr, (size_t)op->ncov * (size_t)ind->n_all_times_orig);
   for (double v : {(double)(h >> 32), (double)(h & 0xffffffffULL), (double)op->is_locf, (double)op->instant_backward})
     key.push_back(v);
   for (int k = 0; k < op->ncov; ++k) key.push_back((double)op->par_cov_interp[k]);
 }
 // what makes two solves of a subject the same one: the model, the state counts, the step control, the mixture component,
-// the initial values, the subject's parameters, its covariates and its effective tolerances (its records and the other
-// rxSolve() options are not compared: they are fixed until the next rxode2AdjKeepCtl(0, ..))
+// the initial values, the subject's parameters, its covariates, its effective tolerances and the event data of the
+// solve (rxAdjDataStamp; the other rxSolve() options are not compared: they are fixed until the next
+// rxode2AdjKeepCtl(0, ..))
 void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_options *op,
                    const rx_solving_options_ind *ind) {
   key.clear();
   for (double v : {(double)std::hash<std::string>()(op->modNamePtr), (double)(op->neq + op->extraCmt),
                    (double)rxEffNeq(ind, op),   // (a narrower pred-model solve under setIndNeqOverride)
-                   op->hmax2, op->HMIN, op->H0, (double)op->MXORDN, (double)op->MXORDS, (double)ind->mixest})
+                   op->hmax2, op->HMIN, op->H0, (double)op->MXORDN, (double)op->MXORDS, (double)ind->mixest,
+                   (double)(rxAdjDataStamp >> 32), (double)(rxAdjDataStamp & 0xffffffffULL)})
     key.push_back(v);
   for (int q = 0; op->inits != NULL && q < op->neq; ++q) key.push_back(op->inits[q]);
   for (int j = 0; j < rx->npars; ++j) {
@@ -337,10 +336,12 @@ static bool lsKeepSimple(rx_solve *rx, const rx_solving_options *op, rx_solving_
 // est's control of the kept forward records (rxStepRec.cpp): what = 0 size to sub subjects (0: the fit is over, all
 // memory of the records is freed), 1 the adjoint layout of the solve (lay, NULL: off), 2 this thread's inner solves
 // keep their record (sub 0 / 1), 3 subject sub may replay its record (lay non-NULL), 4 drop (sub < 0: all), 5 is
-// subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay.
+// subject sub's record kept, 6 its bytes, 7 did its last gradient solve replay, 10 the memory all records may take
+// (sub: KB, < 0: the default of 1 GB).
 // Inside a parallel loop only 2 and 5 may be called (each thread for the subject it solves); the others change or read
 // every subject's record: from the main thread while no solve runs
 extern "C" int rxode2AdjKeepCtl(int what, int sub, const int *lay) {
+  if (what == 10) { rxStepKeepCtl(what, sub, lay); return 0; }
   if (what < 0 || what > 7) return -1;
   if (what >= 5) return rxStepKeepAsk(what, sub);
   if (what == 1 && lay != NULL) std::copy(lay, lay + RXADJ_LAY_N, lsKeepLay);
@@ -2103,6 +2104,7 @@ struct lsSsRecord : rxAdjPerRec {
   int st = 0; std::vector<double> Mx;
   rk4sSsPath way; std::vector<char> unB; std::vector<std::shared_ptr<lsSsRecord> > W;
   std::shared_ptr<lsSsRecord> head;   // a lagged bolus's stretch before them
+  rxAdjSsPeriod pm;                    // the period transposed, per set: its two kinds of parameter sums
   size_t bytes() const { return sizeof(*this) + (rec.a.size() + xssP.size() + yEnd.size()) * sizeof(double); }
   bool told = false;                   // the warning is given
   int nearSs = 0;                        // a constant state: 1 the steady state, -1 not reached
@@ -2149,6 +2151,106 @@ static size_t lsSsRecAt(const std::vector<int> &snapRec, bool is2, double t, int
     if (snapRec[q] >= 0 && _lsSsAll[q].ss2 == is2 && fabs(_lsSsAll[q].t - t) < 1e-8) r = (size_t)snapRec[q];
   return r;
 }
+// The vectors of a plan with every set and every block (mkPlan's arguments): by block, their level and their states
+template <class X>
+static void lsAdjFullSets(const X &xk, int nSet, std::vector<int> &aOf, std::vector<int> &lev,
+                          std::vector<std::vector<char> > &def) {
+  const int n = xk.n, nBk = xk.nBk;
+  std::vector<int> bl(nBk, 0);
+  for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb)
+    if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
+  rxMemResize(adjointSweep, aOf, (size_t)nSet * nBk);
+  rxMemResize(adjointSweep, lev, aOf.size());
+  rxMemAssign(adjointSweep, def, aOf.size(), std::vector<char>(n, 1));
+  for (size_t q = 0; q < aOf.size(); ++q) {
+    const int b = (int)(q % nBk);
+    aOf[q] = (int)q; lev[q] = bl[b];
+    for (int i = 0; i < n; ++i) def[q][i] = xk.st[(size_t)b * n + i] >= 0;
+  }
+}
+
+// The period of a steady state as a matrix on one set's states (its blocks of n; st: their base states, -1: none).
+// The period is linear in the costate and the same for every set, so it is transposed once from each unit costate:
+// nSet of them in a pass, each in a set of its own of the plan with every vector (aOf: the vector of (set, block), of
+// nT entries).  reverse(e, mq, end): the period transposed on e, its sums added to mq (nSet rows, then nSet for
+// F_p's) and those of its infusions to end
+template <class Rev>
+static void lsSsPeriodFill(rxAdjSsPeriod &pm, const std::vector<int> &aOf, int nT, const std::vector<int> &st, int nSet,
+                           int n, int nMu, Rev reverse) {
+  const int D = (int)st.size(), nBk = D / n;
+  pm.n = D; pm.nMu = 2 * nMu;
+  std::vector<double> e(nT), image(D), sums((size_t)2 * nMu);
+  std::vector<std::vector<double> > mq, end;
+  for (int j0 = 0; j0 < D; j0 += nSet) {
+    const int nk = std::min(nSet, D - j0);
+    auto at = [&](int k, int b) { return (size_t)aOf[(size_t)k * nBk + b] * n; };
+    std::fill(e.begin(), e.end(), 0.0);
+    rxMemAssign(adjointSweep, mq, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    for (int k = 0; k < nk; ++k) if (st[j0 + k] >= 0) e[at(k, (j0 + k) / n) + (j0 + k) % n] = 1.0;
+    rxMemAssign(adjointSweep, end, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    reverse(e.data(), mq, end);
+    for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
+    for (int k = 0; k < nk; ++k) {
+      for (int b = 0; b < nBk; ++b) std::copy_n(&e[at(k, b)], n, &image[(size_t)b * n]);
+      std::copy(mq[k].begin(), mq[k].end(), sums.begin());
+      std::copy(mq[nSet + k].begin(), mq[nSet + k].end(), sums.begin() + nMu);
+      pm.put(j0 + k, image.data(), sums.data());
+    }
+  }
+}
+
+// nu := M^T nu on the vectors of the plan P, a vector that several sets share once; val(v, k, c): set k's value of base
+// state c in the vectors v
+template <class Plan, class Val>
+static void lsSsPeriodStep(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n,
+                           Val val, double *nu) {
+  const int D = (int)st.size(), nBk = D / n;
+  std::vector<double> next(P.T, 0.0), out(D);
+  std::vector<char> done(P.m, 0);
+  for (int k = 0; k < nSet; ++k) {
+    std::fill(out.begin(), out.end(), 0.0);
+    for (int j = 0; j < D; ++j) {
+      const double z = st[j] >= 0 ? val(nu, k, st[j]) : 0.0;
+      if (z != 0.0) pm.mul(j, z, out.data());
+    }
+    for (int b = 0; b < nBk; ++b) {
+      const int a = P.aOf[(size_t)k * nBk + b];
+      if (a < 0 || done[a]) continue;
+      done[a] = 1;
+      std::copy_n(&out[(size_t)b * n], n, &next[(size_t)a * n]);
+    }
+  }
+  if (P.maskOn) for (int c = 0; c < P.T; ++c) next[c] *= P.mask[c];
+  std::copy(next.begin(), next.end(), nu);
+}
+
+// sum_j (M^T)^j nu over the periods, its parameter sums into muS, with the same end as the loop over the period's
+// steps.  > 0: the costate is gone
+template <class Plan, class Val>
+static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n,
+                            int nMu, int maxPer, Val val, double *nu, std::vector<std::vector<double> > &muS) {
+  const int D = (int)st.size();
+  std::vector<double> w(P.T, 0.0), z(D);
+  rk4sSsSettle settle;
+  int end = 0;
+  for (int j = 0; j < maxPer && end == 0; ++j) {
+    for (int c = 0; c < P.T; ++c) w[c] += nu[c];
+    lsSsPeriodStep(pm, P, st, nSet, n, val, nu);
+    end = settle.next(nu, P.T);
+  }
+  for (int k = 0; k < nSet; ++k) {
+    for (int j = 0; j < D; ++j) z[j] = st[j] >= 0 ? val(w.data(), k, st[j]) : 0.0;
+    pm.sums(z.data(), 0, nMu, muS[k].data());
+    if (k >= P.vN) pm.sums(z.data(), nMu, nMu, muS[k].data());
+  }
+  for (int l = 0; P.vN > 0 && l < (int)P.vA.size(); ++l) if (P.vA[l] >= 0) {
+    std::fill(z.begin(), z.end(), 0.0);
+    std::copy_n(&w[(size_t)P.vA[l] * n], n, z.begin());
+    pm.sums(z.data(), nMu, nMu, muS[nSet + l].data());
+  }
+  return end;
+}
+
 // the continuous-infusion steady state's term -J^{-T} (false: singular J)
 template <class SP, class XK>
 static void lsSsContInit(lsSsRecord &R, SP &sp, XK &xk, double t, const double *y, int nBase, size_t nKeep) {
@@ -2258,7 +2360,7 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   T.mainRestart = false;
   rxStepKeepSpend(cSub, false);   // spent, or about to be redone
   rxStepRecBegin(nBase, 1);
-  rxStepRecScope close;
+  const rxStepRecScope close;
   T.R = (rxStepRec *)rxStepRecHandle();
   if (dynamic_cast<lsAux *>(T.R->aux.get()) == NULL) T.R->aux.reset(new lsAux());
   T.R->auxOn = true;
@@ -3690,6 +3792,13 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           else if (xk.dOff[b + 1] > xk.dOff[b]) P.qd.push_back({a, k, xk.dp.data() + xk.dOff[b], xk.dp.data() + xk.dOff[b + 1]});
         }
       };
+      // every set with every block, nothing shared
+      auto fullPlan = [&](XPlan &P) {
+        std::vector<int> aOf, lev, perm;
+        std::vector<std::vector<char> > def;
+        lsAdjFullSets(xk, nSet, aOf, lev, def);
+        mkPlan(P, aOf, lev, def, perm);
+      };
       // set k's value on base state c in the vectors V (0 where the set has no vector there)
       // fn(i, f): valZ(P, V, k, c) is the sum of f V[i]
       auto idxZ = [&](const XPlan &P, int k, int c, auto &&fn) {
@@ -4171,6 +4280,21 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           if (c >= 0 && cur[c] && nu[at] != 0.0) { before[at] = nu[at]; nu[at] = 0.0; }
         }
       };
+      // The period of R transposed once (lsSsPeriodFill).  Its sums with the model block's F_p go to rows apart: a set
+      // whose model states are combinations (P.vN) has those in rows of its block vectors
+      auto ssMatInit = [&](lsSsRecord &R) {
+        if (!R.pm.have.empty()) return;
+        XPlan U;
+        fullPlan(U);
+        for (XQ &q : U.qd) if (q.e0 == xk.fp.data()) q.k += nSet;
+        lsSsPeriodFill(R.pm, U.aOf, U.T, xk.st, nSet, n, nMu,
+                       [&](double *e, std::vector<std::vector<double> > &mq, std::vector<std::vector<double> > &end) {
+          jl.perClear(R.per, nSet);
+          ssBack(U, R, e, &mq);
+          muS.swap(end); ssEnd(R); muS.swap(end);
+        });
+        jl.perClear(R.per, nSet);
+      };
       auto ssIcX = [&](const XPlan &P, const double *V0, bool rows, double tSs, bool is2, double *before = NULL,
                        int rec = -1, lsSsRecord *R0 = NULL) {
         const int T = P.T;
@@ -4200,12 +4324,18 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
             jl.quadPer(R.per, -1.0, nSet, [&](int k, int s) { return valZ(P, ssW.data(), k, s); });
           });
         } else if (R.mono) {
+          // (the sum over the period holds at the fixed point only; once the other way is found, only that)
+          int st = R.snap == NULL || R.snap->search.met ? 0 : -1;
+          const bool sum = st == 0 && R.st <= 0, mat = sum && !pr.on;   // (pair rows: period by period)
+          if (mat) ssMatInit(R);
           std::copy(V.begin(), V.end(), nu);
           ssOpen(P, R, nu);
           rk4sSsSettle settle;
-          // (the sum over the period holds at the fixed point only; once the other way is found, only that)
-          int st = R.snap == NULL || R.snap->search.met ? 0 : -1;
-          for (int git = 0; git < R.ic.maxGeo && st == 0 && R.st <= 0; ++git) {
+          if (mat) {
+            auto val = [&](const double *v, int k, int c) { return valZ(P, v, k, c); };
+            st = lsSsPeriodSeries(R.pm, P, xk.st, nSet, n, nMu, R.ic.maxGeo, val, nu, muS);
+          }
+          for (int git = 0; sum && !mat && git < R.ic.maxGeo && st == 0; ++git) {
             ssBack(P, R, nu, &muS);
             st = settle.next(nu, T);
           }
@@ -4583,12 +4713,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       }
       // 1. the seeds: per observation that keeps one, every set's covector as one vector per block (plan P0)
       XPlan P0;
-      { std::vector<int> aOf((size_t)nSet * nBk), lev((size_t)nSet * nBk, 0), bl(nBk, 0), perm;
-        for (int b : xk.ord) for (int rb = 0; rb < nBk; ++rb) if (rb != b && xk.rd(rb, b)) bl[b] = std::max(bl[b], bl[rb] + 1);
-        std::vector<std::vector<char> > def((size_t)nSet * nBk, std::vector<char>(n, 1));
-        for (int k = 0; k < nSet; ++k) for (int b = 0; b < nBk; ++b) { aOf[(size_t)k * nBk + b] = k * nBk + b; lev[(size_t)k * nBk + b] = bl[b]; for (int i = 0; i < n; ++i) def[(size_t)k * nBk + b][i] = xk.st[(size_t)b * n + i] >= 0; }
-        mkPlan(P0, aOf, lev, def, perm);
-      }
+      fullPlan(P0);
       const int T0 = P0.T;
       struct XOb { int seg; size_t S; double t; };
       std::vector<XOb> ob; std::vector<double> sz;
@@ -5566,11 +5691,20 @@ static void rk4sSpFpCols(rk4sSpPat &P) {
     P.fqS.push_back((int)P.fqA.size());
   }
 }
-// the row pointers of the cp list and F_p's columns (entries are listed by ascending row)
-static void rk4sSpRowPtr(rk4sSpPat &P, size_t nB) {
-  rxMemAssign(adjointSweep, P.cpRS, nB + 1, 0);
-  for (int a : P.cpRow) P.cpRS[a + 1]++;
-  for (size_t a = 0; a < nB; ++a) P.cpRS[a + 1] += P.cpRS[a];
+// the entries of f_x, of the couplings and of F_p by column (they are listed by ascending row)
+static void rk4sSpCols(rk4sSpPat &P) {
+  auto byCol = [&](int nCol, const std::vector<int> &row, const std::vector<int> &slot, auto colOf,
+                   std::vector<int> &S, std::vector<int> &A, std::vector<int> &K) {
+    std::vector<std::vector<int> > at((size_t)nCol);
+    for (size_t e = 0; e < row.size(); ++e) at[colOf(e)].push_back((int)e);
+    S.push_back(0);
+    for (const std::vector<int> &c : at) {
+      for (int e : c) { A.push_back(row[e] % P.n); K.push_back(slot[e]); }
+      S.push_back((int)A.size());
+    }
+  };
+  byCol(P.n, P.fxA, P.fxK, [&](size_t e) { return P.fxJ[e]; }, P.fjS, P.fjA, P.fjK);
+  byCol(P.n * P.nb, P.cpRow, P.cpK, [&](size_t e) { return P.cpB[e] * P.n + P.cpJ[e]; }, P.cjS, P.cjA, P.cjK);
   rk4sSpFpCols(P);
 }
 // the layout's places: at (place -> state, -1: left out) and its inverse pos
@@ -5600,7 +5734,7 @@ bool rk4sSpBlkPattern(void *p, const rk4sBlkLay &l, int np, rk4sSpPat &P) {
   for (int r = 0; r < l.nb; ++r) for (int a = 0; a < n; ++a) {
     if (!rk4sSpBlkRow(sp, r, a, m0, P)) return false;
   }
-  rk4sSpRowPtr(P, (size_t)nP);
+  rk4sSpCols(P);
   return true;
 }
 // the second-derivative entries (dJ/dtheta, dJ/dy) as lhs-style indices with their value slots

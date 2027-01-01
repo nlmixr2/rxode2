@@ -41,6 +41,7 @@
 #include "rxomp.h"
 #include "rxode2lincmtLink.h"
 #include "rxDrawTape.h"
+#include "rxStepRec.h"
 #include "rxMemAvail.h"
 #include "solveWarn.h"
 #include "solveDiag.h"
@@ -1718,6 +1719,15 @@ struct rxEtTransStrCmpParamsGuard {
 };
 
 rx_globals _globals;
+uint64_t rxAdjDataStamp = 0;   // (rxStepRec.h)
+// (once per setup, not per solve: identical data set up again give the same stamp)
+static void rxStampData() {
+  const size_t n = (size_t)_globals.gall_times_n;
+  uint64_t h = rxHashDoubles(rxHashStart, _globals.gall_times, n);
+  h = rxHashDoubles(rxHashDoubles(h, _globals.gamt, n), _globals.gii, n);
+  for (size_t i = 0; i < n; ++i) h = (h ^ (uint64_t)_globals.gevid[i]) * 1099511628211ULL;
+  rxAdjDataStamp = h;
+}
 
 // The adjoint backward-work arena (src/rxAdjArena.h)
 #include "rxAdjArena.h"
@@ -9287,6 +9297,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSolve_normalizeParms(object, rxControl, specParams, extraArgs,
                            pars, ev1, inits, rxSolveDat);
     sortIds(rx, 1);
+    rxStampData();
     // write pre-integration state if serializeFile is set
 
     RObject _sf = rxControl[Rxc_serializeFile];

@@ -84,6 +84,9 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   rxSensBlk blk;
   auto sys = rxRos4System(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde, blk);
+  rxStepRecOpen(rx, op, ind, eff, RX_STEP_REC_ROS4);
+  const rxStepRecScope stepRecScope(solveid);
+  void *rec = stepper.stepper().stepRec = rxStepRecHandle();
   
   double *yp;
   
@@ -119,9 +122,12 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                   sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, ind->extraDoseNewXout);
                   try {
                       std::copy(yp, yp + neqOde, state.begin());
+                      rxStepRecSegBegin(rec, xp, yp, neqOde);
                       rxIntegrateAdaptive(
 
-                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep));
+                          stepper, sys, state, xp, ind->extraDoseNewXout, dt, error_checker(ind, ind->rc, op->mxstep),
+                          rec);
+                      rxStepRecSegEnd(rec, ind->extraDoseNewXout, &state[0], neqOde, !ind->err);
                       stepper_initialized = false;
                       keep.solved(fabs(dt));
                       if (!ind->err) std::copy(state.begin(), state.end(), yp);
@@ -186,9 +192,11 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
                   } else {
                       std::copy(yp, yp + neqOde, state.begin());
+                      rxStepRecSegBegin(rec, xp, yp, neqOde);
                       rxIntegrateAdaptive(
 
-                          stepper, sys, state, xp, xout, dt, error_checker(ind, ind->rc, op->mxstep));
+                          stepper, sys, state, xp, xout, dt, error_checker(ind, ind->rc, op->mxstep), rec);
+                      rxStepRecSegEnd(rec, xout, &state[0], neqOde, !ind->err);
                       stepper_initialized = false;
                       keep.solved(fabs(dt));
                       if (!ind->err) std::copy(state.begin(), state.end(), yp);
@@ -231,6 +239,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
+  rxStepRecClose(solveid, ind, localBadSolve);
   ind->solveTime += rxSolveClock() - t0;
 }
 
