@@ -159,7 +159,8 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  hess <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  jac <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  outputs1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
-<span>  stiffSp <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  stiffSp <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  contract <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -227,6 +228,14 @@ explicit terms from output seeds</p></dd>
 companion too (<code>jacComp$h2</code>, the second derivatives of the equations with respect to a state and a
 state or parameter), like <code>"liblsodaadj"</code> reads its Jacobian: the expansion then has no derivative
 table as an lhs and no <code>df()/dy()</code> line.</p></dd>
+
+
+<dt id="arg-contract">contract<a class="anchor" aria-label="anchor" href="#arg-contract"></a></dt>
+<dd><p>with <code>hvp</code> and <code>hess = TRUE</code>: <code>NULL</code>, or a list of base states: <code>sum</code>, the contracted
+second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
+that are parameters), <code>skip</code>, tangents without rows of second derivatives, and <code>over</code>, the model states.  The
+rows of <code>sum</code> are then over (<code>over</code>, <code>hvp</code>) alone, with its first derivatives over <code>hvp</code> beside them (<code>r</code> = the
+number of variables): the engine forms the rest from the rows of the tangents (<code>src/adjContract.h</code>)</p></dd>
 
 </dl></div>
     <div class="section level2">

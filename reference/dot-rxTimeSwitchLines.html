@@ -3,11 +3,13 @@
 as t &amp;gt;= rx_tsw_&amp;lt;k&amp;gt;_.  A switch that moves with a sensitivity parameter is
 declared mtime(rx_tsw_&amp;lt;k&amp;gt;_)~g, so the solver stops there and the
 moving-time jump applies; any other is a plain rx_tsw_&amp;lt;k&amp;gt;_~g, the same
-value the comparison read before."><meta property="og:description" content="rxS(timeSwitch = TRUE) loads t &amp;gt;= g (g an expression of the parameters)
+value the comparison read before, and so is a threshold on the dose clock
+(rx_tswc_&amp;lt;k&amp;gt;_), whose switch is an event after each dose."><meta property="og:description" content="rxS(timeSwitch = TRUE) loads t &amp;gt;= g (g an expression of the parameters)
 as t &amp;gt;= rx_tsw_&amp;lt;k&amp;gt;_.  A switch that moves with a sensitivity parameter is
 declared mtime(rx_tsw_&amp;lt;k&amp;gt;_)~g, so the solver stops there and the
 moving-time jump applies; any other is a plain rx_tsw_&amp;lt;k&amp;gt;_~g, the same
-value the comparison read before."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+value the comparison read before, and so is a threshold on the dose clock
+(rx_tswc_&amp;lt;k&amp;gt;_), whose switch is an event after each dose."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -137,7 +139,8 @@ value the comparison read before."><meta property="og:image" content="https://nl
 as <code>t &gt;= rx_tsw_&lt;k&gt;_</code>.  A switch that moves with a sensitivity parameter is
 declared <code>mtime(rx_tsw_&lt;k&gt;_)~g</code>, so the solver stops there and the
 moving-time jump applies; any other is a plain <code>rx_tsw_&lt;k&gt;_~g</code>, the same
-value the comparison read before.</p>
+value the comparison read before, and so is a threshold on the dose clock
+(<code>rx_tswc_&lt;k&gt;_</code>), whose switch is an event after each dose.</p>
     </div>
 
     <div class="section level2">

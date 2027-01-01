@@ -2542,7 +2542,7 @@ errors with or without these columns: a modeled <code>alag()</code>, <code>rate(
 or <code>f()</code> that gives <code>NA</code>, a model <code>method = "vv"</code> cannot integrate, more
 than <code>maxExtra</code> <code><a href="evid_.html">evid_()</a></code> pushes, and a duration given with a steady-state
 infusion. The per-subject reasons are printed before the warning or error,
-unless the most recent <code><a href="rxode2.html">rxode2()</a></code> compile ran under <code><a href="https://rdrr.io/r/base/message.html" class="external-link">suppressMessages()</a></code>.
+unless the most recent <code><a href="rxode2.html">rxode2()</a></code> compile ran under <code><a href="https://rdrr.io/r/base/message.html" class="external-link">base::suppressMessages()</a></code>.
 There is no option to return <code>NA</code> rows for a lone subject; solve it together
 with a second subject (for example two rows of <code>params</code>) and keep its rows,
 or catch the error with <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code>. A package solving through rxode2's C

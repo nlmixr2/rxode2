@@ -229,7 +229,10 @@ must dose the tangent states as well (a tangent state that should jump and
 does not gives wrong pair rows).  Rows that cannot be formed are <code>NaN</code>,
 with a warning that says why.  <code>hess = TRUE</code> takes
 the stage pairs from a <code>.rxAdjointExpand(hess = )</code> companion's scalar
-Hessian (one call per stage).</p></dd>
+Hessian (one call per stage).  <code>contract</code> (<code>"liblsodaadj"</code>, with <code>all</code> and <code>jac$blk</code>, whose last block is the
+state of <code>.rxAdjointExpand(contract = )</code>): the rows of a contracted second-order set; per subject (a column) the
+q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+The sets are then those of <code>src/adjContract.h</code>; the ones after the contracted one have no rows (<code>NA</code>).</p></dd>
 
 
 <dt id="arg-passes">passes<a class="anchor" aria-label="anchor" href="#arg-passes"></a></dt>
