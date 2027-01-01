@@ -1388,6 +1388,13 @@
     paste0("dSwish(", x, ")")
   }
 )
+# What a linCmtB() call reads, from its arguments: compartments, depot, which1,
+# which2 and the number of amounts
+.rxLinCmtBread <- function(args) {
+  .n <- as.numeric(args[4:7])
+  list(nc = .n[1], oral0 = .n[2], w1 = .n[3], w2 = .n[4], m = .n[1] + .n[2])
+}
+
 # (row, slot) of the raw amount-Jacobian entry which1 (>= ncmt + oral0): row
 # 0 is the depot (only its ka entry is carried), slot is the full-theta slot;
 # NULL past the carried layout.
@@ -1408,21 +1415,17 @@
 # (row, slot) -13, and the lag read itself -14 (second order only).
 .rxLinCmtBlag <- function(...) {
   .args <- unlist(list(...))
-  .nc <- as.numeric(.args[4])
-  .oral0 <- as.numeric(.args[5])
-  .w1 <- as.numeric(.args[6])
-  .w2 <- as.numeric(.args[7])
-  .m <- .nc + .oral0
-  if (.w1 == -1 && .w2 == -1) {
+  .rd <- .rxLinCmtBread(.args)
+  if (.rd$w1 == -1 && .rd$w2 == -1) {
     .a <- c("-3", "-3")
-  } else if (.w1 == -2 && .w2 >= 0) {
-    .a <- c("-12", paste(.w2))
-  } else if (.w1 == -3 && (.w2 == -3 || (.w2 >= 0 && .w2 < .m))) {
-    .a <- c("-14", paste(.w2))
-  } else if (.w2 == -2 && .w1 >= 0 && .w1 < .m) {
-    .a <- c("-3", paste(.w1))
-  } else if (.w2 == -2 && .w1 >= .m) {
-    .rs <- .rxLinCmtBjacRowSlot(.w1, .nc, .oral0)
+  } else if (.rd$w1 == -2 && .rd$w2 >= 0) {
+    .a <- c("-12", paste(.rd$w2))
+  } else if (.rd$w1 == -3 && (.rd$w2 == -3 || (.rd$w2 >= 0 && .rd$w2 < .rd$m))) {
+    .a <- c("-14", paste(.rd$w2))
+  } else if (.rd$w2 == -2 && .rd$w1 >= 0 && .rd$w1 < .rd$m) {
+    .a <- c("-3", paste(.rd$w1))
+  } else if (.rd$w2 == -2 && .rd$w1 >= .rd$m) {
+    .rs <- .rxLinCmtBjacRowSlot(.rd$w1, .rd$nc, .rd$oral0)
     if (is.null(.rs)) {
       return("0")
     }
@@ -1443,28 +1446,24 @@
 # mixed lag read -12 (concentration) or -13 (amount row).  Third order is not
 # available.
 .rxLinCmtBd2 <- function(args, t) {
-  .nc <- as.numeric(args[4])
-  .oral0 <- as.numeric(args[5])
-  .w1 <- as.numeric(args[6])
-  .w2 <- as.numeric(args[7])
-  .m <- .nc + .oral0
-  if (.w1 == -2 && .w2 >= 0) {
+  .rd <- .rxLinCmtBread(args)
+  if (.rd$w1 == -2 && .rd$w2 >= 0) {
     args[6] <- "-21"
-    args[7] <- paste(.w2 * 7 + t)
-  } else if (.w2 == -2 && .w1 >= .m) {
-    .rs <- .rxLinCmtBjacRowSlot(.w1, .nc, .oral0)
+    args[7] <- paste(.rd$w2 * 7 + t)
+  } else if (.rd$w2 == -2 && .rd$w1 >= .rd$m) {
+    .rs <- .rxLinCmtBjacRowSlot(.rd$w1, .rd$nc, .rd$oral0)
     if (is.null(.rs)) {
       return("0") # past the carried layout: not a state of this model
     }
     args[6] <- "-20"
     args[7] <- paste(.rs[1] * 49 + .rs[2] * 7 + t)
-  } else if (.w1 == -3 && .w2 == -3) {
+  } else if (.rd$w1 == -3 && .rd$w2 == -3) {
     # the lag read of the concentration, then by slot t
     args[6] <- "-12"
     args[7] <- paste(t)
-  } else if (.w1 == -3 && .w2 >= 0 && .w2 < .m) {
+  } else if (.rd$w1 == -3 && .rd$w2 >= 0 && .rd$w2 < .rd$m) {
     args[6] <- "-13"
-    args[7] <- paste(.w2 * 7 + t)
+    args[7] <- paste(.rd$w2 * 7 + t)
   } else {
     stop("bad 'linCmtB' derivative (third order is not supported)", call. = FALSE)
   }
