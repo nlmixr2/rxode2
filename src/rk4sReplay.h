@@ -26,7 +26,7 @@ struct rk4sReplay {
     if (rp.R == NULL) return false;
     rk4sBlkLay blk;   // (no blocks, or not the plain states first: all states are one)
     blk.n = nBase; blk.nb = 1;
-    if (spH != NULL && rk4sCompN(spH, nBase) < nBase) blk = rk4sBlkLayOf(nBase, spH);
+    if (spH != NULL && rk4sCompN(spH, nBase, np) < nBase) blk = rk4sBlkLayOf(nBase, spH);
     bool ok = spH != NULL && rp.R->nq == nBase && rp.R->ny == nBase && rk4sSpBlkPattern(spH, blk, np, P);
     if (ok && method == RX_STEP_REC_ROS4) {
       rk4sSpTen T;

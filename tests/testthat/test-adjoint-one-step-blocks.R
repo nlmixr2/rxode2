@@ -224,3 +224,50 @@ test_that("dop853s: a plain state that reads a state named as a tangent keeps th
   .exact <- c(sum((1 - exp(-0.1 * .obs)) / 0.1), -sum(exp(-0.1 * .obs) - exp(-3 * .obs)) / 2.9)
   expect_lt(max(abs(.r$grad[[1]][[1]][1, ] - .exact)), 1e-8)
 })
+
+test_that("one-step adjoints: blocks that differ within a step are not reversed as blocks", {
+  skip_on_cran()
+  # the blocks are equal at t = 0 and differ at the later stages of the only step (rk4s: 0.01)
+  .txt <- "param(k, q)
+    d/dt(a) = -k*a
+    d/dt(b) = k*a - q*b
+    d/dt(rx_as_a_e) = -k*(1 + 100*t)*rx_as_a_e + q*a
+    d/dt(rx_as_b_e) = k*rx_as_a_e - q*rx_as_b_e
+    a(0) = 10
+    rx_as_a_e(0) = 3"
+  .ev <- as.data.frame(et(0.01))
+  .ev$id <- 1L
+  .cov <- matrix(c(0.3, -0.2, 1, 0.7), 1)
+  for (.m in c("rk4s", "dop853s", "ros4s")) {
+    .stf <- .rxAdjointMethodStiff(.m)
+    .grad <- function(sp) {
+      .x <- .rxAdjointExpand(.txt, c("k", "q"), stiff = .stf, slots = FALSE, jac = !sp, stiffSp = sp && .stf)
+      .mod <- rxode2(.x$text)
+      .jl <- if (sp) {
+        list(
+          model = .rxAdjointVjpModel(.mod, .x$jacComp$text),
+          row = .x$jacComp$row,
+          col = .x$jacComp$col,
+          val = .x$jacComp$val,
+          h2 = .x$jacComp$h2
+        )
+      }
+      .r <- .rxAdjointSeeded(
+        .mod,
+        c(k = 1, q = 0.4),
+        .ev,
+        NULL,
+        .x$np,
+        passes = list(list(list(.cov))),
+        method = .m,
+        atol = 1e-10,
+        rtol = 1e-10,
+        jac = .jl
+      )
+      expect_equal(.r$ok, 1L, label = .m)
+      .r$grad[[1]][[1]][1, ]
+    }
+    .d <- .grad(FALSE)
+    expect_lt(max(abs(.grad(TRUE) - .d)) / max(abs(.d)), 1e-9, label = .m)
+  }
+})

@@ -8963,21 +8963,18 @@ void rxRos4Interval(int *neq, t_dydt c_dydt, t_calc_jac jac, double *yp, double 
 static rk4sBlkLay rk4sBlkLayOf(int nBase, void *spH);
 // The states that comp's sensitivity has: the plain ones of a block model, which come first (its tangents are
 // sensitivities that the error test sees as states, and they read the same Jacobian), else all nRec
-static inline int rk4sCompN(void *sp, int nRec) {
+static inline int rk4sCompN(void *sp, int nRec, int np) {
   const rk4sBlkLay l = rk4sBlkLayOf(nRec, sp);
   bool first = l.on();
   for (int i = 0; first && !l.at.empty() && i < l.n; ++i) first = l.at[i] == i;
-  if (!first) return nRec;
-  // (the layout may come from the names alone: a plain state that reads a later one keeps all of them)
-  std::vector<int> rs, col, slot;
-  rk4sSpRows(sp, nRec, rs, col, slot);
-  const bool own = std::none_of(col.begin(), col.begin() + rs[l.n], [&](int c) { return c >= l.n && c < nRec; });
-  return own ? l.n : nRec;
+  // (the layout may come from the names alone: the companion's entries have to be those of blocks)
+  rk4sSpPat P;
+  return first && rk4sSpBlkPattern(sp, l, np, P) ? l.n : nRec;
 }
 // comp's derivatives of the companion, row by row on its nonzero values
-static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec) {
+static inline void rk4sCompSp(rk4s_rec *rec, rx_solving_options_ind *ind, int nRec, int np) {
   void *sp = rec->sp;
-  nRec = rk4sCompN(sp, nRec);
+  nRec = rk4sCompN(sp, nRec, np);
   rec->comp.nJ = rk4sSpRows(sp, nRec, rec->comp.rs, rec->comp.col, rec->comp.slot);
   rec->comp.on = ind->on;
   rec->comp.jac = [sp](double t, double *u) { rk4sSpEval(sp, t, u); return rxAdjDeriv{rk4sSpJv(sp), NULL, NULL}; };
@@ -8998,7 +8995,7 @@ static inline void rk4sCompDense(rk4s_rec *rec, rx_solving_options_ind *ind, con
 static inline rxAdjComp *rk4sComp(rk4s_rec *rec, rx_solving_options_ind *ind, const rx_solving_options *op, int nRec,
                                   const double *y, double atol, double rtol, bool sparse = false) {
   if (rec == NULL || ind->delayHistOn || op->numLin > 0) return NULL;
-  if (!rec->comp.jac && rec->sp != NULL && sparse && rk4sOnOf == NULL) rk4sCompSp(rec, ind, nRec);
+  if (!rec->comp.jac && rec->sp != NULL && sparse && rk4sOnOf == NULL) rk4sCompSp(rec, ind, nRec, op->adjNp);
   if (!rec->comp.jac) {   // (liblsodaadj's periods bring their own)
     if (op->adjFxOff < 0) return NULL;
     rk4sCompDense(rec, ind, op, nRec);
@@ -11174,7 +11171,7 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
       rk4sSpEval(spH, t, &rec.a[(n * s + i) * nBase]);
       if (side != 0.0) ind->delayTOff -= side;
       const double *Jv = rk4sSpJv(spH);
-      if (i == 0 && !rk4sSpDiagEq(spP, Jv)) return false;
+      if (!rk4sSpDiagEq(spP, Jv)) return false;
       std::copy(Jv, Jv + nJ, &JV[(n * s + i) * nJ]);
       each(n, i);
     }
@@ -11187,7 +11184,7 @@ static bool rk4sSpStageJv(rx_solving_options_ind *ind, const rk4s_rec &rec, cons
   const size_t nJ = (size_t)spP.nJ, nSt = rec.nStep() * (size_t)T.s;
   if (rec.jv.size() != nSt * nJ) return rk4sSpStageJv(ind, rec, T, spH, spP, nBase, JV, [](size_t, int) {});
   std::swap(JV, rec.jv);   // (the step control's, or a replayed record's)
-  for (size_t i = 0; i < nSt; i += T.s) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;   // (each step's start)
+  for (size_t i = 0; i < nSt; ++i) if (!rk4sSpDiagEq(spP, &JV[i * nJ])) return false;
   return true;
 }
 
