@@ -3600,9 +3600,8 @@
 
 #' Which states are copies that rxode2 (or a seeded sweep) generated from another state
 #'
-#' `rx_sg_<state>` or `rx_as_<state>_<suffix>` of another state in `states`, the rule of
-#' `etTransTangentState()` in src/etTran.cpp.  The prefix alone is not enough: the parser
-#' accepts it in a user's own compartment name.
+#' `rx_sg_<state>` or `rx_as_<state>_<suffix>` of another state in `states`.  The prefix
+#' alone is not enough: the parser accepts it in a user's own compartment name.
 #'
 #' @param states state names of one model.
 #' @return logical vector along `states`.

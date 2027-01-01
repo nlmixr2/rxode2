@@ -166,6 +166,60 @@ rxTest({
     }
   })
 
+  test_that("a pruned layout is not refused for how its expressions are rewritten on reload (#2512)", {
+    skip_if_not_installed("symengine")
+    .e <- c("eta.ka", "eta.cl", "eta.f")
+    .ode <- "ka <- exp(tka + eta.ka)\n f(depot) <- exp(eta.f)\n %s\n d/dt(depot) <- -ka*depot\n d/dt(center) <- ka*depot - cl*center"
+    for (.cl in c(
+      ## cospi(t/12) reloads as cos(0.26*t), and M_PI changes the order of a product
+      "cl <- exp(tcl + eta.cl)*(1 + 0.1*cos(2*pi*t/24))",
+      "cl <- pi*exp(tcl + eta.cl)",
+      ## rxOptExpr() moves the condition to its own line
+      "if (SEX == 1) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }"
+    )) {
+      .m <- sprintf(.ode, .cl)
+      .txt <- withr::with_options(list(rxode2.sensPrune = TRUE), rxNorm(rxode2(.m, calcSens = .e, calcSens2 = .e)))
+      expect_true(grepl("rx__sensEvFp__", .txt, fixed = TRUE))
+      expect_error(.rxSensEventFpCheck(rxModelVars(.txt)), NA)
+      .opt <- suppressMessages(rxOptExpr(.txt))
+      expect_error(.rxSensEventFpCheck(rxModelVars(.opt)), NA)
+      expect_error(
+        .rxSensEventFpCheck(rxModelVars(sub("d/dt(center)=", "d/dt(center)=0.01*center+", .opt, fixed = TRUE))),
+        "built for other modeled"
+      )
+    }
+  })
+
+  test_that("the value of an expression follows its meaning, not its text", {
+    .v <- .rxSensExprValue
+    expect_identical(.v("-a*cospi(0.0833333333333333*t)"), .v("-cos(0.261799387799149*t)*a"))
+    expect_identical(.v("M_PI*b*a"), .v("a*3.14159265358979*b"))
+    expect_identical(.v("ifelse(((SEX==1)!=0), a, b)"), .v("ifelse((SEX==1), a, b)"))
+    expect_identical(.v("max(a, b)"), .v("max(b, a)"))
+    expect_identical(.v("log1p(x)"), .v("log(1+x)"))
+    ## differing operators, branches, constants, names and arguments are told apart
+    .d <- c(
+      "ifelse((SEX==1), a, b)",
+      "ifelse((SEX==2), a, b)",
+      "ifelse((SEX>1), a, b)",
+      "ifelse((SEX==1), 2*a, b)",
+      "ifelse((SEX==1), b, a)",
+      "ifelse((SEX==\"m\"), a, b)",
+      "ifelse((SEX==\"f\"), a, b)",
+      "max(a, b)",
+      "min(a, b)",
+      "tad(a)",
+      "tad(b)",
+      "THETA[1]",
+      "THETA[2]",
+      "x!=0",
+      "x"
+    )
+    expect_identical(anyDuplicated(vapply(.d, .v, character(1))), 0L)
+    ## text that is not an expression is kept
+    expect_identical(.v("a b"), "a b")
+  })
+
   test_that("a pruned layout without a fingerprint refuses a model given dose quantities after pruning (#2479)", {
     skip_if_not_installed("symengine")
     .msg <- "built without the modeled"

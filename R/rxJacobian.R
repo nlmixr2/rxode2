@@ -791,27 +791,125 @@ rxExpandGrid <- function(x, y, type = 0L) {
     USE.NAMES = FALSE
   )
   .q <- c(.q, .rxSensSrcExprs(ex, model))
-  .x <- utf8ToInt(paste(sort(unique(.q), method = "radix"), collapse = " "))
+  sprintf("%.0f", .rxSensHash(paste(sort(unique(.q), method = "radix"), collapse = " ")))
+}
+
+# Polynomial hash of a string, a whole number below 2^44.
+.rxSensHash <- function(x) {
   .h <- 0
-  for (.c in .x) {
+  for (.c in utf8ToInt(x)) {
     .h <- (.h * 257 + .c) %% 17592186044399
   }
-  sprintf("%.0f", .h)
+  .h
 }
 
 # The source expressions a layout's sensitivities were built from, as
-# "name=expression" model text: the modeled dose quantities / mtime() values `ex`
-# and the d/dt() and initial condition of each ODE state of `model` that is not
-# a sensitivity (a fully pruned state keeps no sensitivity, so its source is
+# "name=value" (.rxSensExprValue()): the modeled dose quantities / mtime() values
+# `ex` and the d/dt() and initial condition of each ODE state of `model` that is
+# not a sensitivity (a fully pruned state keeps no sensitivity, so its source is
 # not one of the states the layout's map lists).
 .rxSensSrcExprs <- function(ex, model) {
   .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
   .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
   .src <- c(ex, stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm))
   .src <- .src[!vapply(.src, is.null, logical(1))]
-  ## compared as model text: the symengine form the build holds (rx_time_pk, a
-  ## 1.0 factor) is not the one reloading the emitted text gives
-  paste0(names(.src), "=", vapply(.src, function(.e) rxFromSE(.e), character(1), USE.NAMES = FALSE))
+  paste0(
+    names(.src),
+    "=",
+    vapply(.src, function(.e) .rxSensExprValue(rxFromSE(.e)), character(1), USE.NAMES = FALSE)
+  )
+}
+
+# A number in [0.5, 1.5) standing for a name (or a string constant).
+.rxSensNameValue <- function(x) {
+  0.5 + ((.rxSensHash(x) %% 1048573 + 1) * 0.6180339887498949) %% 1
+}
+
+# A stand-in for a function without a rewrite: linear in its arguments, with
+# weights given by its name.
+.rxSensMix <- function(name, args) {
+  .v <- vapply(args, function(.a) if (is.character(.a)) .rxSensNameValue(.a) else as.numeric(.a), numeric(1))
+  .w <- vapply(seq_along(.v), function(.i) .rxSensNameValue(paste0(name, ":", .i)), numeric(1))
+  .rxSensNameValue(paste0(name, "(", length(.v))) + sum(.w * .v)
+}
+
+# Is this call a comparison or logical operation (parentheses ignored)?
+.rxSensIsLogical <- function(x) {
+  while (is.call(x) && identical(x[[1]], quote(`(`))) {
+    x <- x[[2]]
+  }
+  is.call(x) && as.character(x[[1]])[1] %in% c("==", "!=", "<", ">", "<=", ">=", "&&", "||", "&", "|", "!")
+}
+
+# The functions rxToSE()/rxFromSE()/rxOptExpr() rewrite into one another, real
+# valued for any argument.
+.rxSensValueFuns <- local({
+  .log <- function(x) log(abs(x))
+  .gamma <- function(x) gamma(x)
+  .lgamma <- function(x) lgamma(x)
+  .pow <- function(x, y) if (y == round(y)) x^y else abs(x)^y
+  .phi <- function(x) stats::pnorm(x)
+  list(
+    "^" = .pow,
+    sqrt = function(x) sqrt(abs(x)),
+    log = .log,
+    log1p = function(x) .log(1 + x),
+    log10 = function(x) .log(x) / log(10),
+    log2 = function(x) .log(x) / log(2),
+    log1pexp = function(x) .log(1 + exp(x)),
+    abs = function(x) abs(x),
+    fabs = function(x) abs(x),
+    sinpi = function(x) sin(pi * x),
+    cospi = function(x) cos(pi * x),
+    tanpi = function(x) tan(pi * x),
+    gamma = .gamma,
+    gammafn = .gamma,
+    factorial = function(x) .gamma(x + 1),
+    lgamma = .lgamma,
+    lgammafn = .lgamma,
+    loggamma = .lgamma,
+    lgamma1p = function(x) .lgamma(x + 1),
+    lfactorial = function(x) .lgamma(x + 1),
+    phi = .phi,
+    pnorm = .phi,
+    normcdf = .phi,
+    erf = function(x) 2 * .phi(x * sqrt(2)) - 1,
+    ## symengine orders the arguments of these
+    max = function(...) .rxSensMix("max", sort(c(...))),
+    min = function(...) .rxSensMix("min", sort(c(...))),
+    ## rxOptExpr() moves a condition to its own line, reloaded as (<condition>)!=0
+    "!=" = function(x, y) {
+      if (identical(y, 0) && .rxSensIsLogical(substitute(x))) x else .rxSensMix("!=", list(x, y))
+    }
+  )
+})
+
+# The value of a model expression with every name at a number of its own, to 7
+# digits.  Its text cannot be compared: reloading writes cos(2*pi*t) for
+# cospi(2*t), and orders terms differently.  Text that does not evaluate is
+# returned as it is.
+.rxSensExprValue <- function(text) {
+  .e <- tryCatch(parse(text = text, keep.source = FALSE)[[1]], error = function(e) NULL)
+  if (is.null(.e)) {
+    return(text)
+  }
+  .vars <- all.vars(.e)
+  .known <- c("+", "-", "*", "/", "(", "exp", "expm1", "sin", "cos", "tan", names(.rxSensValueFuns))
+  .funs <- setdiff(all.names(.e), .known)
+  .mix <- lapply(stats::setNames(.funs, .funs), function(.n) {
+    force(.n)
+    function(...) .rxSensMix(.n, list(...))
+  })
+  .val <- lapply(stats::setNames(.vars, .vars), function(.n) {
+    if (.n %in% names(.rxSEcnt)) {
+      eval(parse(text = .rxSEcnt[[.n]])[[1]], list(E = exp(1)), baseenv())
+    } else {
+      .rxSensNameValue(.n)
+    }
+  })
+  .env <- list2env(.val, parent = list2env(c(.rxSensValueFuns, .mix), parent = baseenv()))
+  .v <- tryCatch(suppressWarnings(as.numeric(eval(.e, .env))), error = function(e) NULL)
+  if (length(.v) != 1L) text else sprintf("%.6e", .v + 0)
 }
 
 # The fingerprint line of a pruned second order (character(0) when none).
