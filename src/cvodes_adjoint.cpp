@@ -122,7 +122,23 @@ struct cvFwdUser {   // forward RHS user data
 // dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
-                 double fOn = 1.0; };   // fOn: a fixed window's F at its dose
+                 double fOn = 1.0;      // fOn: a fixed window's F at its dose
+                 bool cut = false; };   // a reset ended it: it has no stop to reverse
+
+// a reset at t ends the windows that are open, whether or not their stop record is still applied
+static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
+  for (cvInfus &F : infus) {
+    if (F.tOff != R_PosInf) continue;
+    F.tOff = t; F.cut = true;
+  }
+}
+// a dose record the solve did not apply (cancelled, e.g. by a reset before its lagged time): log holds what it applied
+static inline bool cvDoseCancelled(int ev, const rxAdjLog &log, size_t nHit) {
+  if (!isDose(ev) || ev == 3 || log.hits.size() != nHit) return false;
+  int wh, c, wh100, whI, wh0;
+  getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+  return wh0 != EVID0_OFF;
+}
 
 // Index of the open window into cmt that a stop with start key `key` closes (see
 // rk4sInfusionStartKey()): the window with that key, else the most recent open
@@ -641,6 +657,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     }
   }
 
+  // which doses the solve applies, as the other adjoints have it
+  rxAdjLog applied;
+  const rxAdjLog::On logOn(applied, ind);
+
   // ================= forward primal loop (cloned from dop5.cpp) =================
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
@@ -715,7 +735,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     if (!localBadSolve) {
       ind->idx = i;
       ++seq;
-      const size_t _ev0 = evJumps.size();
+      const size_t _ev0 = evJumps.size(), _in0 = infusRec.size(), _hit0 = applied.hits.size();
       int _yOff = -1;   // evY slot to fill with this record's post-jump primal
       int _dfOff = -1;  // evY slot for an alag bolus's F(y+)-F(y-)
       double _tEv = xout;
@@ -799,6 +819,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         // and the backward costate zeroes here.  Record before handleEvid3 mutates
         // xout.
         resetT.push_back(xout); resetSeq.push_back(seq);
+        cvInfusCut(infusRec, xout);
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
         didEvent = 1;
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -807,6 +828,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         istate = 1;
         xp = xout;
         didEvent = 1;
+      }
+      if (cvDoseCancelled(_evNow, applied, _hit0)) {   // no term of it
+        evJumps.resize(_ev0); infusRec.resize(_in0); _infusOnCmt = -1; _lagRateCmt = -1;
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
       if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
@@ -924,7 +948,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
   for (size_t w = 0; w < infusRec.size(); ++w) {
     const cvInfus &F = infusRec[w];
-    if (F.tOff == R_PosInf || F.R == 0.0 || (F.fixed && F.isDur)) continue;
+    if (F.tOff == R_PosInf || F.cut || F.R == 0.0 || (F.fixed && F.isDur)) continue;
     evJumps.push_back({F.tOff, F.cmt, 7, F.fixed ? 0.0 : -(F.amt / F.R) * F.durMult,
                        F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw), 0.0, (int)w});
   }

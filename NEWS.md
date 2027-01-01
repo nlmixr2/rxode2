@@ -15,6 +15,11 @@
   are now differentiated at the time the solve read them.  A lagged dose that
   lands where `f()` is not smooth in time is now declined.
 
+- `method = "cvodesadj"` no longer takes a term of a dose that the solve did not
+  apply (a lagged dose that a reset cancels), and ends at a reset a modeled
+  `rate()` / `dur()` infusion that was running.  The columns after the reset
+  were wrong, without a message.
+
 - `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
   or `f()` forcing beyond the infusion's stop in the backward pass, which now
   ends a piece and restarts at each start and stop.  The sensitivities were less

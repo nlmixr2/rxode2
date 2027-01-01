@@ -20,8 +20,8 @@ rxTest({
     .d$WT <- round(1 + 0.2 * sin(.d$time), 3)
     .d
   }
-  .check <- function(model, ev, extra = NULL, states = "cent") {
-    .p <- c(tcl = -1.2, tF = -0.3, tlag = -0.5, tr = log(30), td = 0.4)[c("tcl", "tF", "tlag", extra)]
+  .check <- function(model, ev, extra = NULL, states = "cent", p = c("tcl", "tF", "tlag")) {
+    .p <- c(tcl = -1.2, tF = -0.3, tlag = -0.5, tr = log(30), td = 0.4)[c(p, extra)]
     .m <- rxode2(model)
     .y <- function(q) {
       as.matrix(rxSolve(
@@ -83,5 +83,20 @@ rxTest({
   test_that("cvodesadj: the f() of an infusion with a data rate is read at its data time", {
     .check(.mk(.ft, .lc), .ev(rate = 40))
     .check(.mk(.fw, .lc), .ev(rate = 40))
+  })
+
+  test_that("cvodesadj: no term of a dose that a reset cancels, and a reset ends a running infusion", {
+    .rst <- function(rate = 0) {
+      data.frame(
+        time = c(1, 1.2, 2, 3, 5, 6, 9),
+        evid = c(1, 3, 0, 0, 1, 0, 0),
+        amt = c(100, 0, 0, 0, 30, 0, 0),
+        rate = c(rate, 0, 0, 0, 0, 0, 0),
+        WT = 1
+      )
+    }
+    .check(.mk(.fc, .lc), .rst())
+    .check(.mk(.fc, "dur(cent) <- exp(td)"), .rst(-2)[, c("time", "evid", "amt", "rate")], "td", p = c("tcl", "tF"))
+    .check(.mk(.fc, "rate(cent) <- exp(tr)"), .rst(-1)[, c("time", "evid", "amt", "rate")], "tr", p = c("tcl", "tF"))
   })
 })
