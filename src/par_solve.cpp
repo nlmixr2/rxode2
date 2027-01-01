@@ -54,6 +54,7 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
+#include "rprintf.h"
 #include "ode_nonautonomous.h"
 #include "tte.h"
 #include "cross.h"
@@ -8903,13 +8904,9 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double hini, bool &jumped) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
-  // Restarted at a covariate jump: the step lsoda picks from the tolerances and
-  // the derivatives after the jump can be too large, and the errors add up over
-  // many jumps, so it is bounded by a small part of the last step: of the one
-  // before it was cut to end at the jump, as a step cut short says nothing about
-  // the error.  That part alone is no starting step: the last one belongs to the
-  // solution before the jump, and is huge when that was at a steady state.  Any
-  // other start takes the requested hini (0: lsoda picks)
+  // After a covariate jump lsoda picks its first step, but no more than a small
+  // part of the last one before it was cut to end there: the errors of its own
+  // pick add up over many jumps.  Any other start takes hini (0: lsoda picks)
   ctx->opt->h0 = hini;
   const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
   if (jumped && ctx->state == 1 && last > 0.0) {
@@ -8933,9 +8930,6 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
     lsoda(ctx, yp, t, tout);
   }
 }
-
-// DLSODA and DLSODE print nothing while set (they run on one thread)
-extern "C" int rxOdepackQuiet;
 
 // The stop time (tcrit, with itask 4) an lsoda-family solver integrates
 // toward record i with: the first record from i on that is not a plain
@@ -8993,14 +8987,13 @@ struct rxLsodaStop {
       }
       const double from = xp;
       const bool kept = *state != 1;
-      if (odepack) rxOdepackQuiet = kept;
+      if (odepack && kept) rxOdepackHold();
       solve(to, stop);
-      if (odepack) rxOdepackQuiet = 0;
-      // The model can switch on the clock at the record the solver stopped at, as
-      // (t > 100) at 100: the history ends there and has nothing of the switch, so
-      // a step from there is refused until it is too short for the switch to show,
-      // and the solver gives up before.  It restarts there
-      if (kept && (*state == -4 || *state == -5) && isSameTime(xp, from)) {
+      // Where the model also switches on time at the stop, the history has nothing
+      // of the switch and the first step can fail at every size tried: start anew
+      const bool again = kept && (*state == -4 || *state == -5) && isSameTime(xp, from);
+      if (odepack) rxOdepackRelease(!again);
+      if (again) {
         *state = 1;
         solve(to, stop);
       }
@@ -9961,6 +9954,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
                            t_dydt_lsoda_dum dydt_lsoda,
                            t_update_inis u_inis,
                            t_jdum_lsoda jdum){
+  rxOdepackRelease(0);  // an R error in d/dt() leaves go() with messages held
   double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;
@@ -10193,6 +10187,7 @@ extern "C" void par_lsoda(rx_solve *rx) {
 static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
                        int *neq, double *rwork, int lrw, int *iwork, int liw,
                        int mf) {
+  rxOdepackRelease(0);  // an R error in d/dt() leaves go() with messages held
   double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;

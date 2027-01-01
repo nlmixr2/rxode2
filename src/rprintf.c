@@ -6,15 +6,45 @@
 #ifdef __STANDALONE__
 #include <stdio.h>
 #define Rprintf printf
+#define rxOdepackPrintf printf
 
 void xerrwd_(int *ix, int *fatal) {
 #else
 #include <R.h>
 #include <Rinternals.h>
-/* no message of DLSODA or DLSODE is printed while set (par_solve.cpp) */
-int rxOdepackQuiet = 0;
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "rprintf.h"
+
+/* DLSODA and DLSODE run on one thread */
+static int rxOdepackHeld = 0;
+static char rxOdepackMsg[2048];
+
+void rxOdepackHold(void) {
+	rxOdepackHeld = 1;
+	rxOdepackMsg[0] = 0;
+}
+
+void rxOdepackRelease(int print) {
+	if (rxOdepackHeld && print && rxOdepackMsg[0]) Rprintf("%s", rxOdepackMsg);
+	rxOdepackHeld = 0;
+}
+
+void rxOdepackPrintf(const char *fmt, ...) {
+	char msg[512];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+	size_t n = strlen(rxOdepackMsg);
+	/* too much to hold: printed from here on */
+	if (rxOdepackHeld && n + strlen(msg) >= sizeof(rxOdepackMsg)) rxOdepackRelease(1);
+	if (rxOdepackHeld) strcpy(rxOdepackMsg + n, msg);
+	else Rprintf("%s", msg);
+}
+
 void F77_SUB(xerrwd)(int *ix, int *fatal) {
-	if (rxOdepackQuiet) return;
 #endif
 
 char err[47][180] = {
@@ -74,7 +104,7 @@ char err[47][180] = {
 	else if (*ix < 300) offset = -163;
 	else if (*ix < 400) offset = -258;
 
-	Rprintf("%s\n", err[*ix+offset]);
+	rxOdepackPrintf("%s\n", err[*ix+offset]);
 }
 
 
