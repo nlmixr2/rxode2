@@ -2835,6 +2835,18 @@ static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xou
 static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
                                      int whI, int wh0);
 
+static inline bool rxIsSsFlg(int wh0) {
+  return wh0 == EVID0_SS0 || wh0 == EVID0_SS || wh0 == EVID0_SS20 || wh0 == EVID0_SS2 ||
+    wh0 == EVID0_SS3 || wh0 == EVID0_SS30 || wh0 == EVID0_SSINF3 || wh0 == EVID0_SSINF;
+}
+
+// Whether the re-read of alag() at this record's time can still move it
+static inline bool rxLagStopMoves(rx_solving_options_ind *ind, int raw, int cmt, int wh0) {
+  return rxAlagCmtOf(cmt + 1) && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 &&
+    wh0 != EVID0_OFF && wh0 != EVID0_ONDOSE &&
+    lagRefreshDue(ind, raw, ind->timeThread[raw]);
+}
+
 // for rxLagStopFirst(): 2 a dose the re-read at this time can still move (3 when
 // it is a steady-state dose), -1 a reset or another steady-state dose, 1 another
 // dose given at its own time, 0 any other record.  No record passes -1 or 3
@@ -2844,15 +2856,38 @@ static inline int rxLagStopKind(rx_solving_options_ind *ind, int raw, int *cmt) 
   if (!isCmtDose(ev)) return 0;
   int wh, wh100, whI, wh0;
   getWh(ev, &wh, cmt, &wh100, &whI, &wh0);
-  const bool ss = wh0 == EVID0_SS0 || wh0 == EVID0_SS || wh0 == EVID0_SS20 || wh0 == EVID0_SS2 ||
-    wh0 == EVID0_SS3 || wh0 == EVID0_SS30 || wh0 == EVID0_SSINF3 || wh0 == EVID0_SSINF;
-  if (rxAlagCmtOf(*cmt + 1) && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 &&
-      wh0 != EVID0_OFF && wh0 != EVID0_ONDOSE &&
-      lagRefreshDue(ind, raw, ind->timeThread[raw])) {
-    return ss ? 3 : 2;
-  }
+  const bool ss = rxIsSsFlg(wh0);
+  if (rxLagStopMoves(ind, raw, *cmt, wh0)) return ss ? 3 : 2;
   if (ss) return -1;
   return isDoseTimedByOther(ind, raw, whI, wh0) ? 0 : 1;
+}
+
+// whether a dose into cmt can go from sorted position j to before the stop at
+// position stop: not past a movable dose into its own compartment
+static inline bool rxLagStopPasses(rx_solving_options_ind *ind, int stop, int j, int cmt) {
+  int cmt2;
+  for (int k = stop + 1; k < j; ++k) {
+    if (rxLagStopKind(ind, ind->ix[k], &cmt2) == 2 && cmt2 == cmt) return false;
+  }
+  return true;
+}
+
+// rxLagStopFirst() for the records ix[a..b-1] of one time
+static inline void rxLagStopTime(rx_solving_options_ind *ind, int a, int b) {
+  int *ix = ind->ix;
+  int stop = b - 1, first = a, cmt;
+  while (stop >= a && ind->evid[ix[stop]] != 8) --stop;
+  while (first < stop && rxLagStopKind(ind, ix[first], &cmt) < 2) ++first;
+  if (first >= stop) return;
+  std::rotate(ix + first, ix + stop, ix + stop + 1);
+  for (int j = first + 1; j <= stop; ++j) {
+    int kind = rxLagStopKind(ind, ix[j], &cmt);
+    if (kind == -1 || kind == 3) return;
+    if (kind == 1 && rxLagStopPasses(ind, first, j, cmt)) {
+      std::rotate(ix + first, ix + j, ix + j + 1);
+      ++first;
+    }
+  }
 }
 
 // An alag() that reads a state or the dose history is read again at the hidden
@@ -2862,30 +2897,10 @@ static inline int rxLagStopKind(rx_solving_options_ind *ind, int raw, int *cmt) 
 // other compartments given at that time, as it does after them, but none is
 // taken past a reset or a steady-state dose.
 static inline void rxLagStopFirst(rx_solving_options_ind *ind, int startI) {
-  int *ix = ind->ix;
   const double *time = ind->timeThread;
   for (int a = startI, b; a < ind->n_all_times; a = b) {
-    int stop = -1, cmt, cmt2;
-    for (b = a; b < ind->n_all_times && time[ix[b]] == time[ix[a]]; ++b) {
-      if (ind->evid[ix[b]] == 8) stop = b;
-    }
-    int first = a;
-    while (first < stop && rxLagStopKind(ind, ix[first], &cmt) < 2) ++first;
-    if (first >= stop) continue;
-    std::rotate(ix + first, ix + stop, ix + stop + 1);
-    for (int j = first + 1; j <= stop; ++j) {
-      int kind = rxLagStopKind(ind, ix[j], &cmt);
-      if (kind == -1 || kind == 3) break;
-      if (kind != 1) continue;
-      bool passes = true;
-      for (int k = first + 1; k < j; ++k) {
-        if (rxLagStopKind(ind, ix[k], &cmt2) == 2 && cmt2 == cmt) passes = false;
-      }
-      if (passes) {
-        std::rotate(ix + first, ix + j, ix + j + 1);
-        ++first;
-      }
-    }
+    for (b = a + 1; b < ind->n_all_times && time[ind->ix[b]] == time[ind->ix[a]]; ++b) {}
+    rxLagStopTime(ind, a, b);
   }
 }
 
