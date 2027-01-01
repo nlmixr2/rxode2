@@ -7,6 +7,12 @@
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
   adjoints within the dosing interval.  `nlmixr2est` noticed the difference and used the forward gradient.
 
+- `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
+  or `f()` forcing beyond the infusion's stop in the backward pass, which now
+  ends a piece and restarts at each start and stop.  The sensitivities were less
+  accurate than the tolerances asked for, by how much depending on the
+  solver's steps (#3274).
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
