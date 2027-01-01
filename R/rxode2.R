@@ -436,6 +436,8 @@ rxode2 <- # nolint
     ## compiled-DLL cache.  "fd" -> "" -> md5 unchanged.
     .rxState$eventSensCacheKey <- if (.eventSensActiveReq) .eventSensMode else ""
     on.exit(.rxState$eventSensCacheKey <- "", add = TRUE)
+    .rxState$eventSensFd <- identical(.eventSensMode, "fd")
+    on.exit(.rxState$eventSensFd <- FALSE, add = TRUE)
     ## Set BEFORE the parse: `.rxState$linCmtSens` is folded into the parsed md5, so
     ## assigning it afterwards hashed this build with the previous call's value.
     ## The default is the whole choice vector, which `match.arg()` resolves to
@@ -1036,9 +1038,10 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      # third order has no exact jump at a moving switch: keep the smoothed step
+      # third order has no exact jump at a moving switch: its derivative is 0
       # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
+      .rxSEstate$clockSmooth <- isTRUE(.rxState$eventSensFd)
       .s <- tryCatch(
         .rxLoadPrune(
           .ret,
@@ -1049,6 +1052,7 @@ rxGetModel <- function(
         ),
         finally = {
           .rxSEstate$mtimeSmooth <- FALSE
+          .rxSEstate$clockSmooth <- FALSE
         }
       )
       .s$..stateInfo <- .stateInfo
@@ -1074,7 +1078,13 @@ rxGetModel <- function(
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      .rxDoseClockSwitchCheck(.s, .s$..mv, unique(c(calcSens, calcSens2, calcSens3)))
+      .rxDoseClockSwitchCheck(
+        .s,
+        rxStateOde(.s),
+        unique(c(calcSens, calcSens2, calcSens3)),
+        second = !is.null(calcSens2),
+        served = is.null(calcSens3) && !isTRUE(.rxState$eventSensFd)
+      )
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
@@ -1876,7 +1886,7 @@ rxTrans.default <- function(
 #' computation: it also leaves the parsed model in the C parser's state, which
 #' the code generator reads.  A caller that needs that state (rather than the
 #' returned model variables) has to translate for real, so it calls this
-#' directly -- see the `force` argument of [.rxModelVarsCharacter()].
+#' directly -- see the `force` argument of \code{.rxModelVarsCharacter()}.
 #'
 #' @inheritParams rxTrans
 #' @return a named vector of translated model properties, or the model
@@ -2269,7 +2279,7 @@ rxLastCompile <- function(what = c("msg", "stderr", "stdout", "c")) {
 #' @param stderr Character vector (or single string) of the compiler's
 #'   standard error.
 #'
-#' @param errLines Compiler diagnostics from [.rxCompileErrLines()].
+#' @param errLines Compiler diagnostics from \code{.rxCompileErrLines()}.
 #'
 #' @return `TRUE` when the failure points at the user's compiler setup
 #'   (nothing was compiled, a tool was missing, a library was not found)
@@ -2456,7 +2466,7 @@ rxNumLoaded <- function() {
 #' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
 #' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
 #' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
-#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' the build directory, not here), when \code{.rxShlibSameAsR()} is `FALSE`, or with
 #' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
 #' user Makevars, as in `R CMD SHLIB`.
 #'

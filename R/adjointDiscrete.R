@@ -632,38 +632,15 @@
   if (length(.bad)) {
     .stop("an mtime()", .bad)
   }
-  .atDose <- function(e) {
-    .d <- symengine::expand(symengine::get_args(e)[[1L]] - symengine::get_args(e)[[2L]])
-    .c <- .rxTlCalls(.d)
-    if (length(.c) != 1L) {
-      return(FALSE)
-    }
-    .c <- .c[[1L]]
-    .t <- if (startsWith(as.character(.c), "ta")) 0 else symengine::S("t")
-    any(vapply(
-      list(.d - (.t - .c), .d + (.t - .c), .d - .c, .d + .c),
-      function(.x) paste(symengine::expand(.x)) == "0",
-      NA
-    ))
-  }
   .walk <- function(e) {
     if (is.numeric(e)) {
       return(invisible())
     }
     if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% c("rxGeq", "rxGt", "rxLeq", "rxLt")) {
       .fv <- .free(e)
-      .clock <- length(.rxTlCalls(e)) > 0L
       .bad <- intersect(.fv, .p)
-      if (length(.bad) && (.clock || any(c("t", "time") %in% .fv))) {
+      if (length(.bad) && any(c("t", "time") %in% .fv) && length(.rxTlCalls(e)) == 0L) {
         .stop(sprintf("a switch at a time ('%s')", rxFromSE(e)), .bad)
-      }
-      if (.clock && !is.null(.rxTlSensInfo(model, st, calcSens, list(e))) && !.atDose(e)) {
-        stop(
-          "the discrete adjoint does not support a switch at a fixed time after a dose ('",
-          rxFromSE(e),
-          "') together with an alag() that depends on a sensitivity parameter; use sensMethod=\"forward\"",
-          call. = FALSE
-        )
       }
     }
     for (.a in as.list(symengine::get_args(e))) {
@@ -674,6 +651,15 @@
   for (.s in st) {
     .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
     if (!is.null(.f)) .walk(.f)
+  }
+  .clock <- .rxClockMoving(model, st, calcSens)
+  if (length(.clock)) {
+    stop(
+      "the discrete adjoint does not support a switch at a fixed time after a dose ('",
+      .clock[1L],
+      "') that moves with a sensitivity parameter or a modeled alag(); use sensMethod=\"forward\"",
+      call. = FALSE
+    )
   }
   invisible(TRUE)
 }
@@ -1089,7 +1075,7 @@
   }
   # the time terms of a dose that a lag moves (.rxAdjointTimeRows()), right after the dlag block
   .timeLines <- if (.hasLagAdj && .np > 0L) {
-    .rxAdjointHistoryRate(.model, .st)
+    .rxAdjointHistoryRate(.model, .st, calcSens)
     .tm <- .rxAdjointTimeRows(
       .model,
       .st,
@@ -1617,7 +1603,8 @@
 #'
 #' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
 #' respect to its condition or of a second order is 0 almost everywhere, and the first derivative of `ifelse(C, v, B)`
-#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.
+#' with respect to a branch `v` (C and B free of substitution variables) is `ifelse(C, 1, 0)`.  The derivative of an
+#' estimated threshold is written whole.
 #' @param e a symengine node of type `Subs`
 #' @return `NULL` (not such a node: it is written whole), or a list: `lit` (the text, or its tail after
 #'   `ifelse(<cond>`), `fn`, and `cond` (the condition node, when `lit` is a tail)
@@ -1633,6 +1620,9 @@
     return(NULL)
   }
   .fn <- symengine::get_name(.f)
+  if (.fn %in% c(.rxSEstepFun, "ifelse") && .rxSeKeepStep(e, .a[[3L]])) {
+    return(NULL)
+  }
   if (.fn %in% .rxSEstepFun) {
     return(list(lit = "0", fn = .fn))
   }
@@ -1661,6 +1651,35 @@
     return(NULL)
   }
   list(lit = if (.w == 1L) ", 1, 0)" else ", 0, 1)", fn = .fn, cond = .fa[[1L]])
+}
+
+#' Does a symengine condition compare data with an estimated threshold (src/seThreshold.h)?
+#'
+#' Read off the graph, as the text of a guard can be long.
+#' @noRd
+.rxSeThreshold <- function(e) {
+  if (!identical(symengine::get_type(e), "FunctionSymbol")) {
+    return(FALSE)
+  }
+  .fn <- symengine::get_name(e)
+  .a <- symengine::get_args(e)
+  if (.fn %in% c("rxAnd", "rxOr", "rxNot")) {
+    return(any(vapply(seq_along(.a), function(.i) .rxSeThreshold(.a[[.i]]), NA)))
+  }
+  .fn %in% c("rxGeq", "rxLeq", "rxLt", "rxGt") && any(vapply(seq_along(.a), function(.i) .rxSeTheta(.a[[.i]]), NA))
+}
+
+#' Is a symengine expression one of population parameters alone?
+#' @noRd
+.rxSeTheta <- function(e) {
+  .s <- as.character(symengine::free_symbols(e))
+  length(.s) > 0L && all(startsWith(.s, "THETA_"))
+}
+
+#' Does the derivative of an estimated threshold stay (`.rxSEstepZero()`) in the `Subs()` node `e` with the value `val`?
+#' @noRd
+.rxSeKeepStep <- function(e, val) {
+  (.rxSeTheta(val) || .rxSeThreshold(val)) && !identical(.rxSEstepZero(as.character(e)), "0")
 }
 
 #' Write symengine expressions with their common sub-expressions shared
@@ -1743,7 +1762,8 @@
     return(any(vapply(
       symengine::get_args(.a),
       function(.x) {
-        identical(symengine::get_type(.x), "Integer") && identical(as.character(.x), "1")
+        # (1 as an integer, or as the double a model writes: log(1.0 + exp(x)))
+        symengine::get_type(.x) %in% c("Integer", "RealDouble") && isTRUE(as.numeric(as.character(.x)) == 1)
       },
       NA
     )))
@@ -1936,7 +1956,7 @@
 #' @param h2 second-order block (`.rxAdjointHvpText(tensor = TRUE)`): its expressions follow as
 #'   `rx__h2_<k>__`
 #' @param dose data frame `row`, `u`, `r`, `expr`: the nonzero entries of the dose / initial-condition blocks
-#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter `r - length(st)`), which join `h2`
+#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter \code{r - length(st)}), which join `h2`
 #' @return list: `text`, and per entry its 0-based `row` (i), `col` (j, or
 #'   `length(st) + p` for a parameter) and `val` (its `rx__jac_` state); `h2`: per second
 #'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`.
@@ -2014,7 +2034,7 @@
 #'
 #' Their `rx_expr_` definitions that no other line reads move in with them.
 #' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
-#' @param gate the `if (...) {` line
+#' @param gate the \code{if (...) \{} line
 #' @param gst the states of the on-request rows
 #' @return the lines; unchanged (every row on every call) when a line does not parse
 #' @noRd

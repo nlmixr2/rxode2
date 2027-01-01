@@ -5155,7 +5155,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   NumericVector fPars = NumericVector(pars.size()*nid, NA_REAL);
   // sorted create the vectors/list
-  if (needCmt || addCmt && !hasCmt) {
+  if (needCmt || (addCmt && !hasCmt)) {
     baseSize = 7;
   } else {
     baseSize = 6;
@@ -5299,7 +5299,6 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> covParPosTV;
   bool cmtFadd = false;
   int jj = idxOutput.size()-rmAmt;
-  int kk;
   List inDataFK(keepCol.size());
   List inDataFKL(keepCol.size());
   bool calcIcovKeepIdx = false;

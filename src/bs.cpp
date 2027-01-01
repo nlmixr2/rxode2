@@ -6,8 +6,8 @@
 
 // The time of the first record at or after position i that restarts the dense
 // stepper (any but a passed observation), else of the last record
-static inline double rxBsDenseEnd(rx_solving_options_ind *ind, int i) {
-  while (i + 1 < ind->n_all_times && rxPassObs(getEvid(ind, ind->ix[i]))) i++;
+static inline double rxBsDenseEnd(rx_solve *rx, rx_solving_options_ind *ind, int i, rxCovSteps &cov) {
+  while (i + 1 < ind->n_all_times && rxPassObs(rx, ind, i, cov)) i++;
   return ind->timeThread[ind->ix[i]];
 }
 
@@ -52,10 +52,11 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   sys.cap_t_ = true;
   double *yp;
   
+  rxCovSteps covSteps;
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
+    if (ind->mainSorted == 0) { covSteps.reset(); rxResortMainTimeline(ind, i); }
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -112,11 +113,11 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               sys.xout_ = xout;
               sys.sign_ = (dt > 0) ? 1 : -1;
               try {
-                  if (op->useDense && rxPassObs(getEvid(ind, ind->ix[i]))) {
+                  if (op->useDense && rxPassObs(rx, ind, i, covSteps)) {
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
                           stepper_initialized = true;
-                          denseEnd = rxBsDenseEnd(ind, i);
+                          denseEnd = rxBsDenseEnd(rx, ind, i, covSteps);
                       }
                       // a step runs on past this observation: the model is held
                       // at the end of the dense segment, not here

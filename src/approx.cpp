@@ -475,7 +475,7 @@ static inline double rxMidStepCovTime(double t, int is_locf, int i, rx_solving_o
 // none).  At an end of the step a locf, nocb or midpoint covariate is read at
 // the step's middle, the value it has inside the step, so both passes see the
 // same value.
-static thread_local double rxAdjStepT0 = 0.0, rxAdjStepT1 = 0.0;
+static thread_local double rxAdjStepT0 = 0.0, rxAdjStepT1 = 0.0, rxAdjStepTm = 0.0;
 extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
   if (prev != NULL) {
     prev[0] = rxAdjStepT0;
@@ -483,15 +483,23 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
   }
   rxAdjStepT0 = t0;
   rxAdjStepT1 = t1;
+  rxAdjStepTm = 0.5 * (t0 + t1);
+}
+// The same for the stretch [t0, t1] an lsoda-family solver steps in, where no
+// step covariate changes (rxLsodaStop): its ends read at tm, inside it
+void rxCovStretch(double t0, double t1, double tm) {
+  rxAdjStepT0 = t0;
+  rxAdjStepT1 = t1;
+  rxAdjStepTm = tm;
 }
 // An adjoint method reads the derivatives of f(), alag(), rate() and dur() at a dose's record from its Jacobian
 // companion, a right-hand side: the covariates are those of the record, as the solve reads the modifiers themselves
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
-  if (op->stiff < 200 || (is_locf != 1 && is_locf != 2 && is_locf != 3) || rxAdjStepT0 == rxAdjStepT1 ||
+  if ((is_locf != 1 && is_locf != 2 && is_locf != 3) || rxAdjStepT0 == rxAdjStepT1 ||
       !rxIsNA(ind->ssTime)) return t;
   if (isSameTimeOp(t, rxAdjStepT0) || isSameTimeOp(t, rxAdjStepT1)) {
-    return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
+    return rxAdjStepTm;
   }
   return t;
 }
@@ -1496,6 +1504,9 @@ static rxCovAt rxCovWhereSampled(const rxCovCall &c, int k, int is_locf, rxCovAt
   if (side != 0 && rxCovWhereSide(c, side, true, &at)) return at;
   at.addl = rxAddlNoValue(c.ind, c.op, at.of);
   at.naNo = rxNaNoValue(is_locf, c.ind, c.op);
+  // the lsoda family stops at the donor's times too: a step covariate at an end
+  // of such a stretch has the value inside it, as the subject's own has
+  if (c.op->stiff < 200) at.t = rxAdjStepCovTime(at.t, is_locf, c.ind, c.op);
   return added ? rxCovWhereAdded(c, k, is_locf, true, at) : at;
 }
 
@@ -1882,3 +1893,157 @@ extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int
 
 /* void doSort(rx_solving_options_ind *ind); */
 extern "C" void sortInd(rx_solving_options_ind *ind);
+
+extern "C" int rxParChangesSolve(int p);
+
+// Covariate k at time t of the sorted timeline, as a step there reads it
+static double rxCovInside(double t, int k, rx_solve *rx, rx_solving_options_ind *ind) {
+  int lo = 0, hi = ind->n_all_times - 1;
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    if (rxRecMatchTime(ind, mid) < t) lo = mid + 1; else hi = mid;
+  }
+  int is_locf = rxCovInterp(rx->op, k);
+  rxCovCall c = rxCovCallAt(t, rx, ind, lo, false);
+  c.given = -1;
+  return rxCovValue(rxCovWhere(c, k, is_locf), k, is_locf, rx->op);
+}
+
+// Whether covariate k changes course at times[j]: 2 when a step covariate has
+// another value after it, 1 when a linear or spline one is not one constant on
+// both sides
+// last: the interval j - 1's right-hand value (its index, value): the same
+// middle as this left-hand one, so it is not read again
+static int rxCovTurns(const std::vector<double> &times, size_t j, int k, rx_solve *rx,
+                       rx_solving_options_ind *ind, std::pair<size_t, double> &last) {
+  // (the first and last time too: the solve can go on past them, as to a lagged dose)
+  double dl = j > 0 ? times[j] - times[j - 1] : 1.0, dr = j + 1 < times.size() ? times[j + 1] - times[j] : 1.0;
+  const double left = j > 1 && last.first == j - 1 ? last.second : rxCovInside(times[j] - 0.5 * dl, k, rx, ind);
+  const double right = rxCovInside(times[j] + 0.5 * dr, k, rx, ind);
+  last = std::make_pair(j, right);
+  int is_locf = rxCovInterp(rx->op, k);
+  const bool step = is_locf != 0 && !rxIsSplineInterp(is_locf);
+  if (left != right && !(ISNAN(left) && ISNAN(right))) return step ? 2 : 1;
+  if (step) return 0;
+  return rxCovInside(times[j] - 0.25 * dl, k, rx, ind) != left ||
+    rxCovInside(times[j] + 0.25 * dr, k, rx, ind) != right;
+}
+
+// The data times of the subjects a resampled covariate is read from.  The
+// donors are drawn here in the order of _update_par_ptr()'s first call
+static void rxCovDonorTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<double> &times) {
+  rx_solving_options *op = rx->op;
+  if (!rx->sample) return;
+  for (int k = op->ncov; k--;) {
+    if (!op->par_cov[k] || rx->par_sample[op->par_cov[k] - 1] != 1) continue;
+    rx_solving_options_ind *of = rxCovSampleInd(ind, rx, k);
+    if (!rxParChangesSolve(op->par_cov[k] - 1)) continue;
+    // a push on the donor's thread moves its records (_rxPushGrowEvents())
+#pragma omp critical(rxIndRecords)
+    for (int i = 0; i < of->n_all_times_orig; ++i) {
+      const double t = rxDataTime(of, i);
+      if (R_FINITE(t)) times.push_back(t);
+    }
+  }
+}
+
+// The time covariate values of data record i are read on: its data time where a
+// lag moves doses but not their covariates, else the time the solve gave it
+static inline double rxCovRecTime(rx_solving_options_ind *ind, int i, bool dataTimes, const double *solved) {
+  if (dataTimes) return rxDataTime(ind, i);
+  if (solved != NULL) return solved[i];
+  return (ind->fns && ind->fns->gettime) ? ind->fns->gettime(i, ind) : getTime(i, ind);
+}
+
+// The times of the records that carry covariate values, in record order.  A
+// modeled rate()/dur() stop and a pushed record have no values of their own, so
+// what a re-sort does to them changes nothing.  has: those records, listed once;
+// false when none of them has moved since rec was filled
+static bool rxCovRecTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has,
+                          std::vector<double> &rec) {
+  const bool dataTimes = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
+  const double *solved = (ind->inLhs == 0 && ind->isIni == 0) ? ind->timeThread : NULL;
+  const bool first = has.empty();
+  if (first) {
+    for (int i = 0; i < ind->n_all_times_orig; ++i) {
+      if (!isEvidModeledRateStop(ind->evid[i]) && !isEvidModeledDurationStop(ind->evid[i])) has.push_back(i);
+    }
+    rxMemResize(covStop, rec, has.size());
+  }
+  size_t j = 0;
+  while (!first && j < has.size() && rxCovRecTime(ind, has[j], dataTimes, solved) == rec[j]) ++j;
+  if (!first && j == has.size()) return false;
+  for (; j < has.size(); ++j) rec[j] = rxCovRecTime(ind, has[j], dataTimes, solved);
+  return true;
+}
+
+// How the covariates of vary change course at times[j]: the strongest of
+// rxCovTurns()
+static inline int rxCovTurn(const std::vector<double> &times, size_t j, const std::vector<int> &vary,
+                            rx_solve *rx, rx_solving_options_ind *ind,
+                            std::vector<std::pair<size_t, double> > &last) {
+  int turn = 0;
+  for (size_t v = 0; v < vary.size() && turn < 2; ++v) {
+    turn = std::max(turn, rxCovTurns(times, j, vary[v], rx, ind, last[v]));
+  }
+  return turn;
+}
+
+// Whether a linear or spline covariate changes within (t0, t1).  The solver
+// keeps its step over a kink and reads the right-hand side at the step ends
+// only, which a ramp that starts there need not change: it stops in the middle
+// of that interval too (how = 0, nothing to restart)
+static inline bool rxCovRamps(double t0, double t1, const std::vector<int> &vary,
+                              rx_solve *rx, rx_solving_options_ind *ind) {
+  const double h = t1 - t0;
+  for (int k : vary) {
+    const int f = rxCovInterp(rx->op, k);
+    if (f != 0 && !rxIsSplineInterp(f)) continue;
+    const double v = rxCovInside(t0 + 0.5 * h, k, rx, ind);
+    if (rxCovInside(t0 + 0.25 * h, k, rx, ind) != v || rxCovInside(t0 + 0.75 * h, k, rx, ind) != v) return true;
+  }
+  return false;
+}
+
+// has, rec: rxCovRecTimes(), and where no record has moved the rest is kept;
+// times: the distinct times, with a resampled covariate's donor's; jumps:
+// those where a covariate the solve reads changes course, with how
+// (rxCovTurns()).  All empty when none varies.
+void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has, std::vector<double> &rec,
+                    std::vector<double> &times, std::vector<double> &jumps, std::vector<char> &how) {
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return;
+  std::vector<int> vary;
+  for (int k = 0; k < op->ncov; ++k) {
+    if (op->par_cov[k] && rxParChangesSolve(op->par_cov[k] - 1) && !rxCovSame(ind, op, rx, k)) {
+      vary.push_back(k);
+    }
+  }
+  if (vary.empty()) return;
+  RxSaveWh _saveWh(ind);
+  if (!rxCovRecTimes(rx, ind, has, rec)) return;
+  times.clear();
+  for (double t : rec) {
+    if (R_FINITE(t)) times.push_back(t);
+  }
+  rxCovDonorTimes(rx, ind, times);
+  std::sort(times.begin(), times.end());
+  times.erase(std::unique(times.begin(), times.end(),
+                          [](double a, double b) { return isSameTime(a, b); }), times.end());
+  jumps.clear();
+  how.clear();
+  const int flag = ind->_rxFlag;
+  ind->_rxFlag = 1; // read as inside a step (rxCovInStep())
+  std::vector<std::pair<size_t, double> > last(vary.size());
+  for (size_t j = 0; j < times.size(); ++j) {
+    const int turn = rxCovTurn(times, j, vary, rx, ind, last);
+    if (!turn) continue;
+    jumps.push_back(times[j]);
+    how.push_back((char)turn);
+    if (j + 1 < times.size() && rxCovRamps(times[j], times[j + 1], vary, rx, ind)) {
+      jumps.push_back(times[j] + 0.5 * (times[j + 1] - times[j]));
+      how.push_back(0);
+    }
+  }
+  ind->_rxFlag = flag;
+}
