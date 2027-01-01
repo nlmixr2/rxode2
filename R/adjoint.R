@@ -1021,7 +1021,11 @@ rxSolveAdjoint <- function(
       call. = FALSE
     )
   }
-  # f() and alag() act on every dose, rate() and dur() on a modeled start only
+  # f() and alag() act on every dose with an amount, rate() and dur() on a
+  # modeled start only
+  .w <- !(ev$amt[!is.na(ev$evid) & ev$evid >= 100] %in% c(0, NA))
+  .cmt <- .cmt[.w]
+  .whI <- .whI[.w]
   .nm <- unique(c(
     paste0("rx_f_", .cmt, "_"),
     paste0("rx_lag_", .cmt, "_"),

@@ -824,6 +824,7 @@ rxTest({
     }
     bad <- list(
       c("f(depot)=x", 101L, 101L),
+      c("f(center)=x", 201L, 201L),
       c("alag(depot)=x", 101L, 101L),
       c("rate(depot)=x", 90101L, 70101L),
       c("dur(depot)=x", 80101L, 60101L)
@@ -838,7 +839,13 @@ rxTest({
       expect_error(solve("f(depot)=x", c(101L, e), "ka"), "classic replace/multiply records")
     }
     # no term is left out: x is not a sensitivity parameter, belongs to a state
-    # with no classic dose, or is the rate()/dur() of a plain bolus
+    # with no classic dose, or is the rate()/dur() of a plain bolus; or the
+    # classic dose has no amount
+    zero <- lapply(c(101L, 1L), function(e) {
+      ev <- data.frame(TIME = c(0, 6), AMT = c(100, 0), EVID = c(1L, e))
+      rxode2::.rxAdjointSolveEvalC(rxode2::.rxAdjointSolveBuild(txt("f(depot)=x"), c("ka", "x"), ev), cP, c(2, 9))
+    })
+    expect_equal(zero[[1]], zero[[2]], tolerance = 1e-12)
     expect_equal(solve("f(depot)=x", 101L, c("ka", "cl")), solve("f(depot)=x", 1L, c("ka", "cl")), tolerance = 1e-12)
     expect_equal(solve("f(center)=x", 101L), solve("f(center)=x", 1L), tolerance = 1e-12)
     for (mod in c("rate(depot)=x", "dur(depot)=x")) {

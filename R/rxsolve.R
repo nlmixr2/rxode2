@@ -4279,8 +4279,8 @@ rxSolveCacheEnv$.order <- character()
 
 # The event table the adjoint steady-state refusals read, as a data.frame, or
 # NULL.  One given as params is swapped into events later, and all = TRUE keeps
-# the ss column an imported event table hides.  An ss on an observation is not a
-# dose, so it is cleared.
+# the ss column an imported event table hides.  The solve ignores an ss on a
+# record of evid 0, 2 or 3, so it is cleared.
 .rxAdjSsEvents <- function(params, events) {
   .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
   .ev <- tryCatch(
@@ -4289,8 +4289,7 @@ rxSolveCacheEnv$.order <- character()
   )
   .ss <- which(tolower(names(.ev)) == "ss")[1]
   if (!is.na(.ss)) {
-    .amt <- .rxEvCol(.ev, "amt", 0)
-    .ev[[.ss]][.rxEvCol(.ev, "evid", 1L) %in% 0 & .amt %in% c(0, NA)] <- 0
+    .ev[[.ss]][.rxEvCol(.ev, "evid", 1L) %in% c(0, 2, 3)] <- 0
   }
   .ev
 }

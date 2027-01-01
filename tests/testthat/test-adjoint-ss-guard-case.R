@@ -39,14 +39,21 @@ rxTest({
       rxSolveAdjointRk4(.txt, .inf, params = .p, calcSens = names(.p), method = "rk4s"),
       NA
     )
-    # an ss on an observation is no steady-state dose
+    # the solve ignores an ss on a record of evid 0, 2 or 3
     .obs <- .up
-    .obs$SS <- c(0, 1, 0, 0)
-    for (.e in list(.obs, as.et(.obs))) {
-      expect_error(
-        rxSolveAdjointRk4(.txt, .e, params = .p, calcSens = names(.p), method = "rk4s", minSS = 3, maxSS = 3),
-        NA
+    .obs$SS <- 0
+    .rk <- function(e) {
+      # (warns that an ss is ignored with evid 2 and 3)
+      suppressWarnings(
+        rxSolveAdjointRk4(.txt, e, params = .p, calcSens = names(.p), method = "rk4s", minSS = 3, maxSS = 3)
       )
+    }
+    for (.evid in c(0, 2, 3)) {
+      .obs$EVID[2] <- .evid
+      .ss <- .obs
+      .ss$SS[2] <- 1
+      expect_equal(.rk(.ss), .rk(.obs))
+      expect_equal(.rk(as.et(.ss)), .rk(.obs))
     }
   })
 
