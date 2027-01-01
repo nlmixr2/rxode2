@@ -13,8 +13,8 @@
 - `liblsoda`, `lsoda`, `bdf` and `liblsodaadj` solve a model that switches on
   time (`t > 100`) at a record where a `"linear"` or spline covariate turns
   (#3282).  They stop there and go on with the history from before it, which has
-  nothing of the switch, and stopped with `IDID=-4` when every size of the first
-  step failed.  They now restart there in that case.
+  nothing of the switch, and stopped with `IDID=-4` or `IDID=-5` when every size
+  of the first step failed.  They now restart there in that case.
 
 - A covariate that only a random draw of the output reads, as in the simulation
   of a categorical or count endpoint (`y ~ c(p)`), no longer stops and restarts

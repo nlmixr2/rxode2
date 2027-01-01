@@ -190,6 +190,30 @@ rxTest({
     }
   })
 
+  test_that("they are also accurate where only the second, displaced forward has to restart", {
+    # the steps of the solution get past the switch; those of the displaced one do not
+    m <- rxode2(
+      .rxAdjointExpand(
+        "d/dt(g) <- -kg * g\nf(g) <- tF\na(0) <- 0\nd/dt(a) <- (t > 100) * 500 + x - 2 * a",
+        c("kg", "tF")
+      )$text
+    )
+    times <- c(0, 100, 140, 180, 220)
+    d <- data.frame(time = c(0, times), evid = c(1, 0, 0, 0, 0, 0), cmt = "g", x = c(0, 0, 0, 1, 0.2, 0))
+    d$amt <- 100 * d$evid
+    s <- rxSolve(
+      m,
+      c(kg = 0.1, tF = 0),
+      d,
+      covsInterpolation = "linear",
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10,
+      returnType = "data.frame"
+    )
+    expect_lt(max(abs(s$rx__sens_g_BY_tF__ - 100 * exp(-0.1 * times))), 1e-8)
+  })
+
   test_that("a decay with a covariate that changes at every record keeps its values", {
     times <- c(seq(0, 24, by = 0.5), seq(28, 200, by = 4))
     d <- data.frame(time = times, evid = 0, x = 1 + times / 100)

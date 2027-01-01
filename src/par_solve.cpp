@@ -8968,8 +8968,8 @@ struct rxLsodaStop {
   }
 
   // Whether a solve from the stop at `from` ended at t without leaving it.  The
-  // solver's own time may be short of a stop it reports exactly, by 100 eps of
-  // its time and its last step, which is no longer than the solve so far
+  // solver cuts its last step to a stop about 4 eps of that step short, and a
+  // failure reports that time; 100 eps of the solve so far is well above it
   bool stuck(double from, double t) const {
     return fabs(t - from) <= 100.0 * DBL_EPSILON * (fabs(from) + fabs(from - cov.times.front()));
   }
