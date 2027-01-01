@@ -830,6 +830,13 @@
 # Canonical column order matching C++ etEmpty()
 .etColOrder <- c("id", "low", "time", "high", "cmt", "amt", "rate", "ii", "addl", "evid", "ss", "dur")
 
+# Whether every compartment name given is NA, a sentinel, or a number
+.etCmtNamesAreNumbers <- function(cmt) {
+  .isNA <- is.na(cmt)
+  .isSentinel <- !.isNA & (cmt == "(default)" | cmt == "(obs)")
+  all(.isNA | .isSentinel | suppressWarnings(!is.na(as.integer(cmt))))
+}
+
 #' Convert character cmt column to integer for C++ solver
 #'
 #' The C++ etTran code handles integer cmt as direct compartment indices,
@@ -847,13 +854,6 @@
 #' @return df with cmt column possibly converted to integer
 #'
 #' @noRd
-# Whether every compartment name given is NA, a sentinel, or a number
-.etCmtNamesAreNumbers <- function(cmt) {
-  .isNA <- is.na(cmt)
-  .isSentinel <- !.isNA & (cmt == "(default)" | cmt == "(obs)")
-  all(.isNA | .isSentinel | suppressWarnings(!is.na(as.integer(cmt))))
-}
-
 .etFixCmtForSolve <- function(df) {
   .cmt <- df[["cmt"]]
   if (is.null(.cmt) || !is.character(.cmt)) {
