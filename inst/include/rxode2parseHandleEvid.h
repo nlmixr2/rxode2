@@ -2497,11 +2497,13 @@ typedef struct {
   int ns, np, np2, n3, flag, c0, c1;
 } _esEv3Tr;
 
-struct _esEv3Side {
+// tagged: the default member initializers make it non-C-compatible, and clang
+// warns when a typedef is all that names such a type
+typedef struct _esEv3Side {
   // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
   double *E0 = nullptr, *X2 = nullptr, *X3 = nullptr, *Xa = nullptr;
   double sg = -1.0; // where _esEv3SideT() reads: -1 before the event, 1 after
-};
+} _esEv3Side;
 
 static inline int _esEv3On(void) {
   return _esOn() && _rxEsNParam3 > 0 && _rxEsNParam2 > 0 && _rxEsNParam > 0 &&
