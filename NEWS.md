@@ -7,6 +7,14 @@
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
   adjoints within the dosing interval.  `nlmixr2est` noticed the difference and used the forward gradient.
 
+- `method = "cvodesadj"` now gives the terms of a dose that `alag()` moves as
+  `liblsodaadj` does.  The columns of the parameters were wrong, without a
+  message, when `f()` read `t` or a covariate (the amount landed moves with the
+  lag), when `alag()` read a covariate (its derivative is now taken where the
+  solve read it), and for the `f()`, `rate()` and `dur()` of an infusion, which
+  are now differentiated at the time the solve read them.  A lagged dose that
+  lands where `f()` is not smooth in time is now declined.
+
 - `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
   or `f()` forcing beyond the infusion's stop in the backward pass, which now
   ends a piece and restarts at each start and stop.  The sensitivities were less

@@ -1,0 +1,87 @@
+# cvodesadj: the terms of a dose that alag() moves, against central differences of the solve
+rxTest({
+  .ft <- "f(cent) <- exp(tF)*(1+0.05*t)"
+  .fw <- "f(cent) <- exp(tF*WT)"
+  .fc <- "f(cent) <- exp(tF)"
+  .lc <- "alag(cent) <- exp(tlag)"
+  .lw <- "alag(cent) <- exp(tlag)*WT"
+  .mk <- function(...) paste(c("d/dt(cent) <- -exp(tcl)*cent", ...), collapse = "\n")
+  .ev <- function(amt = 100, evid = 1, rate = 0, dur = NULL) {
+    .d <- data.frame(
+      time = c(0, 1, 2, 3, 4.5, 6, 9),
+      evid = c(1, evid, 0, 0, 0, 0, 0),
+      amt = c(40, amt, 0, 0, 0, 0, 0),
+      rate = c(0, rate, 0, 0, 0, 0, 0)
+    )
+    if (!is.null(dur)) {
+      .d$dur <- c(0, dur, 0, 0, 0, 0, 0)
+      .d$rate <- NULL
+    }
+    .d$WT <- round(1 + 0.2 * sin(.d$time), 3)
+    .d
+  }
+  .check <- function(model, ev, extra = NULL, states = "cent") {
+    .p <- c(tcl = -1.2, tF = -0.3, tlag = -0.5, tr = log(30), td = 0.4)[c("tcl", "tF", "tlag", extra)]
+    .m <- rxode2(model)
+    .y <- function(q) {
+      as.matrix(rxSolve(
+        .m,
+        q,
+        ev,
+        method = "dop853",
+        atol = 1e-13,
+        rtol = 1e-13,
+        covsInterpolation = "linear",
+        returnType = "data.frame"
+      )[, states, drop = FALSE])
+    }
+    .a <- as.data.frame(rxSolveAdjointRk4(
+      model,
+      ev,
+      params = .p,
+      calcSens = names(.p),
+      method = "cvodesadj",
+      atol = 1e-12,
+      rtol = 1e-12,
+      maxsteps = 500000L,
+      covsInterpolation = "linear"
+    ))
+    for (.n in names(.p)) {
+      .g <- function(d) {
+        .q <- .p
+        .q[.n] <- .q[.n] + d
+        .y(.q)
+      }
+      .h <- 1e-4
+      .fd <- (8 * (.g(.h) - .g(-.h)) - (.g(2 * .h) - .g(-2 * .h))) / (12 * .h)
+      .got <- as.matrix(.a[, paste0("rx__sens_", states, "_BY_", .n, "__"), drop = FALSE])
+      expect_equal(unname(.got), unname(.fd), tolerance = 1e-6, info = .n)
+    }
+  }
+
+  test_that("cvodesadj: an f() that reads t moves with the time alag() lands a dose at", {
+    .m <- .mk(.ft, .lc)
+    .check(.m, .ev())
+    .check(.m, .ev(evid = 5))
+    .check(.m, .ev(amt = 0.7, evid = 6))
+    .check(.m, .ev(dur = 2))
+    .check(.mk(.ft, .lc, "rate(cent) <- exp(tr)"), .ev(rate = -1), "tr")
+    .check(.mk(.ft, .lc, "dur(cent) <- exp(td)"), .ev(rate = -2), "td")
+  })
+
+  test_that("cvodesadj: alag() is differentiated where the solve read it (a covariate)", {
+    .m <- .mk(.fc, .lw)
+    .check(.m, .ev())
+    .check(.m, .ev(evid = 5))
+    .check(.m, .ev(amt = 0.7, evid = 6))
+    .check(.m, .ev(rate = 40))
+    .check(.m, .ev(dur = 2))
+    .check(.mk(.fc, .lw, "rate(cent) <- exp(tr)"), .ev(rate = -1), "tr")
+    .check(.mk(.fc, .lw, "d/dt(eff) <- delay(cent, 1.3) - eff"), .ev(), states = c("cent", "eff"))
+  })
+
+  test_that("cvodesadj: the f() of an infusion with a data rate is read at its data time", {
+    .check(.mk(.ft, .lc), .ev(rate = 40))
+    .check(.mk(.fw, .lc), .ev(rate = 40))
+  })
+})
