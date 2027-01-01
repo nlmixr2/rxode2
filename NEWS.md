@@ -56,6 +56,12 @@
 
 ## Internal
 
+- `rxSolve()` no longer hashes a whole character `cmt` column when one of its
+  first 2048 records names a compartment.
+
+- `rxMemoryEstimate()` summarizes a data set's observations and doses from its
+  id and `evid` columns rather than copying every column into a data.table.
+
 - `convertId_()` finds a repeated integer id with a hash rather than a
   red-black tree, so finding a data set's distinct ids costs one hash lookup
   per record.  The levels still follow the order the ids appear in.  The other
