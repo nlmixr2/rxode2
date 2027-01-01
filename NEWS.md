@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
+  (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
+  steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
+  adjoints within the dosing interval.  `nlmixr2est` noticed the difference and used the forward gradient.
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
