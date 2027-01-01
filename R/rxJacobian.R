@@ -929,20 +929,6 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(calls = .ret, ns = .ns, params = params)
 }
 
-# Does a right-hand side read dosenum()/podo()/dose() while a dose time moves
-# with a calcSens parameter?
-.rxMovedDoseReads <- function(model, state, params) {
-  .f <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
-  any(grepl("(^|[^A-Za-z0-9_.])(dosenum|podo0?|dose0?)\\(", vapply(.f, function(.e) paste(.e), ""))) &&
-    ## (the tlast() of some compartment then moves too)
-    !is.null(.rxTlSensInfo(
-      model,
-      state,
-      params,
-      lapply(.rxSEres(state), function(.s) symengine::Function("tlast")(symengine::Symbol(.s)))
-    ))
-}
-
 # d(expr)/d(call) for a tlast()/tfirst() call
 .rxTlD <- function(expr, call) {
   .z <- symengine::Symbol("rx_tlZ_")
@@ -962,6 +948,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
     2L * (tl$ns + 1L) * .np + c$k * .np * np2 + p * np2 + q
   }
   symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
+}
+
+# Does a right-hand side read dosenum()/podo()/dose() while a dose time moves
+# with a calcSens parameter?
+.rxMovedDoseReads <- function(model, state, params) {
+  .f <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  any(grepl("(^|[^A-Za-z0-9_.])(dosenum|podo0?|dose0?)\\(", vapply(.f, function(.e) paste(.e), ""))) &&
+    ## (the tlast() of some compartment then moves too)
+    !is.null(.rxTlSensInfo(
+      model,
+      state,
+      params,
+      lapply(.rxSEres(state), function(.s) symengine::Function("tlast")(symengine::Symbol(.s)))
+    ))
 }
 
 # Add the moving dose time to the sensitivity right-hand sides `.se` (rows of

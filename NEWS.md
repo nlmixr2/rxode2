@@ -1,19 +1,5 @@
 # rxode2 (development version)
 
-## Sensitivity models
-
-- `calcSens` no longer reads `podo0()` without a compartment as the last
-  compartment's `podo0()`, which changed the prediction (#3131).
-- A line assigning `m` before `mtime(m) <- expr` no longer follows it in a
-  generated model and moves the model time.
-- `rxOptExpr()` writes `if`/`else` and `while` as blocks (before, `rxode2()` could
-  not read the result, #3133) and reads models with `mtime()`.
-- `rxSolveAdjoint()` differentiates through a variable that `lag()` reads; before,
-  the derivative was 0 or half without a message, or the call failed (#3223).
-- Third-order sensitivities of a right-hand side using `dosenum()`, `podo()` or
-  `dose()` with an estimated `alag()` stop with a message instead of returning
-  wrong numbers (#3225).
-
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
@@ -32,6 +18,20 @@
   are deprecated and warn once per session when called directly (calls from nlmixr2est stay silent,
   so a released nlmixr2est fit does not warn).  nlmixr2est builds its own omega parameter map; the released
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
+
+## Sensitivity models
+
+- `calcSens` no longer reads `podo0()` without a compartment as the last
+  compartment's `podo0()`, which changed the prediction (#3131).
+- A line assigning `m` before `mtime(m) <- expr` no longer follows it in a
+  generated model and moves the model time.
+- `rxOptExpr()` writes `if`/`else` and `while` as blocks (before, `rxode2()` could
+  not read the result, #3133) and reads models with `mtime()`.
+- `rxSolveAdjoint()` differentiates through a variable that `lag()` reads; before,
+  the derivative was 0 or half without a message, or the call failed (#3223).
+- Third-order sensitivities of a right-hand side using `dosenum()`, `podo()` or
+  `dose()` with an estimated `alag()` stop with a message instead of returning
+  wrong numbers (#3225).
 
 ## Internal
 
