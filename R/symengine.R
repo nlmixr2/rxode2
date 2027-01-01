@@ -1921,7 +1921,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   .da <- .deps(.ta)
   .db <- .deps(.tb)
-  if (!record && (grepl(.timeFun, .ta) || grepl(.timeFun, .tb))) {
+  # (eventSens = "fd" has no jump at the switch: the comparison keeps the smoothed step)
+  if (!record && !isTRUE(.rxSEstate$clockSmooth) && (grepl(.timeFun, .ta) || grepl(.timeFun, .tb))) {
     .clk <- .rxToSEDoseClock(.ta, .tb, envir)
     if (!is.null(.clk)) {
       return(.clk)

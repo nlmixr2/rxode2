@@ -605,8 +605,8 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsLagCov,
    "forward sensitivities of an estimated alag() are not supported with addlKeepsCov = TRUE and a linear, spline "
    "or pchip interpolated covariate that changes within the subject; use locf, nocb or midpoint, or "
-   "addlKeepsCov = FALSE; an adjoint method also stops where the right-hand side steps with a lagged dose's covariates "
-   "(use sensMethod=\"forward\")"},
+   "addlKeepsCov = FALSE; an adjoint method (use sensMethod=\"forward\") and third-order sensitivities also stop where "
+   "the right-hand side steps with a lagged dose's covariates"},
   {rxExtErrEsReread,
    "a modeled rate() or dur() changes while its infusion runs: forward sensitivities do not support this for "
    "a steady-state dose, a compartment of linCmt() or, with nonmem = TRUE, where another infusion stops; "

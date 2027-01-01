@@ -143,10 +143,10 @@ static inline double *lagStateRead(rx_solving_options_ind *ind, double *y) {
 static inline bool lagStateRoom(rx_solving_options_ind *ind, int neq) {
   if (ind->lagYN < ind->lagYCap) return true;
   int cap = 2 * ind->lagYCap + 8;
-  int *r = (int*) rxMemRealloc(indOwnAlloc, ind->lagYRaw, (size_t)cap * sizeof(int));
+  int *r = (int*) rxMemRealloc(lagState, ind->lagYRaw, (size_t)cap * sizeof(int));
   if (r == NULL) return false;
   ind->lagYRaw = r;
-  double *b = (double*) rxMemRealloc(indOwnAlloc, ind->lagY, (size_t)cap * neq * sizeof(double));
+  double *b = (double*) rxMemRealloc(lagState, ind->lagY, (size_t)cap * neq * sizeof(double));
   if (b == NULL) return false;
   ind->lagY = b;
   ind->lagYCap = cap;
@@ -169,11 +169,12 @@ static inline void lagStateKeep(rx_solving_options_ind *ind, int raw, int from, 
     ind->lagYN++;
   }
   double *to = ind->lagY + j * neq;
+  const int n = rxEffNeq(ind, op);   // (a peer model's state is shorter)
   if (from >= 0) y = lagStateOf(ind, from);   // (looked up here: the list may have moved)
   if (y == NULL) {
     to[0] = R_NaN;
   } else if (to != y) {
-    std::copy(y, y + neq, to);
+    std::copy(y, y + n, to);
   }
 }
 

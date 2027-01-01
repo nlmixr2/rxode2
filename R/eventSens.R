@@ -2127,9 +2127,9 @@
 #' Does an f() read the arrival so that the history its alag() reads is missing?
 #'
 #' The shift d of an f() row does not carry the history an alag() reads.  A
-#' tad()/tafd() of that f() alone reads the dose's own time, which does not
-#' change it, so it is left to move with nothing; `t`, or a tad()/tafd() beside
-#' a tlast()/tfirst(), has no such rule and stops.
+#' tad() of the dose itself is 0 there, so it is left to move with nothing; `t`,
+#' another dose's tad(), tafd(), or a tad() beside a tlast()/tfirst(), has no
+#' such rule and stops.
 #'
 #' @param sym symbolic f() expression.
 #' @param follow,model the symbolic model and its follower.
@@ -2142,15 +2142,17 @@
     return(FALSE)
   }
   .calls <- names(.rxTlCalls(sym))
-  .tad <- grepl("^(tad|tafd)0?\\(", .calls)
-  if ("t" %in% .rxEventSensFreeSyms(sym) || (any(.tad) && !all(.tad))) {
+  .arrive <- grepl("^(tad|tafd)0?\\(", .calls)
+  .own <- vapply(.calls, .rxEventSensOwnTlast, NA, nm = nm, funs = c("tad", "tad0"))
+  if ("t" %in% .rxEventSensFreeSyms(sym) || any(.arrive & !.own) || (any(.own) && !all(.own))) {
     stop(
       "event sensitivities are not supported for an alag() that reads the dose history together with an f() of ",
-      "the same compartment that reads t, or tad()/tafd() beside tlast()/tfirst(); use eventSens = \"fd\"",
+      "the same compartment that reads t, tafd(), the tad() of another compartment, or tad() beside ",
+      "tlast()/tfirst(); use eventSens = \"fd\"",
       call. = FALSE
     )
   }
-  any(.tad)
+  any(.own)
 }
 
 #' alag() text of each compartment whose f() reads the time, the dose history
@@ -2332,8 +2334,8 @@
   .symOf <- function(symName, nm, kind, slots = TRUE) {
     .sym <- .follow(get(symName, envir = .model))
     if (kind != "f") {
-      ## (third order, `slots` = FALSE: only an alag() is refused there; rate()/dur() carry no dose-time term)
-      return(list(sym = .sym, tz = if (slots || kind == "lag") .tlZ(.sym, kind)))
+      ## (an alag() that reads a moving dose time is refused at third order, `slots` = FALSE)
+      return(list(sym = .sym, tz = .tlZ(.sym, kind)))
     }
     .lagHist <- .rxEventSensFLagHist(.sym, .follow, .model, nm, names(.fLag))
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
@@ -2767,7 +2769,7 @@
   .ret$mt <- .rxEventSensMtime(obj, map, .model, function(sym, p, q = NULL) {
     .tlD(sym, .rxEventSensTlZ(.model, sym, .states, .params), "lag", p, q)
   })
-  if (is.null(.ret$mt)) .ret else .rxEventSensMtimeInline(.ret, .model)
+  .rxEventSensMtimeInline(.ret, .model)
 }
 
 #' C order of a model's mtime() variables
@@ -2866,7 +2868,8 @@
     ) {
       .r <- .rxClockRoot(.a[[1L]] - .a[[2L]])
       if (is.null(.r) || .delay || any(.rxEventSensFreeSyms(.r$g) %in% c("t", .st))) {
-        if (.rxClockMoves(model, states, params, e)) .refused[[as.character(e)]] <<- e
+        .e <- .rxClockThaw(model, e)
+        if (.rxClockMoves(model, states, params, .e)) .refused[[as.character(.e)]] <<- .e
       } else if (paste(.r$g) != "0") {
         .root[[as.character(.r$root)]] <<- .r$root
       }
@@ -2984,7 +2987,10 @@
     )
   }
   .clk <- if (length(.mv$indLin) == 0L) .rxClockSwitches(model, .states, .params, length(.q2) > 0L)$root
-  .clk <- .clk[vapply(.clk, function(.r) any(vapply(.params, function(.p) tlD(.r, .p) != "0", NA)), NA)]
+  .mv1 <- vapply(.clk, function(.r) any(vapply(.params, function(.p) tlD(.r, .p) != "0", NA)), NA)
+  ## the switches on the dose clock that do not move have no event, but may fall on one that does
+  .clkFix <- .clk[!.mv1]
+  .clk <- .clk[.mv1]
   for (.r in .clk) {
     .k <- nrow(.val)
     if (is.null(.k)) {
@@ -3064,7 +3070,13 @@
     par = .flag(.used),
     mtPar = .flag(.mtUsed),
     npar = length(.mv$params),
-    fix = .rxEventSensFixedSwitch(model, .states, .vars, vapply(.clk, function(.r) rxFromSE(.r), ""))
+    fix = .rxEventSensFixedSwitch(
+      model,
+      .states,
+      .vars,
+      vapply(.clk, function(.r) rxFromSE(.r), ""),
+      vapply(.clkFix, function(.r) rxFromSE(.r), "")
+    )
   )
 }
 
@@ -3083,9 +3095,10 @@
 #' @param states state names
 #' @param mtVars mtime() variable names
 #' @param clock switch times on the dose clock that have their own event
+#' @param clockFix switch times on the dose clock that do not move
 #' @return data frame `(expr)` of switch-time expressions, `NULL` when none
 #' @noRd
-.rxEventSensFixedSwitch <- function(model, states, mtVars, clock = character(0)) {
+.rxEventSensFixedSwitch <- function(model, states, mtVars, clock = character(0), clockFix = character(0)) {
   .cmp <- c("rxGeq", "rxGt", "rxLeq", "rxLt")
   .time <- c("t", "time", "rx_time_pk")
   .skip <- c(.time, .rxSEres(states))
@@ -3140,14 +3153,11 @@
     .walk(.e)
   }
   .out <- unique(.out)
-  if (length(.out) == 0L) {
-    return(NULL)
-  }
   .se <- function(.x) {
     .s <- .rxSEparse(.x)
     rxFromSE(.s)
   }
-  .out <- setdiff(vapply(.out, .se, character(1), USE.NAMES = FALSE), clock)
+  .out <- setdiff(c(vapply(.out, .se, character(1), USE.NAMES = FALSE), clockFix), clock)
   if (length(.out) > 0L) data.frame(expr = .out, stringsAsFactors = FALSE)
 }
 
@@ -3229,10 +3239,26 @@
 .rxClockMoving <- function(model, states, params, second = FALSE, served = FALSE) {
   .sw <- .rxClockSwitches(model, states, params, second)
   .e <- c(.sw$refused, if (!served) Filter(function(.r) .rxClockMoves(model, states, params, .r), .sw$root))
-  unique(vapply(.e, function(.x) rxFromSE(.x), ""))
+  unique(vapply(
+    .e,
+    function(.x) {
+      .x <- .rxClockThaw(model, .x)
+      rxFromSE(.x)
+    },
+    ""
+  ))
+}
+
+## `e` with the thresholds held in an internal variable (.rxToSEThreshold()) written out
+.rxClockThaw <- function(model, e) {
+  for (.i in which(model$..tswOrd %in% .rxEventSensFreeSyms(e))) {
+    e <- symengine::subs(e, symengine::Symbol(model$..tswOrd[.i]), model$..tswVal[[.i]])
+  }
+  e
 }
 
 .rxClockMoves <- function(model, states, params, e) {
+  e <- .rxClockThaw(model, e)
   any(.rxEventSensFreeSyms(e) %in% .rxSEres(params)) || !is.null(.rxTlSensInfo(model, states, params, list(e)))
 }
 
@@ -3733,11 +3759,11 @@
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
       ## rxEsLag() also evaluates these rows (for the alag() ones): a dose-time slot
-      ## read by f() must not count as alag() reading the history
+      ## read by f(), rate() or dur() must not count as alag() reading the history
       gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$f3, 0L), fixed = TRUE),
       .lines3(info$derivs$lag3, 1L),
-      .lines3(info$derivs$rate3, 2L),
-      .lines3(info$derivs$dur3, 3L),
+      gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$rate3, 2L), fixed = TRUE),
+      gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$dur3, 3L), fixed = TRUE),
       .trail3
     ),
     fq = .linesQ(info$derivs$fq, "_dFQSave"),

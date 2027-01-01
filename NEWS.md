@@ -1291,8 +1291,11 @@
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
 - Event sensitivities of an `alag()` that reads a state have their jump (the columns were 0), with
   `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
-  linear, spline or pchip covariate that changes there now stop with a message), and a `rate()`, `dur()` or `f()`
-  reading `tlast0()` beside a modeled `alag()` carries the earlier doses' lag.
+  linear, spline or pchip covariate that changes there now stop with a message, and so do third-order
+  sensitivities), and a `rate()`, `dur()` or `f()` reading `tlast0()` beside a modeled `alag()` carries the
+  earlier doses' lag.  An `f()` reading `tafd()` beside an `alag()` that reads the dose history now stops with
+  a message (its derivative missed the lag).
+  Second-order sensitivities to an `alag()` read a covariate that steps at the dose as the equations do.
   An adjoint method stops for an `f()` reading `tlast0()` / `tfirst0()` beside an estimated `alag()` (it
   returned `NaN`).
 - Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,

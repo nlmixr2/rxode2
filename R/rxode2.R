@@ -436,6 +436,8 @@ rxode2 <- # nolint
     ## compiled-DLL cache.  "fd" -> "" -> md5 unchanged.
     .rxState$eventSensCacheKey <- if (.eventSensActiveReq) .eventSensMode else ""
     on.exit(.rxState$eventSensCacheKey <- "", add = TRUE)
+    .rxState$eventSensFd <- identical(.eventSensMode, "fd")
+    on.exit(.rxState$eventSensFd <- FALSE, add = TRUE)
     ## Set BEFORE the parse: `.rxState$linCmtSens` is folded into the parsed md5, so
     ## assigning it afterwards hashed this build with the previous call's value.
     ## The default is the whole choice vector, which `match.arg()` resolves to
@@ -1039,6 +1041,7 @@ rxGetModel <- function(
       # third order has no exact jump at a moving switch: keep the smoothed step
       # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
+      .rxSEstate$clockSmooth <- isTRUE(.rxState$eventSensFd)
       .s <- tryCatch(
         .rxLoadPrune(
           .ret,
@@ -1049,6 +1052,7 @@ rxGetModel <- function(
         ),
         finally = {
           .rxSEstate$mtimeSmooth <- FALSE
+          .rxSEstate$clockSmooth <- FALSE
         }
       )
       .s$..stateInfo <- .stateInfo
@@ -1079,7 +1083,7 @@ rxGetModel <- function(
         rxStateOde(.s),
         unique(c(calcSens, calcSens2, calcSens3)),
         second = !is.null(calcSens2),
-        served = is.null(calcSens3)
+        served = is.null(calcSens3) && !isTRUE(.rxState$eventSensFd)
       )
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
