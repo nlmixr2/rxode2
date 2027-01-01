@@ -445,11 +445,14 @@ struct cvLagRows {
   rx_solve *rx; rx_solving_options_ind *ind;
   int nBase, np;
   std::vector<int> of;        // the record's rows start at v[of] (-1: none)
-  std::vector<double> ft;
+  std::vector<double> ft, A;
   rxAdjVec v;
   const char *why = NULL;     // why there is no df()/dt
   cvLagRows(rx_solve *rx_, rx_solving_options_ind *ind_, int nBase_, int np_) :
-    rx(rx_), ind(ind_), nBase(nBase_), np(np_), of(ind_->n_all_times, -1), ft(ind_->n_all_times, 0.0) {}
+    rx(rx_), ind(ind_), nBase(nBase_), np(np_) {
+    rxMemAssign(adjointSweep, of, ind->n_all_times, -1);
+    rxMemAssign(adjointSweep, ft, ind->n_all_times, 0.0);
+  }
   // the record at sorted position pos, of event ev, applied at t (state after it: y)
   void dose(int pos, int ev, double t, double *y) {
     if (rx->op->adjDlagOff < 0 || !isDose(ev)) return;
@@ -458,7 +461,7 @@ struct cvLagRows {
     if (c < 0 || c >= nBase || wh0 == EVID0_OFF) c = rk4sInfusionEventCmt(ev, nBase);
     if (c < 0 || c >= nBase) return;
     const int raw = ind->ix[pos];
-    std::vector<double> A(rxEffNeq(ind, rx->op), 0.0);
+    rxMemAssign(adjointSweep, A, rxEffNeq(ind, rx->op), 0.0);
     std::copy(y, y + nBase, A.begin());
     const double *l = lsLagBlock(rx->op, ind, pos, A.data()) + (size_t)c * np;
     of[raw] = (int)v.size();

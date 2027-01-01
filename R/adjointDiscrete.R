@@ -3635,7 +3635,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       .con <- as.matrix(.con)
       storage.mode(.con) <- "double"
       if (ncol(.con) != length(.nObs)) {
-        stop("'pairs$contract' has ", ncol(.con), " columns for ", length(.nObs), " subjects", call. = FALSE)
+        .nm <- if (is.null(pairs)) "jac$comb" else "pairs$contract"
+        stop("'", .nm, "' has ", ncol(.con), " columns for ", length(.nObs), " subjects", call. = FALSE)
       }
     }
     .Call(`_rxode2_rxAdjBlkSet`, .blk, .con, PACKAGE = "rxode2")
