@@ -3,7 +3,8 @@
 ## Bug fixes
 
 - `method = "cvodesadj"` and `"abs"` now refuse a model with eta tangent states (`rx_as_*`) and an eta in
-  `alag()`, `f()`, `rate()` or `dur()`: they have no jump for those tangents and returned wrong gradients.
+  `alag()`, `f()`, `rate()` or `dur()`: they have no jump for those tangents and returned wrong gradients (an eta only in `rate()` / `dur()`: only for a
+  subject with a modeled infusion).
 
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
   (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
