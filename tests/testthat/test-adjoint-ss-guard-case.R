@@ -33,6 +33,21 @@ rxTest({
       "adjoint sensitivities do not yet support this steady-state (ss) case",
       fixed = TRUE
     )
+    # and with one it is solved
+    .inf$II <- c(12, 0, 0, 0)
+    expect_error(
+      rxSolveAdjointRk4(.txt, .inf, params = .p, calcSens = names(.p), method = "rk4s"),
+      NA
+    )
+    # an ss on an observation is no steady-state dose
+    .obs <- .up
+    .obs$SS <- c(0, 1, 0, 0)
+    for (.e in list(.obs, as.et(.obs))) {
+      expect_error(
+        rxSolveAdjointRk4(.txt, .e, params = .p, calcSens = names(.p), method = "rk4s", minSS = 3, maxSS = 3),
+        NA
+      )
+    }
   })
 
   test_that("the adjoint ss guard sees the ss column an imported event table hides", {

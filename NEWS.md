@@ -6471,8 +6471,9 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
   skipped the refusal of a reset (`EVID` 3 or 4).  `.rxAdjointGradPop()`
   likewise reads `id`, `time` and `dv` in any case; an upper-case table, or one
   without an id column, gave an all-zero gradient.
-  Classic records (`evid >= 100`) are refused when `f()`, `alag()`, `rate()`
-  or `dur()` depends on a sensitivity parameter; that term was zero.
+  Classic records (`evid >= 100`) are refused when they replace or multiply, or
+  when their `f()`, `alag()`, `rate()` or `dur()` depends on a sensitivity
+  parameter; those terms were left out.
 
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`

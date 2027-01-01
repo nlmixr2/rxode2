@@ -815,22 +815,35 @@ rxTest({
     expect_error(rxode2::.rxAdjointGradBuild(paste0(mText, "\ncp=center/v"), c("ka", "cl"), "cp", up), msg)
   })
 
-  test_that("the builders refuse classic records only when a dosing modifier needs its dual", {
-    cEv <- data.frame(TIME = c(0, 6), AMT = c(100, 50), EVID = 101L)
+  test_that("the builders refuse only the classic records whose terms they leave out", {
+    cEv <- function(evid) data.frame(TIME = c(0, 6), AMT = c(100, 50), EVID = evid)
     cP <- c(ka = 1.1, cl = 3, v = 20, x = 0.3)
-    msg <- "does not support classic event records"
-    for (mod in c("f(depot)=x", "alag(depot)=x", "rate(depot)=x", "dur(depot)=x")) {
-      txt <- paste0(mText, "\n", mod, "\ncp=center/v")
-      expect_error(rxode2::.rxAdjointSolveBuild(txt, c("ka", "x"), cEv), msg)
-      expect_error(rxode2::.rxAdjointGradBuild(txt, c("ka", "x"), "cp", rxode2::as.et(cEv)), msg)
+    txt <- function(mod) paste0(mText, "\n", mod, "\ncp=center/v")
+    solve <- function(mod, evid, cs = c("ka", "x")) {
+      rxode2::.rxAdjointSolveEvalC(rxode2::.rxAdjointSolveBuild(txt(mod), cs, cEv(evid)), cP, c(2, 9))
     }
-    # x is not a sensitivity parameter: as the same doses with evid = 1
-    txt <- paste0(mText, "\nf(depot)=x\ncp=center/v")
-    s <- lapply(c(101L, 1L), function(e) {
-      cEv$EVID <- e
-      rxode2::.rxAdjointSolveEvalC(rxode2::.rxAdjointSolveBuild(txt, c("ka", "cl"), cEv), cP, c(2, 9))
-    })
-    expect_equal(s[[1]], s[[2]], tolerance = 1e-12)
+    bad <- list(
+      c("f(depot)=x", 101L, 101L),
+      c("alag(depot)=x", 101L, 101L),
+      c("rate(depot)=x", 90101L, 70101L),
+      c("dur(depot)=x", 80101L, 60101L)
+    )
+    for (b in bad) {
+      ev <- cEv(as.integer(b[2:3]))
+      msg <- "does not support classic event records"
+      expect_error(rxode2::.rxAdjointSolveBuild(txt(b[1]), c("ka", "x"), ev), msg)
+      expect_error(rxode2::.rxAdjointGradBuild(txt(b[1]), c("ka", "x"), "cp", rxode2::as.et(ev)), msg)
+    }
+    for (e in c(40101L, 50101L)) {
+      expect_error(solve("f(depot)=x", c(101L, e), "ka"), "classic replace/multiply records")
+    }
+    # no term is left out: x is not a sensitivity parameter, belongs to a state
+    # with no classic dose, or is the rate()/dur() of a plain bolus
+    expect_equal(solve("f(depot)=x", 101L, c("ka", "cl")), solve("f(depot)=x", 1L, c("ka", "cl")), tolerance = 1e-12)
+    expect_equal(solve("f(center)=x", 101L), solve("f(center)=x", 1L), tolerance = 1e-12)
+    for (mod in c("rate(depot)=x", "dur(depot)=x")) {
+      expect_equal(solve(mod, 101L), suppressWarnings(solve(mod, 1L)), tolerance = 1e-12)
+    }
   })
 
   test_that("adjoint builders send a numeric or missing dose cmt to its state in the f()/alag() duals", {
