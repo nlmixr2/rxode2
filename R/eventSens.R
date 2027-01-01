@@ -4045,9 +4045,9 @@ rxEventSensDeactivate <- function() {
         .rxSensLooksPruned(.mv)
     ) {
       stop(
-        "the model's pruned sensitivities were built without the modeled ",
-        "alag()/f()/rate()/dur()/mtime() it has now; rebuild the sensitivities from the ",
-        "edited model, or build them with prune = FALSE",
+        "the model's pruned sensitivities have no fingerprint ('rx__sensEvFp__'), so they cannot be ",
+        "checked against its modeled alag()/f()/rate()/dur()/mtime(); rebuild the sensitivities ",
+        "from the model, or build them with prune = FALSE",
         call. = FALSE
       )
     }

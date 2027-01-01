@@ -427,8 +427,9 @@
   fingerprint (`rx__sensEvFp__`) of the modeled dose quantities, `mtime()` values and
   the parameters moving them, and compiling a model whose text no longer matches it (edited
   after pruning) stops with an error instead of reading pruned states as 0 (#2479).  So
-  does a pruned model without a fingerprint (built earlier) once it has a modeled dose
-  quantity or `mtime()`.
+  does a model whose states show that it was pruned but that has no fingerprint (built
+  earlier), once it has a modeled dose quantity or `mtime()`; the contracted `rx_sg_*` /
+  `rx_as_*` copies of a seeded sweep model do not count as pruned.
   The fingerprint also covers the `d/dt()` right-hand sides, initial conditions and dose
   quantity expressions the sensitivities were built from, so a hand edit to one of them
   that keeps its parameters is refused too instead of solving stale sensitivities (#2512).

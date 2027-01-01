@@ -578,6 +578,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .nm <- paste0("rx_", .s, "_ini_0__")
     .ini <- get0(.nm, envir = model, inherits = FALSE)
     if (inherits(.ini, "Basic")) {
+      ## as the model text has it, for the fingerprint (.rxSensSrcExprs())
+      .asText <- paste0("..iniAsText_", .s)
+      if (!exists(.asText, envir = model, inherits = FALSE)) {
+        assign(.asText, .ini, envir = model)
+      }
       .early <- if (asWritten) .rxSensIniEarly(.norm, .pos, .s, .expr) else character(0)
       for (.p in setdiff(.set, .early)) {
         .ini <- .put(.ini, .p, get(paste0("rx_", .p, "_ini_0__"), envir = model))
@@ -807,11 +812,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # "name=value" (.rxSensExprValue()): the modeled dose quantities / mtime() values
 # `ex` and the d/dt() and initial condition of each ODE state of `model` that is
 # not a sensitivity (a fully pruned state keeps no sensitivity, so its source is
-# not one of the states the layout's map lists).
+# not one of the states the layout's map lists).  An initial condition is read as
+# the text has it, before .rxSensIniSubs() puts in those it reads.
 .rxSensSrcExprs <- function(ex, model) {
   .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
   .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
-  .src <- c(ex, stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm))
+  .from <- c(paste0("rx__d_dt_", .state, "__"), paste0("..iniAsText_", .state))
+  .from <- ifelse(vapply(.from, exists, logical(1), envir = model, inherits = FALSE), .from, .nm)
+  .src <- c(ex, stats::setNames(lapply(.from, get0, envir = model, inherits = FALSE), .nm))
   .src <- .src[!vapply(.src, is.null, logical(1))]
   paste0(
     names(.src),
