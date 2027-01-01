@@ -654,7 +654,7 @@ rxSolveAdjoint <- function(
   .evalFn <- if (useC) .rxAdjointGradEvalC else .rxAdjointGradEval
   ## id, time and dv in any column case; every other column is a covariate
   .covCols <- names(data)[!(tolower(names(data)) %in% c("id", "time", "dv"))]
-  .idv <- .rxEvCol(data, "id")
+  .idv <- .rxEvCol(data, "id", 1L) # no id column is one subject
   .tv <- .rxEvCol(data, "time")
   .dvv <- .rxEvCol(data, "dv")
   .ids <- unique(.idv)

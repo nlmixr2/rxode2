@@ -828,7 +828,9 @@ rxTest({
     nOut <- c(2, 5, 9, 12)
     nObs <- c(2, 3, 2.5, 1.5)
     tabs <- list(nNamed, nNum, nNoCmt, nEtNum)
-    g <- lapply(tabs, function(e) rxode2::.rxAdjointGradEvalC(rxode2::.rxAdjointGradBuild(nText, nCS, "cp", e), nP, nOut, nObs))
+    g <- lapply(tabs, function(e) {
+      rxode2::.rxAdjointGradEvalC(rxode2::.rxAdjointGradBuild(nText, nCS, "cp", e), nP, nOut, nObs)
+    })
     s <- lapply(tabs, function(e) rxode2::.rxAdjointSolveEvalC(rxode2::.rxAdjointSolveBuild(nText, nCS, e), nP, nOut))
     for (i in 2:4) {
       expect_equal(g[[i]], g[[1]], tolerance = 1e-12, label = paste("gradient", i))
@@ -850,5 +852,9 @@ rxTest({
     gUp <- rxode2::.rxAdjointGradPop(pText, pP, pEv, pCS, "cp", up)
     expect_true(all(gLow != 0))
     expect_equal(gUp, gLow, tolerance = 1e-12)
+    # data without an id column is one subject
+    g1 <- rxode2::.rxAdjointGradPop(pText, pP, pEv, pCS, "cp", low[1:3, ])
+    expect_true(all(g1 != 0))
+    expect_equal(rxode2::.rxAdjointGradPop(pText, pP, pEv, pCS, "cp", low[1:3, -1]), g1, tolerance = 1e-12)
   })
 })

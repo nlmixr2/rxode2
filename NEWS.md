@@ -6468,8 +6468,8 @@ mod |> ini(prior(eta.cl, eta.v) ~ invWishart(4))
   (`NA` sensitivities and a wrong gradient), and upper-case columns also
   dropped its doses from the `f()`, `alag()`, `rate()` and `dur()` duals and
   skipped the refusal of a reset (`EVID` 3 or 4).  `.rxAdjointGradPop()`
-  likewise reads `id`, `time` and `dv` in any case; an upper-case table gave
-  an all-zero gradient.
+  likewise reads `id`, `time` and `dv` in any case; an upper-case table, or one
+  without an id column, gave an all-zero gradient.
 
 - A model reading only some `linCmtB()` sensitivity directions (a FOCEi inner
   model with fewer etas than `linCmt()` parameters) solved every row as `NA`
