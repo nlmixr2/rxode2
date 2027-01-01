@@ -98,5 +98,9 @@ rxTest({
     .check(.mk(.fc, .lc), .rst())
     .check(.mk(.fc, "dur(cent) <- exp(td)"), .rst(-2)[, c("time", "evid", "amt", "rate")], "td", p = c("tcl", "tF"))
     .check(.mk(.fc, "rate(cent) <- exp(tr)"), .rst(-1)[, c("time", "evid", "amt", "rate")], "tr", p = c("tcl", "tF"))
+    # an observation inside the window that the reset cuts
+    .in <- data.frame(time = c(1, 1.5, 2, 3, 6), evid = c(1, 0, 3, 0, 0), amt = c(100, 0, 0, 0, 0),
+                      rate = c(-2, 0, 0, 0, 0))
+    .check(.mk(.fc, "dur(cent) <- exp(td)"), .in, "td", p = c("tcl", "tF"))
   })
 })

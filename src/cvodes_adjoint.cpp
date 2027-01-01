@@ -120,38 +120,46 @@ struct cvFwdUser {   // forward RHS user data
 // raw rate over a fixed-dur window, the raw amount at a fixed-rate off boundary.
 // offSeq/offY: the off record's seq and evY slot.  blk: offset of the window's
 // dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
+// cut: a reset ended it, at a time that does not move with the parameters.
+// fOn: a fixed window's F at its dose.
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
-                 double fOn = 1.0;      // fOn: a fixed window's F at its dose
-                 bool cut = false; };   // a reset ended it: it has no stop to reverse
+                 bool cut = false; double fOn = 1.0; };
 
-// a reset at t ends the windows that are open, whether or not their stop record is still applied
-static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
-  for (cvInfus &F : infus) {
-    if (F.tOff != R_PosInf) continue;
-    F.tOff = t; F.cut = true;
+// Index of the open window into cmt that a stop with start key `key` closes (see
+// rk4sInfusionStartKey()): the window with that key, else the most recent open
+// one of the same kind, or -1 (also when a reset already ended the keyed one).
+static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bool fixed, bool isDur, int key) {
+  int last = -1;
+  for (size_t w = infus.size(); w-- > 0;) {
+    const cvInfus &F = infus[w];
+    if (F.cut && key >= 0 && F.key == key && F.fixed == fixed && F.cmt == cmt) return -1;
+    if (F.fixed != fixed || F.cmt != cmt || F.tOff != R_PosInf || (fixed && F.isDur != isDur)) continue;
+    if (key >= 0 && F.key == key) return (int)w;
+    if (last < 0) last = (int)w;
   }
+  return last;
 }
+
+// A reset at t cancels the running infusions: their open windows end there.
+static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
+  for (size_t w = 0; w < infus.size(); ++w)
+    if (infus[w].tOff == R_PosInf) { infus[w].tOff = t; infus[w].cut = true; }
+}
+
+// The factor of dF/dtheta in the rate of a dur() or fixed-dur window: its rate over F.
+static inline double cvInfusRateF(const cvInfus &F) {
+  if (F.fixed) return F.dfW;
+  if (F.cut) return F.amt != 0.0 ? F.R * F.amtRaw / F.amt : 0.0;   // tOff is not its own end
+  return F.amtRaw / (F.tOff - F.tOn);
+}
+
 // a dose record the solve did not apply (cancelled, e.g. by a reset before its lagged time): log holds what it applied
 static inline bool cvDoseCancelled(int ev, const rxAdjLog &log, size_t nHit) {
   if (!isDose(ev) || ev == 3 || log.hits.size() != nHit) return false;
   int wh, c, wh100, whI, wh0;
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
   return wh0 != EVID0_OFF;
-}
-
-// Index of the open window into cmt that a stop with start key `key` closes (see
-// rk4sInfusionStartKey()): the window with that key, else the most recent open
-// one of the same kind, or -1.
-static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bool fixed, bool isDur, int key) {
-  int last = -1;
-  for (size_t w = infus.size(); w-- > 0;) {
-    const cvInfus &F = infus[w];
-    if (F.fixed != fixed || F.cmt != cmt || F.tOff != R_PosInf || (fixed && F.isDur != isDur)) continue;
-    if (key >= 0 && F.key == key) return (int)w;
-    if (last < 0) last = (int)w;
-  }
-  return last;
 }
 
 struct cvBwdUser {   // backward RHS user data
@@ -242,7 +250,7 @@ static void cvB_infusForcing(cvBwdUser *u, N_Vector B, N_Vector Bd) {
     }
     // a dur() or fixed-dur rate also moves with a modeled F
     if (u->dfOff >= 0 && F.isDur && F.tOff < R_PosInf && F.tOff > F.tOn) {
-      double dfm = F.fixed ? F.dfW : F.amtRaw / (F.tOff - F.tOn);
+      double dfm = cvInfusRateF(F);
       for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -dfm * blk[np + p] * lc;
     }
   }
