@@ -2261,6 +2261,28 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
   }
 }
 
+// tieOrder="data": ties keep the order made here (reSortMainTimeline()), so the
+// doses an alag() moves go behind the hidden stop (evid 8) of their time, where
+// one that reads a state or the dose history is read again
+static void etTransLagStopFirst(std::vector<int> &idxOutput, const std::vector<int> &id,
+                                const std::vector<double> &time, const std::vector<int> &evid,
+                                const IntegerVector &curAlag) {
+  auto keeps = [&](int r) {
+    if (!isCmtDose(evid[r])) return true;
+    int wh, wCmt, wh100, whI, wh0;
+    getWh(evid[r], &wh, &wCmt, &wh100, &whI, &wh0);
+    return std::find(curAlag.begin(), curAlag.end(), wCmt + 1) == curAlag.end();
+  };
+  size_t first = 0; // of the records of this subject and time
+  for (size_t k = 0; k < idxOutput.size(); ++k) {
+    const int r = idxOutput[k];
+    if (id[r] != id[idxOutput[first]] || time[r] != time[idxOutput[first]]) first = k;
+    if (evid[r] == 8) {
+      std::stable_partition(idxOutput.begin() + first, idxOutput.begin() + k + 1, keeps);
+    }
+  }
+}
+
 // Which record stands for an input row first, see etTransNotDataRows(); the
 // evid 9 record of a table that is translated again never does (3)
 static inline int etTransRowRank(int evid) {
@@ -5067,6 +5089,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     IntegerVector ivEvid = wrap(sortKey);
     etTransPairModeledRateDur(idxOutput, id, time, evid, ivEvid, idLvl);
   }
+  if (stateLag && dataTieOrder) etTransLagStopFirst(idxOutput, id, time, evid, curAlag);
   if (hasIcov) {
     ordI = order1(inIdCov);
     ordI = ordI-1;

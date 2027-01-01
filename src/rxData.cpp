@@ -7892,13 +7892,12 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
   _globals.galagCmt = R_Calloc(neq, int);
   _globals.galagCmtN = neq;
   // etTrans() only rewrites a steady-state dose to its unlagged form under
-  // ssAtDoseTime, so an all-zero table is the right answer when it is off
-  if (!ssAtDoseTime) return;
+  // ssAtDoseTime: 2 marks a lagged compartment whose pushed doses are not
   if (mv.size() <= RxMv_alag) return;
   IntegerVector alag = mv[RxMv_alag];
   for (int i = 0; i < alag.size(); ++i) {
     int c = alag[i];
-    if (c >= 1 && c <= neq) _globals.galagCmt[c - 1] = 1;
+    if (c >= 1 && c <= neq) _globals.galagCmt[c - 1] = ssAtDoseTime ? 1 : 2;
   }
 }
 

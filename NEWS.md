@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- An `alag()` that reads a state or the dose history and is 0 when the records
+  are first sorted (`alag(center) = 0.02*depot`, `0.4*tad0(depot)`) is no longer
+  ignored: it is read again at the time of its dose, as a non-zero one is
+  (#3271).
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`

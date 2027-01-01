@@ -2797,6 +2797,29 @@ static inline void snapModeledStops(rx_solving_options_ind *ind, int startI) {
   }
 }
 
+// 1 (the dose's time is rewritten under ssAtDoseTime) or 2 for a compartment with
+// a modeled alag(), else 0; see rxLoadAlagCmt()
+static inline int rxAlagCmtOf(int cmt) {
+  int c = (cmt < 0) ? -cmt : cmt;
+  return (_globals.galagCmt != NULL && c >= 1 && c <= _globals.galagCmtN)
+    ? _globals.galagCmt[c - 1] : 0;
+}
+
+// An alag() that reads a state or the dose history is read again at the hidden
+// stop (evid 8) at its dose's data time, which therefore comes before that dose:
+// one that is 0 at first leaves the dose at its data time.  Tie order around that
+// stop: resets, the doses no alag() moves and mtime(), the stop, the doses an
+// alag() moves, the other records.
+static inline int rxLagStopRank(int ev) {
+  if (ev == 3) return 0;
+  if (ev == 8) return 2;
+  if (ev < 10) return 4;
+  if (ev < 100) return 1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+  return rxAlagCmtOf(cmt + 1) ? 3 : 1;
+}
+
 // Re-sorts ind->ix[startI..n_all_times-1] using ind->timeThread for times.
 // timeThread must be current for all raw indices at positions >= startI.
 static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
@@ -2814,10 +2837,15 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
          });
     return;
   }
+  const bool lagStops = (rx_global.needSort & needSortAlagState) != 0;
   SORT(ind->ix + startI, ind->ix + ind->n_all_times,
-       [time, evid](int a, int b) -> bool {
+       [time, evid, lagStops](int a, int b) -> bool {
          double ta = time[a], tb = time[b];
          if (ta != tb) return ta < tb;
+         if (lagStops) {
+           int ra = rxLagStopRank(evid[a]), rb = rxLagStopRank(evid[b]);
+           if (ra != rb) return ra < rb;
+         }
          // Match etTrans() ordering: higher evid (doses) sort before lower evid (obs)
          // etTran() negates evid so that larger evid values become more negative;
          // sort first
@@ -3130,9 +3158,7 @@ static inline double _rxPushDoseTime(double _doseTime, double _curTime,
 // table reads, so a pushed steady-state dose expands identically
 // (rxode2#1349).  A compartment outside the table reads as "no alag".
 static inline int _rxPushHasAlag(int _cmt) {
-  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
-  return (_globals.galagCmt != NULL && _alagCmt >= 1 && _alagCmt <= _globals.galagCmtN)
-    ? _globals.galagCmt[_alagCmt - 1] : 0;
+  return rxAlagCmtOf(_cmt) == 1;
 }
 
 // Whether a steady-state dose (ss given) would be a plain dose (flg0 regular)
