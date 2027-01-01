@@ -126,6 +126,11 @@ struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
                  bool cut = false; double fOn = 1.0; };
 
+// whether F is the window into cmt, of that kind, that start key `key` opened
+static inline bool cvInfusKeyed(const cvInfus &F, int cmt, bool fixed, int key) {
+  return key >= 0 && F.key == key && F.fixed == fixed && F.cmt == cmt;
+}
+
 // Index of the open window into cmt that a stop with start key `key` closes (see
 // rk4sInfusionStartKey()): the window with that key, else the most recent open
 // one of the same kind, or -1 (also when a reset already ended the keyed one).
@@ -133,7 +138,7 @@ static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bo
   int last = -1;
   for (size_t w = infus.size(); w-- > 0;) {
     const cvInfus &F = infus[w];
-    if (F.cut && key >= 0 && F.key == key && F.fixed == fixed && F.cmt == cmt) return -1;
+    if (F.cut && cvInfusKeyed(F, cmt, fixed, key)) return -1;
     if (F.fixed != fixed || F.cmt != cmt || F.tOff != R_PosInf || (fixed && F.isDur != isDur)) continue;
     if (key >= 0 && F.key == key) return (int)w;
     if (last < 0) last = (int)w;
