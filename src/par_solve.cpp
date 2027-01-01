@@ -3596,7 +3596,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     if (!ISNA(newTime) && newTime < rawTime) {
       if (rawTime - newTime > sqrt(DBL_EPSILON) * max2(1.0, fabs(rawTime))) {
         op->badSolve = 1;
-        op->naTime = rxErrNegLag + 10 * cmt;
+        op->naTime = rxErrNaTimeNegLag + 10 * cmt;
       }
       newTime = rawTime;
     }

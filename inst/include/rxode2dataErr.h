@@ -77,6 +77,6 @@
 // during infusion amt
 #define rxErrNaTimeAmtI  4
 #define rxErrNaTimeAmt   5
-#define rxErrNegLag      6 // a state-dependent alag() negative at its dose
+#define rxErrNaTimeNegLag      6 // a state-dependent alag() negative at its dose
 
 #endif // RXODE2DATAERR_H

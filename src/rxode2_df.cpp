@@ -707,7 +707,7 @@ extern "C" SEXP rxDfKeepCols(SEXP vals) {
 }
 
 static inline void rxDfStopNegLag(int errNo, const char *state) {
-  if (errNo != rxErrNegLag) return;
+  if (errNo != rxErrNaTimeNegLag) return;
   (Rf_errorcall)(R_NilValue,
                  _("'alag(%s)' is negative at its dose's time; "
                    "a lag read from the state there cannot move the dose earlier"), state);
