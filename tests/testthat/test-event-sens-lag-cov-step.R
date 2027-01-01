@@ -64,8 +64,31 @@ rxTest({
     expect_equal(.s$s1, c(0, 0, -2), tolerance = 1e-6)
   })
 
+  test_that("a dose that replaces or multiplies a state at the arrival of a covariate step", {
+    skip_on_cran()
+    .h <- 1e-4
+    for (.evid in c(1, 5, 6)) {
+      .e <- data.frame(time = c(0, 0, 0, 3), evid = c(0, 1, .evid, 0), amt = c(0, 1, 4, 0), wt = c(1, 2, 2, 2))
+      .e$cmt <- c("a", "a", "b", "a")
+      .f <- function(p) .slv("alag(a) = p\nalag(b) = p\nd/dt(a) = 0\nd/dt(b) = wt", p, .e, st = "b")
+      expect_equal(.f(1)$s1[2], (.f(1 + .h)$a[2] - .f(1 - .h)$a[2]) / (2 * .h), tolerance = 1e-6, info = .evid)
+    }
+  })
+
+  test_that("a covariate step that the equations do not read, beside a switch at a fixed time", {
+    skip_on_cran()
+    .e <- data.frame(time = c(0, 1, 100010), evid = c(0, 1, 0), amt = c(0, 1, 0), wt = c(0, 1, 1), cmt = "a")
+    .txt <- "alag(a) = 99998 + p\nd/dt(a) = 0\nd/dt(b) = (1 - (t > 99999.9)*(t < 100000.1))*wt"
+    .s <- .slv(.txt, 1, .e, st = "b")
+    expect_equal(c(.s$s1[2], .s$s2[2]), c(0, 0))
+  })
+
   test_that("what the covariate step does not support fails the solve", {
     skip_on_cran()
+    # the covariate is read while another state is in a window that it has not reached at the dose
+    .e <- data.frame(time = c(0, 0, 3), evid = c(0, 1, 0), amt = c(0, 1, 0), wt = c(1, 1, 0), cmt = "b")
+    .txt <- "alag(b) = p\nd/dt(a) = 1\nd/dt(b) = ((a > 1.8)*(a < 2.2))*wt"
+    expect_error(suppressWarnings(.slv(.txt, 1, .e, "linear", st = "b")), "could not solve")
     # the slope after the dose matters, but not at a = 2
     .ev$wt <- c(0, 0, 2)
     expect_error(
