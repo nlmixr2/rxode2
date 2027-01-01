@@ -2,6 +2,14 @@
 
 ## Bug fixes
 
+- The event sensitivities of a model solved in a pool sized by another model
+  (`nlmixr2est` solves several models in one) size and read their tables by that
+  model's own number of parameters, not the pool's.  With `alag()` and a
+  covariate in a `d/dt()` equation a model with more parameters than the pool
+  wrote past the end of a buffer (a crash in `malloc()`); one with another
+  number of parameters silently dropped the covariate's slope from the
+  second-order sensitivities.  The same holds for a moving `mtime()`.
+
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
   the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`

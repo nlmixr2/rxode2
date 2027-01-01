@@ -1890,6 +1890,30 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
   return R_NilValue;
 }
 
+// A compiled model's own parameter count, which it registers as <prefix>npars.  A model compiled before it did keeps
+// the pool's count.
+struct rxEsNParReq {
+  const char *lib;
+  char nm[300];
+  int npar;
+};
+static SEXP rxEsNParGet(void *data) {
+  rxEsNParReq *q = (rxEsNParReq *) data;
+  q->npar = ((int (*)(void)) R_GetCCallable(q->lib, q->nm))();
+  return R_NilValue;
+}
+static SEXP rxEsNParOld(SEXP err, void *data) {
+  return R_NilValue;
+}
+static int rxEsModelNPar(const char *lib, const char *prefix) {
+  rxEsNParReq q;
+  q.lib = lib;
+  snprintf(q.nm, 300, "%snpars", prefix);
+  q.npar = rx_global.npars;
+  R_tryCatchError(rxEsNParGet, &q, rxEsNParOld, NULL);
+  return q.npar;
+}
+
 // C-callable (R_RegisterCCallable) for downstream packages (e.g. nlmixr2est's
 // FOCEi) that solve a sensitivity model directly through ind_solve() without
 // going through R's rxSolve()/.rxSetEventSensDims().  Points rxode2's event
@@ -1931,6 +1955,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   _rxEsNState = nState;
   _rxEsNParam = nParam;
   _rxEsNParam2 = nParam2;
+  _rxEsNPar = rxEsModelNPar(lib, prefix);
   // the pruned jump layout registered for this model, if any
   rxEsPrEntry *e = _rxEsPrFind(prefix);
   _rxEsPrInstall(e);
@@ -1977,7 +2002,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when rxEsShape changes.
-#define RX_ES_SHAPE_MAGIC 0x72455337  /* "rES7" */
+#define RX_ES_SHAPE_MAGIC 0x72455338  /* "rES8" */
 
 // dydt of the model rxSolve_() replaced with its Jacobian model (same layout),
 // so a caller still solving with the original dydt keeps the analytic Jacobian
@@ -2646,6 +2671,7 @@ void rxUpdateFuns(SEXP trans){
     dLagQEs = (t_dLag) R_GetCCallable(lib, s_dLagQ);
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
+    _rxEsG.es_NPar = rxEsModelNPar(lib, s_prefix);
     dydtEs = dydt_global;
     _rxEsG.es_jacSrc = NULL;
     calcJacEs = calc_jac;
