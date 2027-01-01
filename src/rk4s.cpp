@@ -8630,7 +8630,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   const rksStepSys sys = {dydt, neq, nAll, comp, ind};
   const int N = sys.size();
   double *yp = comp != NULL ? comp->open(y0, nAll) : y0;   // the states, then the sensitivity
-  double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
+  double atol = op->ATOL > 0 ? rxIndTol(ind, op->ATOL) : 1e-8, rtol = op->RTOL > 0 ? rxIndTol(ind, op->RTOL) : 1e-6;
   double t = xp; int sign = (xout > xp) ? 1 : -1;
   double span = fabs(xout - xp); if (span == 0.0) return;
   double dt = op->H0 > 0 ? op->H0 : span / 100.0; if (dt <= 0.0) dt = span / 100.0;
@@ -9043,8 +9043,8 @@ static inline void rks_run_method(const rksTableau &T, rx_solving_options_ind *i
   else if (T.rosenbrock) ros_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
   else if (T.adaptive) {
     rks_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch,
-                          rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? op->ATOL : 1e-8,
-                                   op->RTOL > 0 ? op->RTOL : 1e-6, !rec || !rec->composite));
+                          rk4sComp(rec, ind, op, nRec, yp, op->ATOL > 0 ? rxIndTol(ind, op->ATOL) : 1e-8,
+                                   op->RTOL > 0 ? rxIndTol(ind, op->RTOL) : 1e-6, !rec || !rec->composite));
   }
   else                   rk4s_do_steps(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch);
 }
@@ -10229,9 +10229,9 @@ struct rk4sSsPath {
   std::vector<std::vector<double> > y; std::vector<double> len, end, top;
   // the solve's absolute tolerances, per state: what a value at the trough may differ by (tolerances())
   std::vector<double> atol;
-  void tolerances(const rx_solving_options *op, int n) {
+  void tolerances(const rx_solving_options_ind *ind, const rx_solving_options *op, int n) {
     rxMemResize(adjointSweep, atol, n, 0.0);
-    for (int i = 0; i < n; ++i) atol[i] = 100.0 * std::max(op->ssAtol[i], op->atol2[i]);
+    for (int i = 0; i < n; ++i) atol[i] = 100.0 * rxIndTol(ind, std::max(op->ssAtol[i], op->atol2[i]));
   }
   // all: leave nothing out (an unread state did not end where the solve did with periods left out)
   bool all = false;
@@ -10286,10 +10286,11 @@ struct rk4sSsPath {
   // All of them from the start when one unread state reads another (rk4sSsUnread).
   // reset(): before each try (false: failed)
   template <class Next, class Reset>
-  bool follow(const rx_solving_options *op, const adjSsSearch &q, const double *D, int n, double rate,
+  bool follow(const rx_solving_options_ind *ind, const rx_solving_options *op, const adjSsSearch &q,
+              const double *D, int n, double rate,
               const std::vector<char> &unread, const std::vector<double> &Y, Next next, Reset reset) {
     for (bool every = std::count(unread.begin(), unread.end(), 2) > 0;; every = true) {
-      *this = rk4sSsPath(); all = every; tolerances(op, n);
+      *this = rk4sSsPath(); all = every; tolerances(ind, op, n);
       if (!reset() || !run(q, D, n, rate, unread, next) || !endsAll(Y, unread)) return false;
       if (every || !left() || !anyLost(Y, unread)) return true;
     }
@@ -10368,10 +10369,11 @@ struct rk4sSsLeft {
 // (rk4sSsPath) or decline.  It is when the Newton step d to the steady state is small against the solve's tolerances
 // (which stops at a small change per period, not at a small distance).  A search that the tolerance ended later than it
 // could have is taken as the steady state without this (adjSsSearch::byTol)
-static bool rk4sSsNear(const rx_solving_options *op, const double *Y, const double *d, int n) {
+static bool rk4sSsNear(const rx_solving_options_ind *ind, const rx_solving_options *op, const double *Y,
+                       const double *d, int n) {
   for (int i = 0; i < n; ++i) {
-    const double rel = std::max(1e-6, 100.0 * std::max(op->ssRtol[i], op->rtol2[i]));
-    if (!(fabs(d[i]) <= rel * fabs(Y[i]) + 100.0 * std::max(op->ssAtol[i], op->atol2[i]))) return false;
+    const double rel = std::max(1e-6, 100.0 * rxIndTol(ind, std::max(op->ssRtol[i], op->rtol2[i])));
+    if (!(fabs(d[i]) <= rel * fabs(Y[i]) + 100.0 * rxIndTol(ind, std::max(op->ssAtol[i], op->atol2[i])))) return false;
   }
   return true;
 }
@@ -10666,12 +10668,12 @@ struct rk4sSsIc {
     }
     for (int i = 0; i < nBase; ++i) f2[i] = rest[i] ? 0.0 : f2[i] - f[i];
     luSolve(J, nBase, piv, f2.data());
-    if (!rk4sSsNear(op, E.steady(), f2.data(), nBase)) return false;
+    if (!rk4sSsNear(ind, op, E.steady(), f2.data(), nBase)) return false;
     if (E.search.byTol) return true;   // (the number of periods is not fixed: the steady state's derivative)
     f[E.infCmt] += E.search.rate;
     for (int i = 0; i < nBase; ++i) if (rest[i]) f[i] = 0.0;
     luSolve(J, nBase, piv, f.data());
-    return rk4sSsNear(op, E.steady(), f.data(), nBase);
+    return rk4sSsNear(ind, op, E.steady(), f.data(), nBase);
   }
   // the constant steady state's term of the costate lam (none of it on a rest state): -(J^-T lam)' df/dp into mu
   void contT(const rk4s_ss1Ev &E, const double *J, const double *FP, const int *piv, const double *lam,
@@ -10734,7 +10736,7 @@ struct rk4sSsIc {
     E.pr.doseEnd(D);
     const std::vector<char> rest = rk4sSsRest(A.data(), nBase, unread);
     const bool any = rk4sSsAny(rest);
-    const int near = nearRows(op, E, Y, end, D, A, b, rest, S, E.search);
+    const int near = nearRows(ind, op, E, Y, end, D, A, b, rest, S, E.search);
     if (near < 0 || !any) {
       if (near != 0 || E.search.n == 0) return near > 0;
     }
@@ -10746,7 +10748,8 @@ struct rk4sSsIc {
   // S = (I - M)^-1 b (A = I - M, without the rest states) if Y is the steady state on those or the tolerance ended
   // the search q (byTol: the periods are not a fixed number, so reversing them gives the slope of one step of a
   // staircase): 1; 0: it is not, -1: failed.  end + D: one period after Y
-  int nearRows(rx_solving_options *op, const rk4s_ss1Ev &E, const std::vector<double> &Y,
+  int nearRows(const rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_ss1Ev &E,
+               const std::vector<double> &Y,
                const std::vector<double> &end,
                const std::vector<double> &D, std::vector<double> &A, const std::vector<double> &b,
                const std::vector<char> &rest, rxAdjVec &S, const adjSsSearch &q) {
@@ -10756,7 +10759,7 @@ struct rk4sSsIc {
     const std::vector<double> A0(A);
     if (!luFactor(A.data(), nBase, piv.data())) return -1;
     luSolve(A.data(), nBase, piv.data(), d.data());
-    if (!q.byTol && !rk4sSsSteady(op, q, A0.data(), nBase, rk4sSsNear(op, Y.data(), d.data(), nBase))) return 0;
+    if (!q.byTol && !rk4sSsSteady(op, q, A0.data(), nBase, rk4sSsNear(ind, op, Y.data(), d.data(), nBase))) return 0;
     rxAdjResize(S, rowsSize(false));   // (nothing of the start is left)
     solveRows(A, piv, b, rest, S);
     shiftRows(E, S);
@@ -10916,7 +10919,7 @@ struct rk4sSsIc {
       return H == NULL || stepOn(cSub, ind, op, *H, 0.0, from.start, 0.0);
     };
     auto next = [&](std::vector<double> &y, double len) { return stepOn(cSub, ind, op, E, rate, y, len); };
-    return path.follow(op, from, D.data(), nBase, rate, unread, Y, next, reset);
+    return path.follow(ind, op, from, D.data(), nBase, rate, unread, Y, next, reset);
   }
   // what was left out after path, transposed: the stretch rem, then the skip periods
   bool backSkip(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch,

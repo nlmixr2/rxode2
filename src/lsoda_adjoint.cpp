@@ -304,7 +304,7 @@ void rxAdjSolveKey(std::vector<double> &key, rx_solve *rx, const rx_solving_opti
   lsKeyCov(key, op, ind);
   // the subject's tolerances as iniSubject makes them (its sticky tolFactor)
   for (const double *tol : {op->rtol2, op->atol2}) {
-    for (int q = 0; tol != NULL && q < op->neq; ++q) key.push_back(min2(tol[q] * ind->tolFactor, maxAtolRtolFactor));
+    for (int q = 0; tol != NULL && q < op->neq; ++q) key.push_back(rxIndTol(ind, tol[q]));
   }
 }
 // the subject's solve table span (the states of every record)
@@ -3946,7 +3946,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           Y[c] = R.snap->y0[c];
           for (int i = 0; i < n; ++i) d[c] += inv[(size_t)j * n + i] * res[i];
         }
-        return rk4sSsNear(op, Y.data(), d.data(), nBase);
+        return rk4sSsNear(ind, op, Y.data(), d.data(), nBase);
       };
       auto ssContNear = [&](lsSsRecord &R) {
         const lsSsSnap &S = *R.snap;
@@ -4037,7 +4037,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           from.start = R.head->yEnd;
         }
         auto reset = [&]() { R.W.clear(); used = 0; keep = true; return true; };
-        return R.way.follow(op, from, D.data(), nBase, rate, R.unB, R.y0.empty() ? S.y0 : R.y0, next, reset);
+        return R.way.follow(ind, op, from, D.data(), nBase, rate, R.unB, R.y0.empty() ? S.y0 : R.y0, next, reset);
       };
       // What was left out after R.way, transposed: the stretch rem, then the skip periods, on nu and the sums muS
       // together (rk4sSsLeft)
@@ -4937,7 +4937,7 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           if (!(d <= stat)) stat = d;   // (NaN counts)
         }
       }
-      const double thr = std::max(chkKappa * op->RTOL, chkFloor);
+      const double thr = std::max(chkKappa * rxIndTol(ind, op->RTOL), chkFloor);
       double *inf = rxAdjKFixInfoRow(cSub);
       if (inf != NULL) { inf[5] = stat; inf[6] = thr; inf[7] = (stat > thr || stat != stat) ? 1.0 : 0.0; }
       return stat > thr || stat != stat;

@@ -1041,6 +1041,7 @@ rxMemoryEstimate <- function(
     # per thread, not per subject
     "subjConst",
     "gInfusionRate",
+    "covStop",
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
@@ -1152,6 +1153,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     gsigma = "gsigma (sigma matrix)",
     gall_timesS = "gall_timesS (extra sim times)",
     ordId = "ordId (subject ordering)",
+    covStop = "covStop (times where covariates change, per thread)",
     gInfusionRate = "gInfusionRate (per-thread infusion)",
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",

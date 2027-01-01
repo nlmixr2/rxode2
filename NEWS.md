@@ -1,5 +1,35 @@
 # rxode2 (development version)
 
+## Bug fixes
+
+- `dop853`, `lsoda`, `bdf`, `lsode`, the steady-state search and the `dop853s`, `ros4s`, `radauiia5s` methods
+  now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
+  failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
+  loosened subject are unchanged.
+- `ss = 2` no longer counts the amount of a compartment turned off by
+  `evid = 2` twice (#3108).
+
+- `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
+  longer step over a covariate that changes between records. A short change (an
+  infusion rate given as a covariate, a dialysis flag, a weight followed closely
+  by another record) was missed or taken from the next record. These solvers now
+  stop where a covariate changes course, and restart after a jump, as at a dose
+  (`liblsoda` then starts with 0.03 of its last step, so that the errors of many
+  restarts do not add up).
+  Solutions of models with such covariates change within the tolerances or, where
+  a change was missed, by the size of that error. With a `"linear"` covariate
+  that changes at every record a `liblsoda` solve takes about 35% more instructions.
+  Only covariates that `d/dt()`, `rate()`, `dur()`, `f()` or `past()` read,
+  directly or through other variables and `if` blocks, stop the solver; one used
+  only in the output does not.  A covariate resampled from another subject also
+  stops the lsoda family at that subject's data times.
+  With `dense = TRUE`, a subject with such a change is solved record to record.
+  Where a ramp (`"linear"`, spline) starts, these solvers also stop in the middle
+  of its first interval.  A change at the last data time is found too, as the
+  solve goes past it to a lagged dose.
+- With `delay()`, the default solver and `dop853`, `dop5`, `bs` and `ros4` now keep
+  the history up to an `evid = 3` reset (#3262).
+
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
