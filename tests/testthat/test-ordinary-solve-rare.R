@@ -32,6 +32,43 @@ rxTest({
     expect_equal(s(c(WT = 0), etTrans(d, a)), s(d), tolerance = 1e-5)
   })
 
+  test_that("iCov replaces a constant covariate of a table translated for another model", {
+    a <- rxode2("d/dt(x) = -WT/100*x")
+    b <- rxode2("d/dt(x) = -WT/100*x\ny = 2*x")
+    d <- data.frame(
+      id = rep(c(5, 9), each = 3),
+      time = rep(0:2, 2),
+      amt = rep(c(100, 0, 0), 2),
+      evid = rep(c(1, 0, 0), 2)
+    )
+    ic <- data.frame(id = c(5, 9), WT = c(10, 20))
+    tr <- etTrans(cbind(d, WT = rep(c(50, 70), each = 3)), a)
+    s <- function(data) rxSolve(b, data, iCov = ic, returnType = "data.frame")$x
+    expect_equal(s(tr), s(d), tolerance = 1e-5)
+  })
+
+  test_that("a table translated for another model keeps the levels of its string covariates", {
+    a <- rxode2("k = 0.1\nif (SEX == \"M\") k = 0.5\nif (ST == \"F\") k = k + 1\nd/dt(x) = -k*x")
+    b <- rxode2(
+      "k = 0.1\nif (SEX == \"F\") k = 0.9\nif (SEX == \"M\") k = 0.5\nif (ST == \"M\") k = k + 1\nd/dt(x) = -k*x"
+    )
+    d <- data.frame(
+      id = rep(1:2, each = 3),
+      time = rep(0:2, 2),
+      amt = rep(c(100, 0, 0), 2),
+      evid = rep(c(1, 0, 0), 2),
+      SEX = rep(c("M", "F"), each = 3),
+      ST = rep(c("M", "F", "M"), 2)
+    )
+    s <- function(data) rxSolve(b, data, returnType = "data.frame")$x
+    for (f in c(identity, factor)) {
+      d$SEX <- f(d$SEX)
+      tr <- etTrans(d, a)
+      expect_no_warning(x <- s(tr))
+      expect_equal(x, s(d), tolerance = 1e-5)
+    }
+  })
+
   test_that("method bs with dense output sees a switch between the observations (#3256)", {
     e <- et(amt = 100) |> et(c(1, 2, 4, 8))
     exact <- 100 * exp(-0.5 * pmin(c(1, 2, 4, 8), 1.1) - 0.7 * pmax(c(1, 2, 4, 8) - 1.1, 0))

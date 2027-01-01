@@ -1058,7 +1058,8 @@
   without `alag()` (#3220).
 
 - A table `etTrans()` translated for one model and solved with another keeps
-  the covariates that are constant in each subject (#3204).
+  the covariates that are constant in each subject (#3204), and the levels of
+  its character and factor covariates.  `iCov` still replaces such a covariate.
 
 - `method = "bs"` with `dense = TRUE` evaluates the model at its own times
   when a step runs on past an observation.  A switch such as `if (tad() > 1.1)`

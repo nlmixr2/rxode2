@@ -2795,7 +2795,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
     // translated for another model: the covariates it holds apart become columns
-    inData = as<List>(getRxFn(".rxEtTranConstCov")(inData));
+    inData = as<List>(getRxFn(".rxEtTranConstCov")(inData, iCov));
   }
 #ifdef rxSolveT
   REprintf("  Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
