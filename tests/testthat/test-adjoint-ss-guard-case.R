@@ -39,7 +39,14 @@ rxTest({
       rxSolveAdjointRk4(.txt, .inf, params = .p, calcSens = names(.p), method = "rk4s"),
       NA
     )
-    # the solve ignores an ss on a record of evid 0, 2 or 3
+    # an evid = 0 record with an amount and no DV is a dose
+    .amt <- data.frame(TIME = 0, DV = c(NA, 1), AMT = c(100, 0), EVID = 0, SS = c(1, 0), II = c(12, 0), CMT = "depot")
+    expect_error(
+      rxSolveAdjointRk4(.txt, .amt, params = .p, calcSens = names(.p), method = "rk4s"),
+      "adjoint sensitivities do not yet support this steady-state (ss) case",
+      fixed = TRUE
+    )
+    # the solve ignores an ss on a record of evid 2 or 3, or 0 without an amount
     .obs <- .up
     .obs$SS <- 0
     .rk <- function(e) {

@@ -835,6 +835,11 @@ rxTest({
       expect_error(rxode2::.rxAdjointSolveBuild(txt(b[1]), c("ka", "x"), ev), msg)
       expect_error(rxode2::.rxAdjointGradBuild(txt(b[1]), c("ka", "x"), "cp", rxode2::as.et(ev)), msg)
     }
+    # a constant infusion and a turn-off have no amount but have a term
+    noAmt <- data.frame(TIME = c(0, 3), AMT = c(100, 0), EVID = c(1L, 130L))
+    expect_error(rxode2::.rxAdjointSolveBuild(txt("alag(depot)=x"), c("ka", "x"), noAmt), msg)
+    noAmt <- data.frame(TIME = 0, AMT = 0, EVID = 90140L)
+    expect_error(rxode2::.rxAdjointSolveBuild(txt("rate(depot)=x"), c("ka", "x"), noAmt), msg)
     for (e in c(40101L, 50101L)) {
       expect_error(solve("f(depot)=x", c(101L, e), "ka"), "classic replace/multiply records")
     }

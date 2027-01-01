@@ -1021,9 +1021,10 @@ rxSolveAdjoint <- function(
       call. = FALSE
     )
   }
-  # f() and alag() act on every dose with an amount, rate() and dur() on a
-  # modeled start only
-  .w <- !(ev$amt[!is.na(ev$evid) & ev$evid >= 100] %in% c(0, NA))
+  # f() and alag() act on every dose, rate() and dur() on a modeled start only.
+  # A plain dose (flag 01) without an amount has no term; a turn-off (30) or a
+  # constant infusion (40) has one
+  .w <- !(ev$amt[!is.na(ev$evid) & ev$evid >= 100] %in% c(0, NA) & .e %% 100 == 1)
   .cmt <- .cmt[.w]
   .whI <- .whI[.w]
   .nm <- unique(c(
