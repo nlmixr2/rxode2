@@ -2831,19 +2831,62 @@ static inline int rxAlagCmtOf(int cmt) {
     ? _globals.galagCmt[c - 1] : 0;
 }
 
+static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xout);
+static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
+                                     int whI, int wh0);
+
+// for rxLagStopFirst(): 2 a dose the re-read at this time can still move (3 when
+// it is a steady-state dose), -1 a reset or another steady-state dose, 1 another
+// dose given at its own time, 0 any other record.  No record passes -1 or 3
+static inline int rxLagStopKind(rx_solving_options_ind *ind, int raw, int *cmt) {
+  int ev = ind->evid[raw];
+  if (ev == 3) return -1;
+  if (!isCmtDose(ev)) return 0;
+  int wh, wh100, whI, wh0;
+  getWh(ev, &wh, cmt, &wh100, &whI, &wh0);
+  const bool ss = wh0 == EVID0_SS0 || wh0 == EVID0_SS || wh0 == EVID0_SS20 || wh0 == EVID0_SS2 ||
+    wh0 == EVID0_SS3 || wh0 == EVID0_SS30 || wh0 == EVID0_SSINF3 || wh0 == EVID0_SSINF;
+  if (rxAlagCmtOf(*cmt + 1) && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 &&
+      wh0 != EVID0_OFF && wh0 != EVID0_ONDOSE &&
+      lagRefreshDue(ind, raw, ind->timeThread[raw])) {
+    return ss ? 3 : 2;
+  }
+  if (ss) return -1;
+  return isDoseTimedByOther(ind, raw, whI, wh0) ? 0 : 1;
+}
+
 // An alag() that reads a state or the dose history is read again at the hidden
-// stop (evid 8) at its dose's data time, which therefore comes before that dose:
-// one that is 0 at first leaves the dose at its data time.  Tie order around that
-// stop: resets, the doses no alag() moves and mtime(), the stop, the doses an
-// alag() moves, the other records.
-static inline int rxLagStopRank(int ev) {
-  if (ev == 3) return 0;
-  if (ev == 8) return 2;
-  if (ev < 10) return 4;
-  if (ev < 100) return 1;
-  int wh, cmt, wh100, whI, wh0;
-  getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
-  return rxAlagCmtOf(cmt + 1) ? 3 : 1;
+// stop (evid 8) at its dose's data time: one that is 0 at first leaves the dose
+// there.  Records of one time keep their order, except that this stop comes
+// before the doses the read can still move.  The read still sees the doses of
+// other compartments given at that time, as it does after them, but none is
+// taken past a reset or a steady-state dose.
+static inline void rxLagStopFirst(rx_solving_options_ind *ind, int startI) {
+  int *ix = ind->ix;
+  const double *time = ind->timeThread;
+  for (int a = startI, b; a < ind->n_all_times; a = b) {
+    int stop = -1, cmt, cmt2;
+    for (b = a; b < ind->n_all_times && time[ix[b]] == time[ix[a]]; ++b) {
+      if (ind->evid[ix[b]] == 8) stop = b;
+    }
+    int first = a;
+    while (first < stop && rxLagStopKind(ind, ix[first], &cmt) < 2) ++first;
+    if (first >= stop) continue;
+    std::rotate(ix + first, ix + stop, ix + stop + 1);
+    for (int j = first + 1; j <= stop; ++j) {
+      int kind = rxLagStopKind(ind, ix[j], &cmt);
+      if (kind == -1 || kind == 3) break;
+      if (kind != 1) continue;
+      bool passes = true;
+      for (int k = first + 1; k < j; ++k) {
+        if (rxLagStopKind(ind, ix[k], &cmt2) == 2 && cmt2 == cmt) passes = false;
+      }
+      if (passes) {
+        std::rotate(ix + first, ix + j, ix + j + 1);
+        ++first;
+      }
+    }
+  }
 }
 
 // Re-sorts ind->ix[startI..n_all_times-1] using ind->timeThread for times.
@@ -2852,6 +2895,7 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
   snapModeledStops(ind, startI);
   double *time = ind->timeThread;
   int    *evid = ind->evid;
+  const bool lagStops = (rx_global.needSort & needSortAlagState) != 0;
   if (tieOrderData_global) {
     // rxControl(tieOrder="data"): ties keep etTrans()'s order (the data's
     // row order); records pushed while solving come after them
@@ -2861,17 +2905,13 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
            if (ta != tb) return ta < tb;
            return a < b;
          });
+    if (lagStops) rxLagStopFirst(ind, startI);
     return;
   }
-  const bool lagStops = (rx_global.needSort & needSortAlagState) != 0;
   SORT(ind->ix + startI, ind->ix + ind->n_all_times,
-       [time, evid, lagStops](int a, int b) -> bool {
+       [time, evid](int a, int b) -> bool {
          double ta = time[a], tb = time[b];
          if (ta != tb) return ta < tb;
-         if (lagStops) {
-           int ra = rxLagStopRank(evid[a]), rb = rxLagStopRank(evid[b]);
-           if (ra != rb) return ra < rb;
-         }
          // Match etTrans() ordering: higher evid (doses) sort before lower evid (obs)
          // etTran() negates evid so that larger evid values become more negative;
          // sort first
@@ -2885,6 +2925,7 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
          if (ea != eb) return ea > eb;
          return a < b;
        });
+  if (lagStops) rxLagStopFirst(ind, startI);
 }
 
 // Re-sorts the main timeline from sorted record startI once modeled times
@@ -3535,6 +3576,15 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       getLag(ind, ind->id, cmt, rawTime, yp);
     if (!ISNA(newTime)) lagTimed(ind, raw, -1, yp);
+    // the integration is at the dose's time already: a lag that is negative here
+    // cannot be honored (one below it by a state's rounding error is 0)
+    if (!ISNA(newTime) && newTime < rawTime) {
+      if (rawTime - newTime > sqrt(DBL_EPSILON) * max2(1.0, fabs(rawTime))) {
+        op->badSolve = 1;
+        op->naTime = rxErrNegLag + 10 * cmt;
+      }
+      newTime = rawTime;
+    }
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;

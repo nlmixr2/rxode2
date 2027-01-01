@@ -872,6 +872,10 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       (Rf_errorcall)(R_NilValue,
                    _("'amt(%s)' calculation and maybe more items produce NA (could depend on state values)"),
                    CHAR(STRING_ELT(stateNames, cmt)));
+    } else if (errNo == rxErrNegLag) {
+      (Rf_errorcall)(R_NilValue,
+                   _("'alag(%s)' is negative at its dose's time; a lag read from the state there cannot move the dose earlier"),
+                   CHAR(STRING_ELT(stateNames, cmt)));
     } else {
       (Rf_errorcall)(R_NilValue, _("NA time error %d"), errNo);
     }
