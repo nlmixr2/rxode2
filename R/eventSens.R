@@ -1802,9 +1802,7 @@
 
 #' rxFromSE() text of a derivative of the right-hand side
 #'
-#' A comparison or logical function (if/else) is locally constant, so its
-#' derivative is 0 away from its switching point; rxFromSE() would give
-#' rxode2's tanh-smoothed step instead.
+#' The derivative of every comparison is 0 here, also of an estimated threshold.
 #'
 #' @param x symengine expression.
 #' @return `rxFromSE` text; `"0"` when the expression is zero once those
@@ -2844,7 +2842,7 @@
     )
   }
   if (!is.null(map$map3)) {
-    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
+    # third order: the comparison's derivative is 0 (one warning, .rxTimeSwitchCheck())
     return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
@@ -3166,7 +3164,7 @@
 #' the sensitivity parameters: a comparison reading time in another shape than
 #' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
 #' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
-#' smoothed step derivative (as before `timeSwitch`); one warning names them.
+#' derivative of 0, so the jump is left out; one warning names them.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
@@ -3191,7 +3189,7 @@
       what,
       ": no exact switch time for ",
       paste0("'", .e, "'", collapse = ", "),
-      "; its sensitivity uses the smoothed step and is approximate ",
+      "; its sensitivity leaves out the jump there and is approximate ",
       "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )

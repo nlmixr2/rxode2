@@ -371,6 +371,9 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 ## threshold-crossing functions (R/cross.R), passed through with their arguments
 .rxCrossFuns <- c("crossTime", "crossValue", "crossDot", "crossBefore")
 
+## The comparison / logical functions (if/else conditions)
+.rxSEstepFun <- c("rxEq", "rxNeq", "rxGeq", "rxLeq", "rxLt", "rxGt", "rxAnd", "rxOr", "rxNot")
+
 .rxSEzeroD <- c(
   "lead",
   "lag",
@@ -382,7 +385,8 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "crossDot",
   "crossBefore",
   "tend",
-  .rxSElocallyConstant
+  .rxSElocallyConstant,
+  .rxSEstepFun
 )
 
 ## Parenthesize a sum or difference: a derivative's text is pasted into the
@@ -424,12 +428,6 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   .rec <- paste0(if (.fun == "lead0") "lead(" else "lag(", paste(.args, collapse = ","), ")")
   paste0("ifelse(is.na(", .rec, "), ", if (.fun == "diff0") "1, 0)" else "0, 1)")
 }
-
-## The comparison / logical functions (if/else conditions).  rxFromSE() gives
-## their Derivative() rxode2's tanh-smoothed step; with .rxSEstate$stepZeroD
-## set (the event-sensitivity right-hand-side tables, .rxEventSensFromSE())
-## it gives their a.e.-exact derivative 0 instead.
-.rxSEstepFun <- c("rxEq", "rxNeq", "rxGeq", "rxLeq", "rxLt", "rxGt", "rxAnd", "rxOr", "rxNot")
 
 ## symengine differentiates these itself, so rxS() must NOT shadow them with an
 ## opaque FunctionSymbol -- that would throw the symbolic derivative away.  Every
@@ -824,7 +822,7 @@ rxD <- function(name, derivatives) {
 ##  lastAssignedDdt  state of the most recent d/dt(), for podo()/tlast0()
 ##  fromNumDer       unknown-derivative mode: 0 error, 1 forward, 2 central
 ##  parHistD         lag()/first()/diff() of their argument differentiate as of a parameter
-##  stepZeroD        Derivative() of a comparison / logical function is 0
+##  stepZeroD        the derivative of an estimated threshold is 0 as well
 ##  sumProdSum       rewrite + as a pairwise sum() (rxSumProdModel)
 ##  sumProdProd      rewrite * as a pairwise prod() (rxSumProdModel)
 .rxSEstate <- new.env(parent = emptyenv())
@@ -902,8 +900,16 @@ rxD <- function(name, derivatives) {
   all(.f %in% .rxDtemplates()$known)
 }
 
+## The linCmt() context of the session (.rxToSElinCmt) as one string; `which*` is
+## left out, as it is always written before it is read
+.rxSElinCmtCtx <- function() {
+  .n <- setdiff(sort(names(.rxToSElinCmt)), c("which", "which1", "which2"))
+  paste(.n, as.character(mget(.n, envir = .rxToSElinCmt)), sep = "=", collapse = ";")
+}
+
 ## The R walker's linCmtB() translations are cached too (the C translator does not take that text).
 ## An answer depends on the translation state: the C stamp, the event-sensitivity modes (stepZeroD, parHistD),
+## the linCmt() context (a second derivative goes back through rxToSE(), which reads it),
 ## whether a left-hand side is being written and whether the C translator is on.  The key is a hash
 ## of the kind, that state and the text.  The hashes are kept in a fixed number of buckets (the
 ## first three hex digits), each a named character vector: an environment binding per hash would
@@ -913,6 +919,7 @@ rxD <- function(name, derivatives) {
 ## emptied.
 .rxSElinStamp <- function() {
   c(
+    .rxSElinCmtCtx(),
     .rxSEstamp(),
     as.integer(isTRUE(.rxSEstate$stepZeroD)),
     as.integer(isTRUE(.rxSEstate$parHistD)),
@@ -1847,7 +1854,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   .a <- x[[2]]
   .b <- x[[3]]
-  # third order: no exact jump, the comparison keeps the smoothed step (the
+  # third order: no exact jump, the comparison's derivative is 0 (the
   # "check" time-switch pass below records it for the warning)
   .smooth <- isTRUE(.rxSEstate$mtimeSmooth)
   if (!.smooth && .isT(.a) && .isV(.b)) {
@@ -2995,7 +3002,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (identical(.bv, 0)) {
     return(paste0("((", .a, ")*", .cmp, "(", .a, ",0))"))
   }
-  .ret <- paste0("(((", .a, ")-(", .b, "))*", .cmp, "(", .a, ",", .b, ")+(", .b, "))")
+  ## a difference compared with 0: max()/min() are continuous, not an estimated
+  ## threshold (.rxSEstepZero())
+  .ret <- paste0("(((", .a, ")-(", .b, "))*", .cmp, "((", .a, ")-(", .b, "),0)+(", .b, "))")
   if (length(.xrest) == 0) {
     return(.ret)
   }
@@ -3410,12 +3419,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     .r <- .rxToSE(x[[2]], envir = envir)
     ## Keep abs symbolic as abs0() so its EXACT derivative table entry
     ## (.rxD$abs0 -> dabs(), the sign function) drives the chain rule.
-    ## The old rewrite 2*x*rxGt(x,0) - x had the right VALUE, but its
-    ## derivative went through rxGt's tanh-SMOOTHED step (a deliberate
-    ## nascent-delta for genuine if/else discontinuities), so d|x|/dx came
-    ## out sign(x) + 2*k*x*(1 - tanh(k*x)^2) -- e.g. a sensitivity column
-    ## scaled x1.42 at x = 0.1 (nlmixr2/nlmixr2est#952).  abs is
-    ## continuous; its a.e.-exact derivative is what every consumer wants.
+    ## abs is continuous: its a.e.-exact derivative is what every consumer wants
+    ## (nlmixr2/nlmixr2est#952).
     return(paste0("abs0(", .r, ")"))
   } else if (identical(x[[1]], quote(`d4GELU`))) {
     return(.rxToSEd4GELU(x, envir = envir, progress = progress, isEnv = isEnv))
@@ -3820,7 +3825,19 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
 }
 
+## symengine text without the derivatives of comparisons, which are 0 (.rxSEzeroD): dropped
+## in C++ (src/seStepZero.cpp) before the translation, which would otherwise convert the
+## copies of the whole argument that they hold.  Only an estimated threshold (`x <= THETA_3_`)
+## keeps the derivative of a smooth step there, without which it would never move.
+.rxSEstepZero <- function(x) {
+  if (!any(grepl("Derivative\\((rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)|ifelse)\\(", x, perl = TRUE))) {
+    return(x)
+  }
+  .Call(`_rxode2_seStepZero`, x, !isTRUE(.rxSEstate$stepZeroD))
+}
+
 .rxUnXi <- function(x) {
+  x <- .rxSEstepZero(x)
   ## IDEMPOTENT.  The bare pattern also matches INSIDE an already-renamed
   ## `rx_xi_1`, turning it into `rxrx_xi_1` -- which then leaks into the
   ## generated model as a free parameter ("the following parameter(s) are
@@ -3843,13 +3860,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## options(rxode2.symengineC = FALSE) to force the R walker (the differential
 ## fixture test runs both).
 .rxFromSEuseC <- function() {
-  # the C translator (and its cache) has no stepZeroD mode
-  isTRUE(getOption("rxode2.symengineC", TRUE)) && !isTRUE(.rxSEstate$stepZeroD)
+  isTRUE(getOption("rxode2.symengineC", TRUE))
 }
 
 ## Does the symengine text hold a substituted derivative of a comparison / logical function or of
 ## ifelse()?  (With a compound argument symengine keeps Subs(Derivative(...)) tuples, and each one
-## carries the whole argument.)  A derivative with respect to a plain variable keeps the tables' bump.
+## carries the whole argument.)
 .rxSEhasStepD <- function(txt) {
   any(grepl("Subs\\(Derivative\\((rx(Eq|Neq|Geq|Leq|Lt|Gt|And|Or|Not)|ifelse)\\(", txt))
 }
@@ -3888,7 +3904,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 
 ## symengine text with step-function derivatives: they are 0 (a comparison is locally constant, and
 ## ifelse(c, a, b) does not change with c), so symengine's Derivative()/Subs() tuples of them go away
-## before any conversion instead of becoming tanh bumps that are expanded and then multiplied
+## before any conversion
 .rxFromSEstepD <- function(txt) {
   .x <- .rxSubsTupleExpand(.rxUnXi(txt), TRUE)
   .l <- .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
@@ -4121,7 +4137,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 }
 
 .rxFromSEvec <- function(x) {
-  .x <- as.character(x)
+  .x <- .rxSEstepZero(as.character(x))
   if (.rxFromSEuseC()) {
     .step <- vapply(.x, .rxSEhasStepD, logical(1), USE.NAMES = FALSE) | .rxSEwalkHistD(.x)
     .ret <- rep(NA_character_, length(.x))
@@ -4144,7 +4160,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 .rxFromSEC <- function(x, numDer = .rxSEstate$fromNumDer) {
   .Call(
     `_rxode2_rxFromSEChar`,
-    as.character(x),
+    .rxSEstepZero(as.character(x)),
     as.integer(numDer),
     .rxDtemplates(),
     .rxSEstamp(numDer)
@@ -4155,6 +4171,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## emitter (with the cache) first, then -- only for what it declines -- the
 ## .rxUnXi()/tuple-Subs rewrites and the R walker, whose answer is cached too.
 .rxFromSEtxt <- function(txt) {
+  txt <- .rxSEstepZero(txt)
   if (.rxSEhasStepD(txt)) {
     return(.rxFromSEstepD(txt))
   }
@@ -5186,10 +5203,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         ## symengine keeps Derivative(delay(...), v1, v2) unevaluated.
         if (length(x) >= 3 && is.call(x[[2]])) {
           .fun0 <- as.character(x[[2]][[1L]])
-          if (
-            any(.fun0 == .rxSEzeroD) ||
-              (isTRUE(.rxSEstate$stepZeroD) && any(.fun0 == .rxSEstepFun))
-          ) {
+          if (any(.fun0 == .rxSEzeroD)) {
             return("0")
           }
           ## fsign(x, y) = abs(x)*sign(y); its first derivative (registered in
@@ -5365,7 +5379,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .txt <- .rxLinCmtBstatesToReads(.txt, .args0, .fun0)
             ## The variable is converted like the expression: `.vars` came back
             ## through `.rxFromSE`, so an eta reads `ETA[1]`, which is not a
-            ## symengine symbol.
+            ## symengine symbol.  (.derivMore's .rxSEglobalsRestore() puts back
+            ## the linCmt() context that rxToSE() replaces.)
             .out <- .rxEtaDistD(.txt, .var)
             if (is.null(.out)) {
               return(NULL)
