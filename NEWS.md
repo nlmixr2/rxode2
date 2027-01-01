@@ -2,7 +2,7 @@
 
 ## Bug fixes
 
-- `method = "cvodesadj"` and `"abs"` now refuse a seeded solve with eta tangent states (`rx_as_*`) and an eta in
+- `method = "cvodesadj"` and `"abs"` now refuse a model with eta tangent states (`rx_as_*`) and an eta in
   `alag()`, `f()`, `rate()` or `dur()`: they have no jump for those tangents and returned wrong gradients.
 
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
