@@ -503,6 +503,24 @@ NumericVector rxMemoryLhsStoreComponents_(int nsub, int nsim, double nallTotal) 
   return NumericVector::create(Named("lhsStore") = b);
 }
 
+//' Report the bytes of the states an alag() was read with
+//'
+//' With event sensitivities each subject keeps, for an \code{alag()} that reads
+//' a state, \code{neq} doubles and a record number per dose record
+//' (\code{lagStateKeep()} in \code{inst/include/rxode2parseGetTime.h}); the
+//' list grows to \code{2 * n + 8} records, so this is a bound.
+//'
+//' @param nind Subjects of all simulations.
+//' @param ndosesTotal Dose records of all of them.
+//' @param neq Number of ODE states.
+//' @return Named numeric vector with \code{lagState} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryLagStateComponents_(double nind, double ndosesTotal, int neq) {
+  return NumericVector::create(Named("lagState") =
+                               (2.0 * ndosesTotal + 8.0 * nind) * (neq * sizeof(double) + sizeof(int)));
+}
+
 //' Report the bytes of the subject-level values region of gsolve
 //'
 //' The values of the model lines computed once per subject (#1726) take

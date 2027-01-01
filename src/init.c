@@ -1226,6 +1226,7 @@ SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryCrossComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryTteComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryLhsStoreComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryLagStateComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
@@ -1559,6 +1560,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryCrossComponents_", (DL_FUNC) &_rxode2_rxMemoryCrossComponents_, 3},
     {"_rxode2_rxMemoryTteComponents_", (DL_FUNC) &_rxode2_rxMemoryTteComponents_, 3},
     {"_rxode2_rxMemoryLhsStoreComponents_", (DL_FUNC) &_rxode2_rxMemoryLhsStoreComponents_, 3},
+    {"_rxode2_rxMemoryLagStateComponents_", (DL_FUNC) &_rxode2_rxMemoryLagStateComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},

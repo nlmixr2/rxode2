@@ -284,6 +284,12 @@ rxTest({
         "a modeled rate() or dur() changes while its infusion runs: forward sensitivities do not support ",
         "this for a steady-state dose, a compartment of linCmt() or, with nonmem = TRUE, where another ",
         "infusion stops; keep the rate of the dose with rateAtDoseTime = TRUE / durAtDoseTime = TRUE"
+      ),
+      paste0(
+        "forward sensitivities of an estimated alag() are not supported with addlKeepsCov = TRUE and a linear, ",
+        "spline or pchip interpolated covariate that changes within the subject; use locf, nocb or midpoint, or ",
+        "addlKeepsCov = FALSE; an adjoint method (use sensMethod=\"forward\") and third-order sensitivities also ",
+        "stop where the right-hand side steps with a lagged dose's covariates"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -307,7 +313,7 @@ rxTest({
     .ext <- .ext[lengths(.ext) == 3L]
     .extBits <- sort(setNames(as.numeric(vapply(.ext, `[`, "", 3L)), vapply(.ext, `[`, "", 2L)))
     # 2^9 is free here (#2583 uses it)
-    expect_identical(unname(.extBits), 2^c(0:8, 10))
+    expect_identical(unname(.extBits), 2^c(0:8, 10, 11))
     .rxErrExt <- bitwShiftL(1L, 30L)
     for (.k in seq_along(.extBits)) {
       expect_identical(

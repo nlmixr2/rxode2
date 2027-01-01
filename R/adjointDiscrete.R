@@ -632,38 +632,15 @@
   if (length(.bad)) {
     .stop("an mtime()", .bad)
   }
-  .atDose <- function(e) {
-    .d <- symengine::expand(symengine::get_args(e)[[1L]] - symengine::get_args(e)[[2L]])
-    .c <- .rxTlCalls(.d)
-    if (length(.c) != 1L) {
-      return(FALSE)
-    }
-    .c <- .c[[1L]]
-    .t <- if (startsWith(as.character(.c), "ta")) 0 else symengine::S("t")
-    any(vapply(
-      list(.d - (.t - .c), .d + (.t - .c), .d - .c, .d + .c),
-      function(.x) paste(symengine::expand(.x)) == "0",
-      NA
-    ))
-  }
   .walk <- function(e) {
     if (is.numeric(e)) {
       return(invisible())
     }
     if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% c("rxGeq", "rxGt", "rxLeq", "rxLt")) {
       .fv <- .free(e)
-      .clock <- length(.rxTlCalls(e)) > 0L
       .bad <- intersect(.fv, .p)
-      if (length(.bad) && (.clock || any(c("t", "time") %in% .fv))) {
+      if (length(.bad) && any(c("t", "time") %in% .fv) && length(.rxTlCalls(e)) == 0L) {
         .stop(sprintf("a switch at a time ('%s')", rxFromSE(e)), .bad)
-      }
-      if (.clock && !is.null(.rxTlSensInfo(model, st, calcSens, list(e))) && !.atDose(e)) {
-        stop(
-          "the discrete adjoint does not support a switch at a fixed time after a dose ('",
-          rxFromSE(e),
-          "') together with an alag() that depends on a sensitivity parameter; use sensMethod=\"forward\"",
-          call. = FALSE
-        )
       }
     }
     for (.a in as.list(symengine::get_args(e))) {
@@ -674,6 +651,15 @@
   for (.s in st) {
     .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
     if (!is.null(.f)) .walk(.f)
+  }
+  .clock <- .rxClockMoving(model, st, calcSens)
+  if (length(.clock)) {
+    stop(
+      "the discrete adjoint does not support a switch at a fixed time after a dose ('",
+      .clock[1L],
+      "') that moves with a sensitivity parameter or a modeled alag(); use sensMethod=\"forward\"",
+      call. = FALSE
+    )
   }
   invisible(TRUE)
 }
@@ -1089,7 +1075,7 @@
   }
   # the time terms of a dose that a lag moves (.rxAdjointTimeRows()), right after the dlag block
   .timeLines <- if (.hasLagAdj && .np > 0L) {
-    .rxAdjointHistoryRate(.model, .st)
+    .rxAdjointHistoryRate(.model, .st, calcSens)
     .tm <- .rxAdjointTimeRows(
       .model,
       .st,

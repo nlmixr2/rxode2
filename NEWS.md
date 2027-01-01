@@ -1344,14 +1344,27 @@
 
 - Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
+- Event sensitivities of an `alag()` that reads a state have their jump (the columns were 0), with
+  `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
+  linear, spline or pchip covariate that changes there now stop with a message, and so do third-order
+  sensitivities), and a `rate()`, `dur()` or `f()` reading `tlast0()` beside a modeled `alag()` carries the
+  earlier doses' lag.  An `f()` reading `tafd()` beside an `alag()` that reads the dose history now stops with
+  a message (its derivative missed the lag).
+  Second-order sensitivities to an `alag()` read a covariate that steps at the dose as the equations do.
+  An adjoint method stops for an `f()` reading `tlast0()` / `tfirst0()` beside an estimated `alag()` (it
+  returned `NaN`).
 - Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,
   `tafd()`): the jump at the moved dose now reads them just after the dose (`tad() > 0` was taken as false
   there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;
   second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
   message (#3224).
 
-- A condition that switches a fixed time after a dose (`tad() > 1`) moves with a modeled `alag()` and has no
-  sensitivity jump; building the forward sensitivities now warns, and the adjoint methods decline it (#3251).
+- The forward sensitivities now jump at a condition that switches a fixed time after a dose (`tad() > 1`,
+  `t > tlast(depot) + exp(tp)`, `tafd() > 2`) when a modeled `alag()` moves the dose or the threshold has a
+  parameter.  Before, the jump was missing and the sensitivities were wrong without a message.  First and
+  second order, for every dose of a regimen, steady state included; a third order, a threshold that reads a
+  state and `matExp()` models warn (#3251).  In the cycles of a steady state a switch at an estimated time
+  (`t > exp(tp)`, `mtime()`) has its jump too.
 
 - The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
   also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,

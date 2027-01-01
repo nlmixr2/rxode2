@@ -683,6 +683,8 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->ixds++;
     resetDoseTracking(ind, op);
     _esTlReset(ind, neq[0]);
+    // the reset cancelled the events of the switches that count from the first dose
+    _esClockArm(rx, ind, neq[0] + op->extraCmt, *xout, yp);
   }
 
 #if defined(__cplusplus)
