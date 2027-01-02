@@ -3166,6 +3166,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- Two or more lagged steady-state doses with a modeled `dur()` of 0, given at
+  the same time into one compartment, now solve as boluses; each read the
+  other regimen's records and the solve failed (#2635).
 - A steady-state infusion with a modeled `rate()` or `dur()`, where that or `f()`
   reads a state, now reaches the steady state of the same regimen given as repeated
   doses.  Every cycle kept the duration read before the cycles, and an infusion
@@ -3181,7 +3184,6 @@
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
-
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated
