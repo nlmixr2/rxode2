@@ -6,16 +6,6 @@ rxTest({
   # independent code path -- and the mechanism counters must show the tail
   # actually took the rows (salvaged from the removed hybrid strategy's
   # test file; the window/tail machinery it exercised is now the default).
-  .cmp <- function(a, b) {
-    cols <- grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
-    max(vapply(
-      cols,
-      function(cc) {
-        max(abs(a[[cc]] - b[[cc]]) / pmax(1e-8, abs(b[[cc]])))
-      },
-      0
-    ))
-  }
   .solve <- function(m, ncmt, oral0, ev, ...) {
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", ...)
   }
@@ -33,7 +23,7 @@ rxTest({
         invisible(.linCmtTestStats())
         tl <- .solve(m, ncmt, oral0, ev, linCmtSensType = "AD")
         st <- .linCmtTestStats()
-        expect_true(.cmp(tl, ref) < 1e-6)
+        expect_true(.linCmtTestRelDiff(tl, ref) < 1e-6)
         # the one kernel solves the rows with all directions in one forward pass
         expect_true(st[["dualRows"]] > 0L)
       }
@@ -47,7 +37,7 @@ rxTest({
     invisible(.linCmtTestStats())
     tl <- .solve(m, 2L, 0L, ev, linCmtSensType = "AD")
     st <- .linCmtTestStats()
-    expect_true(.cmp(tl, ref) < 1e-6)
+    expect_true(.linCmtTestRelDiff(tl, ref) < 1e-6)
     expect_true(st[["dualRows"]] > 0L)
   })
 
@@ -62,21 +52,11 @@ rxTest({
       sprintf("j14=linCmtB(%s)", sprintf(args, 1L, 4L))), collapse = "\n")))
     expect_equal(rxModelVars(m)$flags[["linCmtBraw"]], 1L)
     ev <- .linCmtTestEvDoseThenObs()
-    .cmpRaw <- function(a, b) {
-      cols <- c("cp", "d0", "d1", "j00", "j21", "j14")
-      max(vapply(
-        cols,
-        function(cc) {
-          max(abs(a[[cc]] - b[[cc]]) / pmax(1e-8, abs(b[[cc]])))
-        },
-        0
-      ))
-    }
     ref <- .solve(m, 2L, 1L, ev, linCmtSensType = "ADr")
     invisible(.linCmtTestStats())
     tl <- .solve(m, 2L, 1L, ev, linCmtSensType = "AD")
     st <- .linCmtTestStats()
-    expect_true(.cmpRaw(tl, ref) < 1e-6)
+    expect_true(.linCmtTestRelDiff(tl, ref, c("cp", "d0", "d1", "j00", "j21", "j14")) < 1e-6)
     expect_true(st[["dualRows"]] > 0L)
   })
 
@@ -119,7 +99,7 @@ rxTest({
     s1 <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", cores = 1L)
     for (rep in 1:3) {
       sN <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", cores = 2L)
-      expect_equal(.cmp(sN, s1), 0)
+      expect_equal(.linCmtTestRelDiff(sN, s1), 0)
     }
   })
 })
