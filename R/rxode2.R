@@ -1886,7 +1886,7 @@ rxTrans.default <- function(
 #' computation: it also leaves the parsed model in the C parser's state, which
 #' the code generator reads.  A caller that needs that state (rather than the
 #' returned model variables) has to translate for real, so it calls this
-#' directly -- see the `force` argument of [.rxModelVarsCharacter()].
+#' directly -- see the `force` argument of \code{.rxModelVarsCharacter()}.
 #'
 #' @inheritParams rxTrans
 #' @return a named vector of translated model properties, or the model
@@ -2279,7 +2279,7 @@ rxLastCompile <- function(what = c("msg", "stderr", "stdout", "c")) {
 #' @param stderr Character vector (or single string) of the compiler's
 #'   standard error.
 #'
-#' @param errLines Compiler diagnostics from [.rxCompileErrLines()].
+#' @param errLines Compiler diagnostics from \code{.rxCompileErrLines()}.
 #'
 #' @return `TRUE` when the failure points at the user's compiler setup
 #'   (nothing was compiled, a tool was missing, a library was not found)
@@ -2466,7 +2466,7 @@ rxNumLoaded <- function() {
 #' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
 #' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
 #' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
-#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' the build directory, not here), when \code{.rxShlibSameAsR()} is `FALSE`, or with
 #' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
 #' user Makevars, as in `R CMD SHLIB`.
 #'

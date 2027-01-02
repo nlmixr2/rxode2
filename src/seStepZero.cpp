@@ -10,7 +10,6 @@
  * (seThreshold.h); what the pass does not recognize leaves the text as it was.
  */
 #define STRICT_R_HEADERS
-#define R_NO_REMAP
 #include <R.h>
 #include <Rinternals.h>
 #include <cctype>

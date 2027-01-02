@@ -3823,11 +3823,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (.fun %in% c("printf", "Rprintf", "print")) {
           return(paste(deparse(x), collapse = ""))
         }
-        .udf <- try(get(.fun, envir = .rxToSE.envir$parent, mode = "function"), silent = TRUE)
-        if (inherits(.udf, "try-error")) {
-          .udf <- try(get(.fun, envir = rxode2::.udfEnvSet(NULL), mode = "function"), silent = TRUE)
-        }
-        if (inherits(.udf, "try-error")) {
+        .udf <- .udfModelGet(.fun, .rxToSE.envir$parent)
+        if (is.null(.udf)) {
           stop(sprintf(gettext("function '%s' or its derivatives are not supported in rxode2"), .fun), call. = FALSE)
         } else {
           .f <- formals(.udf)
@@ -5602,11 +5599,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         stop(paste0(.ret0[[1]], "() takes 0-1 arguments"))
       } else {
         .fun <- paste(.ret0[[1]])
-        .g <- try(get(.fun, envir = .rxFromSE.envir$parent, mode = "function"), silent = TRUE)
-        if (inherits(.g, "try-error")) {
-          .g <- try(get(.fun, envir = .udfEnvSet(NULL), mode = "function"), silent = TRUE)
-        }
-        if (inherits(.g, "try-error")) {
+        .g <- .udfModelGet(.fun, .rxFromSE.envir$parent)
+        if (is.null(.g)) {
           stop(sprintf(gettext("'%s' not supported in symengine->rxode2"), .fun), call. = FALSE)
         } else {
           .f <- formals(.g)

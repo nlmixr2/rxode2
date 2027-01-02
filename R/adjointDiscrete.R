@@ -1955,7 +1955,7 @@
 #' @param h2 second-order block (`.rxAdjointHvpText(tensor = TRUE)`): its expressions follow as
 #'   `rx__h2_<k>__`
 #' @param dose data frame `row`, `u`, `r`, `expr`: the nonzero entries of the dose / initial-condition blocks
-#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter `r - length(st)`), which join `h2`
+#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter \code{r - length(st)}), which join `h2`
 #' @return list: `text`, and per entry its 0-based `row` (i), `col` (j, or
 #'   `length(st) + p` for a parameter) and `val` (its `rx__jac_` state); `h2`: per second
 #'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`.
@@ -2033,7 +2033,7 @@
 #'
 #' Their `rx_expr_` definitions that no other line reads move in with them.
 #' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
-#' @param gate the `if (...) {` line
+#' @param gate the \code{if (...) \{} line
 #' @param gst the states of the on-request rows
 #' @return the lines; unchanged (every row on every call) when a line does not parse
 #' @noRd
