@@ -1,4 +1,3 @@
-#define R_NO_REMAP
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cmath>
@@ -156,4 +155,3 @@ void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
   }
   rxCrossEnsure(subj, p.n);
 }
-
