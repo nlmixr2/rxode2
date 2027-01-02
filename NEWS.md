@@ -90,6 +90,24 @@
   so a released nlmixr2est fit does not warn).  nlmixr2est builds its own omega parameter map; the released
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
+## Sensitivity models
+
+- `calcSens` no longer reads `podo0()` without a compartment as the last
+  compartment's `podo0()`, which changed the prediction (#3131).
+- A line assigning `m` before `mtime(m) <- expr` no longer follows it in a
+  generated model and moves the model time.
+- `rxOptExpr()` writes `if`/`else` and `while` as blocks (before, `rxode2()` could
+  not read the result, #3133) and reads models with `mtime()`.  In a model with
+  blocks only what reads unchanging values is shared.
+- `rxOptExpr()` no longer gives a repeated `d/dt()` read a temporary that cannot
+  be parsed.
+- The adjoint builds differentiate through a variable that `lag()` reads, also in
+  an initial condition; before, the derivative was 0 or wrong without a message,
+  or the call failed (#3223).
+- Third-order sensitivities of a right-hand side using `dosenum()`, `podo()` or
+  `dose()` with an estimated `alag()` stop with a message instead of returning
+  wrong numbers (#3225).
+
 ## Internal
 
 - `rxSolve()` no longer hashes a whole character `cmt` column when one of its
@@ -542,7 +560,13 @@
   these models used to skip pruning altogether (#2164).  The pruned model text carries a
   fingerprint (`rx__sensEvFp__`) of the modeled dose quantities, `mtime()` values and
   the parameters moving them, and compiling a model whose text no longer matches it (edited
-  after pruning) stops with an error instead of reading pruned states as 0 (#2479).
+  after pruning) stops with an error instead of reading pruned states as 0 (#2479).  So
+  does a model whose states show that it was pruned but that has no fingerprint (built
+  earlier), once it has a modeled dose quantity or `mtime()`; the contracted `rx_sg_*` /
+  `rx_as_*` copies of a seeded sweep model do not count as pruned.
+  The fingerprint also covers the `d/dt()` right-hand sides, initial conditions and dose
+  quantity expressions the sensitivities were built from, so a hand edit to one of them
+  that keeps its parameters is refused too instead of solving stale sensitivities (#2512).
 - The discrete adjoint's forward model z = (x, dx/deta) now covers a random effect in a modeled bioavailability `f()` or lag time `alag()`: `.rxAdjointDoseTangents()` writes the dose jump of the tangent states `dx_j/deta_k` (`dF/deta_k * amt`, and for a lag `-(f(x+) - f(x-)) dalag/deta_k`) as a `splitBolus()` / `splitInfusion()` dose of the tangent state with its own `f()`, so the engine's modeled-`f()` terms give the transposed jumps and the engine itself is unchanged.  Boluses and infusions (a data duration, a fixed rate, a modeled `rate()` or `dur()` including `RATE = -2`) are covered, and so are steady-state boluses (`ss = 1` and `ss = 2`) and steady-state infusions of a data or modeled rate or duration; the lag term of a bolus is exact also for a right-hand side that is not linear in the states.  Steady-state fixed-rate infusions with an eta in `f()`, an eta in `alag()` together with a modeled `f()`, `rate()` or `dur()` of an infusion, and several dosed compartments with such an eta stay with the forward sensitivities.
 - The discrete adjoint of `liblsodaadj` is now exact for steady-state doses the engine used to differentiate wrongly without saying so: a steady-state bolus or infusion into a compartment with a modeled `alag()` (the record's state is the periodic solution before the lagged dose: the period is recorded as flow lag, dose, flow `ii - lag`, and the lag enters at the dose boundary as `-(f(after) - f(before)) dlag/dp`), `ss = 2` superposition doses, and a steady-state infusion with a modeled `rate()` or `dur()`.  A random effect in a modeled `rate()` or `dur()` of an infusion (without steady state) is exact in the eta-tangent block: the tangent gets an infusion of the moving window plus the opposite bolus at its stop; with an eta in `f()` / `alag()` of a steady-state bolus the copies of the record are dosed in the same steady-state cycle.  `.rxAdjointDoseFixes()` reports what the engine gets right.  The one-step adjoint methods handle a window-start lagged steady-state bolus; the other lagged steady-state records stop with an error instead of a wrong gradient.
 - A dose record into a sensitivity compartment of an active event-sensitivity shape is ignored like a dose into a compartment the model does not have, in a model without `delay()` (a `delay()` model's translated event table carries its own records into its sensitivity compartments), so the records that dose the adjoint's tangent states (`.rxAdjointDoseTangents()`) do not reach the sensitivity states of a model solved on the same event table.
@@ -1145,6 +1169,23 @@
 
 ## Bug fixes
 
+- Two lagged dose rows at one time with different covariates
+  (`addlKeepsCov = FALSE`) keep both: the later row holds from there on, as
+  without `alag()` (#3220).
+
+- A table `etTrans()` translated for one model and solved with another keeps
+  the covariates that are constant in each subject (#3204), and the levels of
+  its character and factor covariates.  `iCov` still replaces such a covariate.
+
+- `method = "bs"` with `dense = TRUE` evaluates the model at its own times
+  when a step runs on past an observation.  A switch such as `if (tad() > 1.1)`
+  or a covariate that changes at observations gave wrong amounts without a
+  message (#3256).
+
+- `rxNorm()` keeps the `cmt()` lines of compartments that `splitBolus()`,
+  `f()` and the like named earlier, so the normalized model numbers its
+  compartments as the original does (#3264).
+
 ### Plotting
 
 - A derivative of order 3 of a function without a derivative rule (`rxD()`) is refused with the function's
@@ -1553,6 +1594,8 @@
   record is now iterated to its steady state as in an ODE model, instead of
   using the closed form of an added dose, which gave wrong amounts.
 
+- A model function with only a `model({})` block no longer picks up the `ini({})` of an earlier model function whose `model({})` never ran (for example because it errored first), which failed with "in the ini block but not in the model block" (#2703).
+- An `ini({})` whose function lost its exit handler (for example to `on.exit(add = FALSE)`) and then errored no longer leaks into the next `model({})` while an enclosing call such as `test_that()` or `source()` is still running; `model({})` drops it with a warning, as it cannot tell an error from a normal return once the handler is gone (#2800).
 - Fitting a model with nlmixr2 no longer stops with "function '...' or its derivatives are not supported in rxode2"
   when the model uses an R function that cannot be converted to C and is defined inside another function.  `rxToSE()`
   and `rxFromSE()` now look up the model's own functions first, as the parser does (#3163).
@@ -1560,6 +1603,7 @@
 - A model rebuilt from `ui$fun` (as nlmixr2 does before fitting) keeps the variables its own R functions read from outside
   the model function.  Solving or fitting it failed with "object '...' not found" (#3163).
 
+- An `ini({})` in a function called through a `%>%` pipe (for example piping `model()` into an `rxUi`) no longer loops while it records its calling frames; such a function can list itself as its own parent in `sys.parents()` (#2800).
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's

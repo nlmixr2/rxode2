@@ -2681,13 +2681,44 @@ static inline bool etTransKnotTakes(const std::vector<char> &inAdded, int row,
   return oldAdded == newAdded ? !oldHasCov : oldAdded;
 }
 
+// Do rows a and b of the covariate column col differ?
+static inline bool etTransCovDiffers(SEXP col, int a, int b) {
+  switch (TYPEOF(col)) {
+  case REALSXP: return !(REAL(col)[a] == REAL(col)[b] || (ISNAN(REAL(col)[a]) && ISNAN(REAL(col)[b])));
+  case INTSXP: return INTEGER(col)[a] != INTEGER(col)[b];
+  case LGLSXP: return LOGICAL(col)[a] != LOGICAL(col)[b];
+  case STRSXP: return STRING_ELT(col, a) != STRING_ELT(col, b);
+  default: return false;
+  }
+}
+
+// The evid column of a table that holds its knots (evid 8 rows), else NULL
+static inline const int *etTransKnotEvid(const IntegerVector &inEvid) {
+  return std::find(inEvid.begin(), inEvid.end(), 8) == inEvid.end() ? NULL : inEvid.begin();
+}
+
+// Does data row b need a knot of its own after the one of row a?  A table that
+// holds its knots gets them from those rows alone
+static bool etTransRowsCovDiffer(const List &inData, const std::vector<int> &covCol,
+                                 const CharacterVector &lName, const int *knotEvid, int a, int b) {
+  if (knotEvid != NULL && knotEvid[b] != 8) return false;
+  for (size_t c = 0; c < covCol.size(); ++c) {
+    int cc = covCol[c];
+    if (cc >= 0 && as<std::string>(lName[cc]) != "cmt" && etTransCovDiffers(inData[cc], a, b)) return true;
+  }
+  return false;
+}
+
 // Can input row `row` share the record that stands for row `old` (-1: none) at
 // its data time, taking it over when it should?  A data record replaces an added
 // one, never the other way around.  With a lag() of a covariate or of time
-// (inAdded) two data rows keep a record each, as without a lag
-template <class HasCov>
-static bool etTransKnotShared(int &old, int row, const std::vector<char> &inAdded, HasCov hasCov) {
+// (inAdded) two data rows keep a record each, as without a lag; so do two rows
+// whose covariates differ (the later one holds from there on under locf)
+template <class HasCov, class Differs>
+static bool etTransKnotShared(int &old, int row, const std::vector<char> &inAdded, HasCov hasCov,
+                              Differs differs) {
   if (row < 0 || row == old) return true;
+  if (old >= 0 && inAdded.empty() && hasCov(old) && hasCov(row) && differs(old, row)) return false;
   if (old >= 0 && !inAdded.empty() && !inAdded[old]) return inAdded[row] != 0;
   if (old < 0 || etTransKnotTakes(inAdded, row, old, hasCov(old))) old = row;
   return true;
@@ -2945,6 +2976,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         return inData;
       }
     }
+    // translated for another model: the covariates it holds apart become columns
+    inData = as<List>(getRxFn(".rxEtTranConstCov")(inData, iCov));
   }
 #ifdef rxSolveT
   REprintf("  Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -3399,6 +3432,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     return false;
   };
+  // the input's evid, when it holds knots already (set below)
+  const int *knotEvid = NULL;
+  auto rowCovDiffers = [&](int a, int b) -> bool {
+    return etTransRowsCovDiffer(inData, covCol, lName, knotEvid, a, b);
+  };
   std::vector<int> doseId;
   doseId.reserve(resSize);
   std::unordered_set<int> doseIdSet;
@@ -3449,7 +3487,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto addKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
-    if (it != knotRow.end() && etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData)) return;
+    if (it != knotRow.end() &&
+        etTransKnotShared(idxInput[it->second], row, inAdded, rowHasCovData, rowCovDiffers)) return;
     knotRow[key] = (int)idxInput.size();
     id.push_back(kid);
     evid.push_back(8);
@@ -3553,6 +3592,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (rxIsNumIntLgl(inData[evidCol])){
       inEvid = as<IntegerVector>(inData[evidCol]);
       hasEvid=true;
+      knotEvid = etTransKnotEvid(inEvid);
     } else {
       stop(_("event id ('evid') needs to be an integer"));
     }

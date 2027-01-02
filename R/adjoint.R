@@ -75,6 +75,17 @@ rxSolveAdjoint <- function(
   if (is.function(object)) rxode2::as.rxUi(object) else object
 }
 
+# The Jacobians of the adjoint builds, with the variables lag() keeps as symbols
+# followed to their definitions in the right-hand sides (see .rxSEfollow()); the
+# dosing modifiers are read through .rxAdjointGet()
+.rxAdjointJacobian <- function(model, st, calcSens) {
+  model$..followBy <- .rxSEres(c(st, calcSens))
+  for (.n in paste0("rx__d_dt_", st, "__")) {
+    assign(.n, .rxSEfollow(model, get(.n, envir = model)), envir = model)
+  }
+  invisible(.rxJacobian(model, c(st, calcSens)))
+}
+
 ## Dose compartment of each event row as a state name, defaulting a missing,
 ## NA or "(default)" cmt to the first state and mapping a cmt number to its state.
 .rxAdjointEvCmt <- function(ev, state) {
@@ -177,7 +188,7 @@ rxSolveAdjoint <- function(
     adjStates <- .st
   }
   adjStates <- intersect(.st, adjStates)
-  invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
+  .rxAdjointJacobian(.model, .st, calcSens)
   .adj <- rxode2::.rxAdjoint(.model, calcSens, adjStates)
   ## backward model in reversed time (forward states enter as covariates)
   .revMod <- rxode2::rxode2(paste(vapply(.adj, .rxAdjointNegLine, character(1)),
@@ -273,7 +284,7 @@ rxSolveAdjoint <- function(
     adjStates <- .st
   }
   adjStates <- intersect(.st, adjStates)
-  invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
+  .rxAdjointJacobian(.model, .st, calcSens)
 
   ## event detection (identical to .rxAdjointGradBuild)
   .ev <- .rxAdjExpandAddl(as.data.frame(events))
@@ -290,7 +301,7 @@ rxSolveAdjoint <- function(
     .t1 <- .ev$time[.dr][.k]
     .amt <- .ev$amt[.dr][.k]
     if (.rateCol[.k] == -1) {
-      .rSE <- get0(paste0("rx_rate_", .c, "_"), envir = .model, inherits = FALSE)
+      .rSE <- .rxAdjointGet(.model, "rx_rate_", .c, "_")
       if (is.null(.rSE)) {
         next
       }
@@ -305,7 +316,7 @@ rxSolveAdjoint <- function(
       )
       .kind <- "rate"
     } else {
-      .dSE <- get0(paste0("rx_dur_", .c, "_"), envir = .model, inherits = FALSE)
+      .dSE <- .rxAdjointGet(.model, "rx_dur_", .c, "_")
       if (is.null(.dSE)) {
         next
       }
@@ -340,7 +351,7 @@ rxSolveAdjoint <- function(
   .dLagStr <- list()
   .lagStr <- list()
   for (.c in unique(.doses$cmt[.doses$cmt %in% .st])) {
-    .fSE <- get0(paste0("rx_f_", .c, "_"), envir = .model, inherits = FALSE)
+    .fSE <- .rxAdjointGet(.model, "rx_f_", .c, "_")
     if (!is.null(.fSE)) {
       .dFexpr[[.c]] <- vapply(
         calcSens,
@@ -351,7 +362,7 @@ rxSolveAdjoint <- function(
         character(1)
       )
     }
-    .lSE <- get0(paste0("rx_lag_", .c, "_"), envir = .model, inherits = FALSE)
+    .lSE <- .rxAdjointGet(.model, "rx_lag_", .c, "_")
     if (!is.null(.lSE)) {
       .lagStr[[.c]] <- rxode2::rxFromSE(.lSE)
       .dLagStr[[.c]] <- vapply(
@@ -716,7 +727,7 @@ rxSolveAdjoint <- function(
   if (length(.st) == 0L) {
     stop("adjoint gradient requires a model with ODE states", call. = FALSE)
   }
-  invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
+  .rxAdjointJacobian(.model, .st, calcSens)
   ## symbolic prediction, dh/dy_i and dh/dtheta_p (eval in the symengine env
   ## directly; with() would ignore enclos and mis-resolve `pred`).
   .ph <- eval(parse(text = pred), envir = .model)
@@ -749,7 +760,7 @@ rxSolveAdjoint <- function(
     .t1 <- .ev$time[.dr][.k]
     .amt <- .ev$amt[.dr][.k]
     if (.rateCol[.k] == -1) {
-      .rSE <- get0(paste0("rx_rate_", .c, "_"), envir = .model, inherits = FALSE)
+      .rSE <- .rxAdjointGet(.model, "rx_rate_", .c, "_")
       if (is.null(.rSE)) {
         next
       }
@@ -764,7 +775,7 @@ rxSolveAdjoint <- function(
       )
       .kind <- "rate"
     } else {
-      .dSE <- get0(paste0("rx_dur_", .c, "_"), envir = .model, inherits = FALSE)
+      .dSE <- .rxAdjointGet(.model, "rx_dur_", .c, "_")
       if (is.null(.dSE)) {
         next
       }
@@ -855,7 +866,7 @@ rxSolveAdjoint <- function(
   .dLagStr <- list()
   .lagStr <- list()
   for (.c in unique(.doses$cmt[.doses$cmt %in% .st])) {
-    .fSE <- get0(paste0("rx_f_", .c, "_"), envir = .model, inherits = FALSE)
+    .fSE <- .rxAdjointGet(.model, "rx_f_", .c, "_")
     if (!is.null(.fSE)) {
       .dFexpr[[.c]] <- vapply(
         calcSens,
@@ -866,7 +877,7 @@ rxSolveAdjoint <- function(
         character(1)
       )
     }
-    .lSE <- get0(paste0("rx_lag_", .c, "_"), envir = .model, inherits = FALSE)
+    .lSE <- .rxAdjointGet(.model, "rx_lag_", .c, "_")
     if (!is.null(.lSE)) {
       .lagStr[[.c]] <- rxode2::rxFromSE(.lSE)
       .dLagStr[[.c]] <- vapply(
@@ -969,7 +980,7 @@ rxSolveAdjoint <- function(
   .rxSensIniSubs(model, st, start = TRUE)
   .ret <- list()
   for (.s in st) {
-    .iSE <- get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)
+    .iSE <- .rxAdjointGet(model, "rx_", .s, "_ini_0__")
     if (!inherits(.iSE, "Basic")) {
       next
     }

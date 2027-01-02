@@ -582,6 +582,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .nm <- paste0("rx_", .s, "_ini_0__")
     .ini <- get0(.nm, envir = model, inherits = FALSE)
     if (inherits(.ini, "Basic")) {
+      ## as the model text has it, for the fingerprint (.rxSensSrcExprs())
+      .asText <- paste0("..iniAsText_", .s)
+      if (!exists(.asText, envir = model, inherits = FALSE)) {
+        assign(.asText, .ini, envir = model)
+      }
       .early <- if (asWritten) .rxSensIniEarly(.norm, .pos, .s, .expr) else character(0)
       for (.p in setdiff(.set, .early)) {
         .ini <- .put(.ini, .p, get(paste0("rx_", .p, "_ini_0__"), envir = model))
@@ -720,7 +725,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .ret$zero <- .rxSensPrune(model, grd, s0se)
     ## a dropped state, even a whole pair, is fingerprinted: no modeled dose quantity
     if (length(.ret$zero) > 0L) {
-      assign("..sensEvFp", .rxSensEventFp(list(), .state, vars), envir = model)
+      assign("..sensEvFp", .rxSensEventFp(list(), .state, vars, model), envir = model)
     }
   } else {
     .r <- .rxSensEventPrune(model, grd, s0se, .ex, .state, vars, vars2, .order)
@@ -770,7 +775,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero <- .rxSensPrune(model, grd, s0se, .r2$seed, .r2$force)
   assign("..sens2Pruned", .changed || length(.zero) > 0L, envir = model)
   if (model$..sens2Pruned) {
-    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(model$..sensVars1, vars, vars2))), envir = model)
+    assign("..sensEvFp", .rxSensEventFp(ex, state, unique(c(model$..sensVars1, vars, vars2)), model), envir = model)
   }
   .rxSensKeepEachPair(model, grd, .zero)
 }
@@ -778,11 +783,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # Fingerprint of the modeled dose quantities / mtime() values `ex` (named
 # symengine expressions, none for a model without them) a pruned layout was
 # built for, each with the
-# parameters of `vars` it reads ("*" when it reads a state of `state`): a hash
-# below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
+# parameters of `vars` it reads ("*" when it reads a state of `state`), and of
+# the expressions the sensitivities were built from (.rxSensSrcExprs(), #2512):
+# a hash below 2^44, emitted as `rx__sensEvFp__~<hash>` and checked against the compiled
 # model (.rxSensEventFpCheck()).  Sorted by radix, so it does not depend on the
 # locale.
-.rxSensEventFp <- function(ex, state, vars) {
+.rxSensEventFp <- function(ex, state, vars, model) {
   .q <- vapply(
     names(ex),
     function(.n) {
@@ -793,12 +799,167 @@ rxExpandGrid <- function(x, y, type = 0L) {
     character(1),
     USE.NAMES = FALSE
   )
-  .x <- utf8ToInt(paste(sort(unique(.q), method = "radix"), collapse = " "))
+  .q <- c(.q, .rxSensSrcExprs(ex, model))
+  sprintf("%.0f", .rxSensHash(paste(sort(unique(.q), method = "radix"), collapse = " ")))
+}
+
+# Polynomial hash of a string, a whole number below 2^44.
+.rxSensHash <- function(x) {
   .h <- 0
-  for (.c in .x) {
+  for (.c in utf8ToInt(x)) {
     .h <- (.h * 257 + .c) %% 17592186044399
   }
-  sprintf("%.0f", .h)
+  .h
+}
+
+# The source expressions a layout's sensitivities were built from, as
+# "name=value" (.rxSensExprValue()): the modeled dose quantities / mtime() values
+# `ex` and the d/dt() and initial condition of each ODE state of `model` that is
+# not a sensitivity, internal or a contracted copy (a fully pruned state keeps no sensitivity, so its source is
+# not one of the states the layout's map lists).  An initial condition is read as
+# the text has it, before .rxSensIniSubs() puts in those it reads.
+.rxSensSrcExprs <- function(ex, model) {
+  .state <- grep("^rx__", rxStateOde(model), value = TRUE, invert = TRUE)
+  ## a seeded adjoint / Hessian sweep adds copies of the states to the model it was made from
+  .state <- .state[!.rxGeneratedCopy(.state)]
+  .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
+  .from <- c(paste0("rx__d_dt_", .state, "__"), paste0("..iniAsText_", .state))
+  .from <- ifelse(vapply(.from, exists, logical(1), envir = model, inherits = FALSE), .from, .nm)
+  .src <- c(ex, stats::setNames(lapply(.from, get0, envir = model, inherits = FALSE), .nm))
+  .src <- .src[!vapply(.src, is.null, logical(1))]
+  paste0(
+    names(.src),
+    "=",
+    vapply(.src, function(.e) .rxSensExprValue(rxFromSE(.e)), character(1), USE.NAMES = FALSE)
+  )
+}
+
+# A number in [0.5, 1.5) standing for a name (or a string constant).
+.rxSensNameValue <- function(x) {
+  0.5 + ((.rxSensHash(x) %% 1048573 + 1) * 0.6180339887498949) %% 1
+}
+
+# A stand-in for a function without a rewrite: linear in its arguments, with
+# weights given by its name.
+.rxSensMix <- function(name, args) {
+  .v <- vapply(args, function(.a) if (is.character(.a)) .rxSensNameValue(.a) else as.numeric(.a), numeric(1))
+  .w <- vapply(seq_along(.v), function(.i) .rxSensNameValue(paste0(name, ":", .i)), numeric(1))
+  .rxSensNameValue(paste0(name, "(", length(.v))) + sum(.w * .v)
+}
+
+# A stand-in for a comparison: 0 or 1, as a condition can be nested in itself
+# or multiplied with another.
+.rxSensBit <- function(name, args) {
+  ## squared, so the shift from editing a constant differs between the numbers tried
+  as.numeric((.rxSensMix(name, args)^2 * 997) %% 1 < 0.5)
+}
+
+# The truth value (0 or 1) of a condition.
+.rxSensTruth <- function(x) {
+  if (x == 0 || x == 1) as.numeric(x) else .rxSensBit("!=", list(x, 0))
+}
+
+# The functions rxToSE()/rxFromSE()/rxOptExpr() rewrite into one another, real
+# valued for any argument.
+.rxSensValueFuns <- local({
+  .log <- function(x) log(abs(x))
+  .gamma <- function(x) gamma(x)
+  .lgamma <- function(x) lgamma(x)
+  .pow <- function(x, y) if (y == round(y)) x^y else abs(x)^y
+  .phi <- function(x) stats::pnorm(x)
+  list(
+    "^" = .pow,
+    pow = .pow,
+    R_pow = .pow,
+    R_pow_di = .pow,
+    Rx_pow = .pow,
+    Rx_pow_di = .pow,
+    sqrt = function(x) sqrt(abs(x)),
+    log = .log,
+    log1p = function(x) .log(1 + x),
+    log10 = function(x) .log(x) / log(10),
+    log2 = function(x) .log(x) / log(2),
+    log1pexp = function(x) .log(1 + exp(x)),
+    abs = function(x) abs(x),
+    fabs = function(x) abs(x),
+    sinpi = function(x) sin(pi * x),
+    cospi = function(x) cos(pi * x),
+    tanpi = function(x) tan(pi * x),
+    gamma = .gamma,
+    gammafn = .gamma,
+    factorial = function(x) .gamma(x + 1),
+    lgamma = .lgamma,
+    lgammafn = .lgamma,
+    loggamma = .lgamma,
+    lgamma1p = function(x) .lgamma(x + 1),
+    lfactorial = function(x) .lgamma(x + 1),
+    phi = .phi,
+    pnorm = .phi,
+    normcdf = .phi,
+    erf = function(x) 2 * .phi(x * sqrt(2)) - 1,
+    ## symengine orders the arguments of these
+    max = function(...) .rxSensMix("max", sort(c(...))),
+    min = function(...) .rxSensMix("min", sort(c(...))),
+    ifelse = function(cond, yes, no) if (.rxSensTruth(cond) == 1) yes else no,
+    "==" = function(x, y) .rxSensBit("==", list(x, y)),
+    "<" = function(x, y) .rxSensBit("<", list(x, y)),
+    ">" = function(x, y) .rxSensBit(">", list(x, y)),
+    "<=" = function(x, y) .rxSensBit("<=", list(x, y)),
+    ">=" = function(x, y) .rxSensBit(">=", list(x, y)),
+    ## rxOptExpr() moves a condition to its own line, reloaded as (<condition>)!=0
+    "!=" = function(x, y) if (identical(y, 0)) .rxSensTruth(x) else .rxSensBit("!=", list(x, y)),
+    "!" = function(x) 1 - .rxSensTruth(x),
+    "&&" = function(x, y) .rxSensTruth(x) * .rxSensTruth(y),
+    "||" = function(x, y) max(.rxSensTruth(x), .rxSensTruth(y))
+  )
+})
+
+# The value of a model expression with every name at a number of its own, to 7
+# digits: at those numbers, at their negatives (abs()), at a few other numbers
+# (the branches of a condition), and with each name made large in turn (a term
+# too small to show otherwise).  Its text cannot be
+# compared: reloading writes cos(2*pi*t) for cospi(2*t), and orders terms
+# differently.  Text that does not evaluate is returned as it is.
+.rxSensExprValue <- function(text) {
+  .e <- tryCatch(parse(text = text, keep.source = FALSE)[[1]], error = function(e) NULL)
+  if (is.null(.e)) {
+    return(text)
+  }
+  .known <- c("+", "-", "*", "/", "(", "exp", "expm1", "sin", "cos", "tan", names(.rxSensValueFuns))
+  .funs <- setdiff(all.names(.e), .known)
+  .mix <- lapply(stats::setNames(.funs, .funs), function(.n) {
+    force(.n)
+    function(...) .rxSensMix(.n, list(...))
+  })
+  ## a constant and the time have two names: a power of pi is written with that of
+  ## symengine, and a reloaded tad() reads the time of its conditions
+  .e <- eval(call("substitute", .e, list(pi = quote(M_PI), rx_time_pk = quote(t))))
+  .vars <- all.vars(.e)
+  .isCnt <- .vars %in% names(.rxSEcnt)
+  .cnt <- lapply(.rxSEcnt[.vars[.isCnt]], function(.c) eval(str2lang(.c), list(E = exp(1)), baseenv()))
+  .parent <- list2env(c(.rxSensValueFuns, .mix, .cnt), parent = baseenv())
+  .base <- vapply(.vars[!.isCnt], .rxSensNameValue, numeric(1))
+  .at <- c(
+    list(.base),
+    if (length(.base) > 0L) list(-.base),
+    if (length(.base) > 0L) {
+      lapply(1:12, function(.i) vapply(paste0(names(.base), ":", .i), .rxSensNameValue, numeric(1)))
+    },
+    lapply(seq_along(.base), function(.i) .base * ifelse(seq_along(.base) == .i, 1e4, 1))
+  )
+  .v <- tryCatch(
+    suppressWarnings(vapply(
+      .at,
+      function(.p) as.numeric(eval(.e, stats::setNames(as.list(.p), names(.base)), .parent)),
+      numeric(1)
+    )),
+    error = function(e) NULL
+  )
+  if (is.null(.v)) {
+    return(text)
+  }
+  ## sorted: a rewrite can reorder the names
+  paste(sort(ifelse(is.finite(.v), sprintf("%.6e", .v + 0), "x"), method = "radix"), collapse = " ")
 }
 
 # The fingerprint line of a pruned second order (character(0) when none).
@@ -1024,6 +1185,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
   symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
 }
 
+# Does a right-hand side read dosenum()/podo()/dose() while a dose time moves
+# with a calcSens parameter?
+.rxMovedDoseReads <- function(model, state, params) {
+  .f <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  any(grepl("(^|[^A-Za-z0-9_.])(dosenum|podo0?|dose0?)\\(", vapply(.f, function(.e) paste(.e), ""))) &&
+    ## (the tlast() of some compartment then moves too)
+    !is.null(.rxTlSensInfo(
+      model,
+      state,
+      params,
+      lapply(.rxSEres(state), function(.s) symengine::Function("tlast")(symengine::Symbol(.s)))
+    ))
+}
+
 # Add the moving dose time to the sensitivity right-hand sides `.se` (rows of
 # `.grd`, rxExpandSens_() / rxExpandSens2_() order): first order
 # d(f)/d(tlast)*tau_p, second order, for g_q the first-order right-hand side,
@@ -1228,6 +1403,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
         )
       }
       .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+    }
+    ## and they change dosenum()/podo()/dose() at the moved time, for which the
+    ## third order has no jump
+    if (!missing(vars3) && .rxMovedDoseReads(model, .state, vars)) {
+      stop(
+        "third-order sensitivities are not supported for a right-hand side using ",
+        "dosenum()/podo()/dose() with a modeled alag()",
+        call. = FALSE
+      )
     }
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)

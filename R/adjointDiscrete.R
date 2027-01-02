@@ -32,8 +32,7 @@
   if (.ns == 0L) {
     stop("discrete adjoint requires a model with ODE states", call. = FALSE)
   }
-  invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
-  .model$..followBy <- .rxSEres(c(.st, calcSens)) # .rxSEfollow()
+  .rxAdjointJacobian(.model, .st, calcSens)
   ## bind each symengine object to a local before rxFromSE (NSE gotcha)
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
