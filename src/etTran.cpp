@@ -2209,6 +2209,37 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
 // (rxAddlCovDose).  A row splitInfusion() copies into several compartments has
 // a record in each; given `cmt`, a record links to the one in its own
 // compartment (#2619), else to the row's first record.
+// The input rows the links name (flags by row), empty when no link names one
+static std::vector<char> etTransLinkWanted(const std::vector<int>& link) {
+  int maxP = -1;
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] > maxP) maxP = link[i];
+  }
+  if (maxP < 0) return std::vector<char>();
+  std::vector<char> wanted((size_t)maxP + 1, 0);
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] >= 0) wanted[link[i]] = 1;
+  }
+  return wanted;
+}
+
+// The earlier input record a linked output row r points to, or -1: the record
+// in the row's own compartment when `cmt` is given, else the row's first record
+static int etTransLinkTarget(int p, int r, bool hasCmt, int cmtR,
+                             const std::unordered_map<int, int>& inputRow,
+                             const std::map<std::pair<int, int>, int>& inputRowCmt) {
+  int to = -1;
+  if (hasCmt) {
+    auto ic = inputRowCmt.find(std::make_pair(p, cmtR));
+    if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
+  }
+  if (to == -1) {
+    auto it = inputRow.find(p);
+    if (it != inputRow.end()) to = it->second;
+  }
+  return to;
+}
+
 static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& idxInput,
                                         const std::vector<char>& recImplied,
@@ -2216,16 +2247,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& evid,
                                         const std::vector<int>& cmt) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
-  // the input rows the links name, which are the only ones looked up below
-  int maxP = -1;
-  for (size_t i = 0; i < link.size(); ++i) {
-    if (link[i] > maxP) maxP = link[i];
-  }
-  if (maxP < 0) return IntegerVector(0);
-  std::vector<char> wanted((size_t)maxP + 1, 0);
-  for (size_t i = 0; i < link.size(); ++i) {
-    if (link[i] >= 0) wanted[link[i]] = 1;
-  }
+  std::vector<char> wanted = etTransLinkWanted(link);
+  if (wanted.empty()) return IntegerVector(0);
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
   bool hasCmt = cmt.size() == idxInput.size();
@@ -2237,15 +2260,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];
     if (p < 0) continue;
-    int to = -1;
-    if (hasCmt) {
-      auto ic = inputRowCmt.find(std::make_pair(p, cmt[outPre[r]]));
-      if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
-    }
-    if (to == -1) {
-      auto it = inputRow.find(p);
-      if (it != inputRow.end()) to = it->second;
-    }
+    int cmtR = hasCmt ? cmt[outPre[r]] : 0;
+    int to = etTransLinkTarget(p, r, hasCmt, cmtR, inputRow, inputRowCmt);
     if (to == -1 || to >= r) continue;
     ret.push_back(r + 1);
     ret.push_back(to + 1);
