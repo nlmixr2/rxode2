@@ -62,12 +62,25 @@ static inline int isFunctionTadType(transFunctions *tf) {
 		(tf->isPodo0 = !strcmp("podo0", tf->v)) ||
 		(tf->isDose0 = !strcmp("dose0", tf->v));
 }
+// The compartment of the last d/dt(), or the first one before any.  tb.lastDdt
+// is a symbol number, which __DDT#__ maps to the compartment's
+static inline void appendLastDdtCmt(sbuf *b) {
+  if (tb.hasDdt) {
+    sAppend(b, "__DDT%d__", tb.lastDdt);
+  } else {
+    sAppendN(b, "0", 1);
+  }
+}
+
 static inline int handleFunctionTadEmptyCcode(transFunctions *tf,char *v2) {
 	if (allSpaces(v2)){
 		// tad overall
 		if (tf->isPodo) {
-			sAppend(&sb, "_%s1(%d)", tf->v, tb.lastDdt);
-			sAppend(&sbDt, "_%s1(%d)", tf->v, tb.lastDdt);
+			sAppend(&sb, "_%s1(", tf->v);
+			sAppend(&sbDt, "_%s1(", tf->v);
+			appendLastDdtCmt(&sb);
+			appendLastDdtCmt(&sbDt);
+			aAppendN(")", 1);
 		} else {
 			sAppend(&sb, "_%s0()", tf->v);
 			sAppend(&sbDt, "_%s0()", tf->v);

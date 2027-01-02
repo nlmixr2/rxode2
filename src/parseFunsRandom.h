@@ -40,12 +40,16 @@ static inline int handleFunctionTransit(transFunctions *tf) {
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
     tb.doseHist = 1; // reads podo() and tad()
     if (ii == 2){
-      sAppend(&sb,   "_transit3P(%d, t, _cSub, ", tb.lastDdt);
-      sAppend(&sbDt, "_transit3P(%d, t, _cSub, ", tb.lastDdt);
+      aAppendN("_transit3P(", 11);
+      appendLastDdtCmt(&sb);
+      appendLastDdtCmt(&sbDt);
+      aAppendN(", t, _cSub, ", 12);
       sAppendN(&sbt,"transit(", 8);
     } else if (ii == 3){
-      sAppend(&sb,   "_transit4P(%d, t, _cSub, ", tb.lastDdt);
-      sAppend(&sbDt, "_transit4P(%d, t, _cSub, ", tb.lastDdt);
+      aAppendN("_transit4P(", 11);
+      appendLastDdtCmt(&sb);
+      appendLastDdtCmt(&sbDt);
+      aAppendN(", t, _cSub, ", 12);
       sAppendN(&sbt,"transit(", 8);
     } else {
       updateSyntaxCol();
