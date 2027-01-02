@@ -748,45 +748,40 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
 
 // A linCmt() model without ODE states numbers its endpoints after depot and central only, not after the
 // peripherals: dvid() and numbered data say 3 and 4 where the endpoints' cmt() names are the 4th and 5th
-// compartment.  The number before the first endpoint for such a model, else -1.
-static inline int linEndpointBase(int nState, const IntegerVector &mvDvid, int stateSize, int numLin,
-                                  int depotLin, int numSens) {
-  int nPeriph = numLin - depotLin - 1, nEnd = nState - stateSize;
-  if (nPeriph <= 0 || stateSize - numSens != numLin || nEnd != mvDvid.size()) return -1;
+// compartment or later.  The endpoints are the last compartments, after any other cmt().
+struct etLinEndpoints {
+  int first = 0;        // compartments before the first endpoint
+  std::vector<int> num; // the number each endpoint has in numbered data; empty for any other model
+  // the number of the compartment named `cmt` counts
+  int operator()(int cmt) const {
+    int k = cmt - first - 1;
+    return k >= 0 && k < (int)num.size() ? num[k] : cmt;
+  }
+  // The compartment names by the number an observation carries
+  CharacterVector names(const RObject &cmtInfo, const CharacterVector &state) const {
+    CharacterVector ret = clone(Rf_isNull(cmtInfo) ? state : as<CharacterVector>(cmtInfo));
+    for (size_t k = 0; k < num.size(); ++k) ret[num[k] - 1] = state[first + k];
+    return ret;
+  }
+};
+
+static inline etLinEndpoints linEndpoints(int nState, const IntegerVector &mvDvid, int stateSize, int numLin,
+                                          int numLinSens, int depotLin, int numCmt, int numSens) {
+  etLinEndpoints ret;
+  int nPeriph = numLin - depotLin - 1;
+  if (nPeriph <= 0 || stateSize - numSens != numLin) return ret;
   int base = numLin - nPeriph;
   IntegerVector dvid = clone(mvDvid);
   SORT(dvid.begin(), dvid.end());
-  for (int j = 0; j < nEnd; j++) {
-    if (dvid[j] != base + j + 1) return -1;
+  std::vector<int> num;
+  for (int d : dvid) {
+    if (d <= base) continue; // an endpoint on depot or central
+    if (d != base + (int)num.size() + 1) return ret;
+    num.push_back(getCmtNum(d, numLin, numLinSens, depotLin, numCmt, numSens, false));
   }
-  return base;
-}
-
-// Is a record a dose, by its evid or, without one, by its amt?
-static inline bool linEndpointIsDose(R_xlen_t i, const IntegerVector &evid, const NumericVector &amt) {
-  if (i < evid.size()) return evid[i] != 0 && evid[i] != 2 && evid[i] != 3;
-  return i < amt.size() && !ISNAN(amt[i]) && amt[i] != 0;
-}
-
-// Give an endpoint named in the data column `col` the model's own number in `out`, read as numbered data are.
-// Only where the record is no dose: the number is that of a peripheral compartment to a dose.
-static inline void toCmtLinEndpoints(IntegerVector &out, SEXP col, const IntegerVector &evid,
-                                     const NumericVector &amt, int base, int nState, int stateSize,
-                                     int numLin, int numLinSens, int depotLin, int numCmt, int numSens) {
-  if (base == -1 || !(rxIsChar(col) || rxIsFactor(col))) return;
-  for (int i = out.size(); i--;) {
-    if (out[i] > stateSize && out[i] <= nState && !linEndpointIsDose(i, evid, amt)) {
-      out[i] = getCmtNum(base + out[i] - stateSize, numLin, numLinSens, depotLin,
-                         numCmt, numSens, false);
-    }
-  }
-}
-
-// The compartment names by the number an observation carries: endpoints at the model's own numbers.
-static inline CharacterVector linEndpointNames(const RObject &cmtInfo, const CharacterVector &state,
-                                               int base, int stateSize) {
-  CharacterVector ret = clone(Rf_isNull(cmtInfo) ? state : as<CharacterVector>(cmtInfo));
-  for (int j = stateSize; base != -1 && j < state.size(); j++) ret[base + j - stateSize] = state[j];
+  if ((int)num.size() > nState - stateSize) return ret;
+  ret.first = nState - num.size();
+  ret.num = num;
   return ret;
 }
 
@@ -3701,17 +3696,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       stop(_("amount ('amt') needs to be a number"));
     }
   }
-  const int linEndBase = linEndpointBase(state.size(), mv[RxMv_dvid], state0.size(), numLin,
-                                         depotLin, numSens);
-  const IntegerVector linEvid = hasEvid && !evidIsMDV ? inEvid : IntegerVector(0);
-  if (cmtCol != -1) {
-    toCmtLinEndpoints(inCmt, inData[cmtCol], linEvid, inAmt, linEndBase, state.size(), state0.size(),
-                      numLin, numLinSens, depotLin, numCmt, numSens);
-  }
-  if (dvidCol != -1) {
-    toCmtLinEndpoints(inDvid, inData[dvidCol], linEvid, inAmt, linEndBase, state.size(), state0.size(),
-                      numLin, numLinSens, depotLin, numCmt, numSens);
-  }
+  const etLinEndpoints linEnd = linEndpoints(state.size(), mv[RxMv_dvid], state0.size(), numLin,
+                                             numLinSens, depotLin, numCmt, numSens);
+  // only a name counts compartments; a number already is the endpoint's
+  const bool cmtNamed = cmtCol != -1 && (rxIsChar(inData[cmtCol]) || rxIsFactor(inData[cmtCol]));
+  const bool dvidNamed = dvidCol != -1 && (rxIsChar(inData[dvidCol]) || rxIsFactor(inData[dvidCol]));
   NumericVector inIi;
   if (iiCol != -1) {
     if (rxIsNumIntLgl(inData[iiCol])) {
@@ -4318,6 +4307,16 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         (evidCol == -1 ? cevid > 99 : (cevid == 1 || cevid == 4 || cevid == 7))) {
       etTransModeledCheckAdd(modeledChk, statePropSplit, cmt, rateI,
                              knotSplit.size() >= 2 ? knotSplit[0] : 0);
+    }
+    // An endpoint named on an observation or EVID 2 record gets its number.  Not on a dose (or reset):
+    // the number is that of a peripheral compartment there.
+    if (cevid == 0 || cevid == 2) {
+      if (cmtNamed) {
+        cmt = linEnd(cmt);
+        cmt100 = cmt / 100;
+        cmt99 = cmt - cmt100 * 100;
+      }
+      if (dvidNamed) inDvid[i] = linEnd(inDvid[i]);
     }
     // set when the row carries a hand-encoded classic internal evid, which is
     // emitted verbatim rather than translated
@@ -6143,7 +6142,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_mixUnif] = mixUnif;
   e[RxTrans_nobsMean] = obsD.all.mean;
   e[RxTrans_nobsSd] = obsD.all.sd();
-  e[RxTrans_nobsCmt] = obsD.byCmtDf(linEndpointNames(cmtInfo, state, linEndBase, state0.size()));
+  e[RxTrans_nobsCmt] = obsD.byCmtDf(linEnd.names(cmtInfo, state));
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;

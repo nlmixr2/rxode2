@@ -53,6 +53,108 @@ rxTest({
     }
   })
 
+  # a 2-compartment oral model: endpoints cp, cq are 3, 4 in numbered data, the 4th and 5th compartments
+  two <- function(extra = "") {
+    f <- eval(parse(
+      text = paste0(
+        "function() {
+      ini({ tka <- 0.45; tcl <- 1; tv <- 3.45; tq <- 0; tvp <- 3; a <- 0.7; b <- 0.7 })
+      model({ ka <- exp(tka); cl <- exp(tcl); v <- exp(tv); q <- exp(tq); vp <- exp(tvp)
+        ",
+        extra,
+        "
+        cp <- linCmt(); cq <- cp / 2
+        cp ~ add(a); cq ~ add(b) })
+    }"
+      )
+    ))
+    suppressMessages(rxode2(f))$simulationModel
+  }
+  same <- function(mod, named, numbered) {
+    d <- function(cmt) cbind(named, cmt = cmt)[, c(setdiff(names(named), "cmt"), "cmt")]
+    .a <- suppressWarnings(etTrans(d(named$cmt), mod))
+    .b <- suppressWarnings(etTrans(d(numbered), mod))
+    expect_equal(as.list(as.data.frame(.a)), as.list(as.data.frame(.b)))
+  }
+
+  test_that("named endpoints on records the row loop reads as observations or EVID 2", {
+    mod <- two()
+    d <- data.frame(id = 1, time = c(0, 1, 2), amt = c(100, 0, 0), dv = c(NA, 2, 1), cmt = c("depot", "cq", "cp"))
+    # a missing EVID without dose information
+    same(mod, cbind(d, evid = c(1, NA, 0)), c(1, 4, 3))
+    # MDV for EVID, with an amount beside the observation
+    .d <- d
+    .d$amt[2] <- 50
+    same(mod, cbind(.d, mdv = c(1, 0, 0)), c(1, 4, 3))
+    # EVID 2 and a missing observation
+    same(mod, cbind(d, evid = c(1, 2, 0)), c(1, 4, 3))
+    same(mod, cbind(d, mdv = c(1, 1, 0)), c(1, 4, 3))
+    # a dvid column that names them
+    .d <- d[, c("id", "time", "amt", "dv")]
+    .d$evid <- c(1, 0, 0)
+    expect_equal(
+      etTrans(cbind(.d, dvid = c("cp", "cq", "cp")), mod)$CMT,
+      etTrans(cbind(.d, dvid = c(1, 2, 1)), mod)$CMT
+    )
+  })
+
+  test_that("a dose that the row loop reads from an EVID 0 record, or a reset, is not renumbered", {
+    mod <- two()
+    # no DV and an amount: a dose, which an endpoint name ignores (number 4 is not a dose into `cq`)
+    d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2),
+      amt = c(100, 50, 0),
+      evid = c(1, 0, 0),
+      dv = c(NA, NA, 1),
+      cmt = c("depot", "cp", "cp")
+    )
+    .e <- suppressWarnings(etTrans(d, mod))
+    .one <- suppressWarnings(etTrans(d[-2, ], mod))
+    expect_equal(.e$CMT[.e$EVID != 0 & .e$AMT %in% 50], 4L)
+    .s <- function(d) suppressWarnings(rxSolve(mod, d, returnType = "data.frame"))
+    .x <- .s(d)
+    expect_equal(.x$cp[.x$time == 2], .s(d[-2, ])$cp)
+    # a reset
+    d$evid <- c(1, 3, 0)
+    d$amt <- c(100, 0, 0)
+    expect_equal(etTrans(d, mod)$CMT[2], 4L)
+  })
+
+  test_that("another cmt() in the model does not stop the endpoints from being found by name", {
+    mod <- two("cmt(eff)")
+    d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2),
+      amt = c(100, 0, 0),
+      evid = c(1, 0, 0),
+      dv = c(NA, 2, 1),
+      cmt = c("depot", "cq", "cp")
+    )
+    same(mod, d, c(1, 4, 3))
+    .n <- rxSparseRich(etTrans(d, mod))$endpoint
+    expect_equal(sort(as.character(.n$endpoint)), c("cp", "cq"))
+  })
+
+  test_that("with sensitivities the endpoints are named at the numbers their observations carry", {
+    mod <- rxode2("cp = linCmt(cl, v, q, vp, ka)\ncq = cp/2\ncmt(cp)\ncmt(cq)\ndvid(3,4)",
+                  calcSens = c("cl", "v"))
+    d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2),
+      amt = c(100, 0, 0),
+      evid = c(1, 0, 0),
+      dv = c(NA, 2, 1),
+      cmt = c("depot", "cq", "cp")
+    )
+    same(mod, d, c(1, 4, 3))
+    for (.cmt in list(d$cmt, c(1, 4, 3))) {
+      d$cmt <- .cmt
+      .n <- rxSparseRich(etTrans(d, mod))$endpoint
+      expect_equal(sort(as.character(.n$endpoint)), c("cp", "cq"))
+    }
+  })
+
   test_that("a model that numbers its compartments by position keeps them", {
     mod <- rxode2({
       cp <- linCmt(ka, cl, v, q, vp)
