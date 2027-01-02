@@ -236,6 +236,47 @@ rxTest({
     expect_equal(.b, .a, tolerance = 1e-8)
   })
 
+  test_that("an event table given as params gets the jump", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"))
+    .ev <- .scen$doseT0
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))
+    .df <- as.data.frame(.ev)
+    .df$k <- .p[["k"]]
+    .df$tau <- .p[["tau"]]
+    .b <- as.data.frame(rxSolve(.m, .df))
+    expect_gt(max(abs(.a$rx__sens_central_BY_tau__)), 2)
+    expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # the warning reads it too, once
+    .mWt <- rxode2("d/dt(central) <- -k * delay(central, tau * exp(0.01 * WT))", calcSens = c("k", "tau"))
+    .dfWt <- .df
+    .dfWt$WT <- seq(60, 80, length.out = nrow(.dfWt))
+    .n <- 0L
+    withCallingHandlers(rxSolve(.mWt, .dfWt), rxDelaySensJumpWarning = function(w) {
+      .n <<- .n + 1L
+      invokeRestart("muffleWarning")
+    })
+    expect_equal(.n, 1L)
+    # the event table and the parameters given in each other's place
+    .s <- as.data.frame(rxSolve(.m, as.data.frame(.ev), .p))
+    expect_equal(.s$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # and when chunked
+    .df2 <- as.data.frame(.ev |> et(id = 1:2))
+    .df2$k <- .p[["k"]]
+    .df2$tau <- .p[["tau"]]
+    .f <- tempfile("rxDelayJump")
+    on.exit(unlink(paste0(.f, "*")), add = TRUE)
+    .c <- as.data.frame(rxSolve(.m, .df2, file = .f, chunkSize = 1))
+    expect_equal(.c$rx__sens_central_BY_tau__, rep(.a$rx__sens_central_BY_tau__, 2), tolerance = 1e-6)
+    # the second-order jump, unchunked and chunked
+    .m2 <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .a2 <- as.data.frame(rxSolve(.m2, .ev, params = .p))$rx__sens_central_BY_tau_BY_tau__
+    expect_gt(max(abs(.a2)), 0)
+    .b2 <- as.data.frame(rxSolve(.m2, .df))$rx__sens_central_BY_tau_BY_tau__
+    expect_equal(.b2, .a2, tolerance = 1e-6)
+    .c2 <- as.data.frame(rxSolve(.m2, .df2, file = .f, chunkSize = 1))$rx__sens_central_BY_tau_BY_tau__
+    expect_equal(.c2, rep(.a2, 2), tolerance = 1e-6)
+  })
+
   test_that("a chunked solve applies the jump once", {
     .m <- rxode2(.txt, calcSens = c("k", "tau"))
     .ev <- .scen$doseT0 |> et(id = 1:2)
