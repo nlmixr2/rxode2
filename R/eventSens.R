@@ -4258,7 +4258,11 @@ rxEventSensDeactivate <- function() {
 #' (`.rxSensEventPrune()`) carries the fingerprint `rx__sensEvFp__~<hash>` of
 #' those quantities and the parameters each reads (`.rxSensEventFp()`).  When
 #' the model text no longer gives the same fingerprint (edited after pruning),
-#' the pruned rows and first-order structural zeros would be read as 0.
+#' the pruned rows and first-order structural zeros would be read as 0.  The
+#' fingerprint also covers the d/dt(), initial conditions and dose-quantity
+#' expressions, so an edit keeping their parameters is refused too (#2512).  A
+#' layout that looks pruned without a fingerprint is refused once the model has
+#' a modeled dose quantity or mtime().
 #'
 #' Run by `rxode2()` for every sensitivity model, whatever its event-sensitivity
 #' mode (the finite-difference fallback reads the pruned layout too).
@@ -4273,6 +4277,19 @@ rxEventSensDeactivate <- function() {
     gregexpr("(?m)^rx__sensEvFp__[~=][0-9]+(\\.[0-9]*)?([eE][+]?[0-9]+)?(?=;|$)", .mv$model["normModel"], perl = TRUE)
   )[[1]]
   if (length(.fp) == 0L) {
+    ## a pruned layout without one (built before fingerprints, or the line
+    ## removed) cannot tell its dose quantities: refuse it once it has one
+    if (
+      (length(unlist(.rxEventSensProp(.mv))) > 0L || isTRUE(as.integer(.mv$nMtime) > 0L)) &&
+        .rxSensLooksPruned(.mv)
+    ) {
+      stop(
+        "the model's pruned sensitivities were built without the modeled ",
+        "alag()/f()/rate()/dur()/mtime() it has now; rebuild the sensitivities from the ",
+        "edited model, or build them with prune = FALSE",
+        call. = FALSE
+      )
+    }
     return(invisible(NULL))
   }
   map <- .rxEventSensMap(obj)
@@ -4281,17 +4298,18 @@ rxEventSensDeactivate <- function() {
     ## every sensitivity pruned: the physical ODE states, no parameter
     .st <- grep("^rx__", .mv$normal.state, value = TRUE, invert = TRUE)
   }
-  .s <- .rxLoadPrune(obj, doConst = FALSE)
+  .s <- .rxLoadPrune(obj, doConst = FALSE, pkTime = TRUE)
   .vars <- unique(c(map$sensParams, map$map2$q))
   .ex <- .rxSensEventExprs(.s, .st)
-  .now <- .rxSensEventFp(.ex, .st, .vars)
+  .now <- .rxSensEventFp(.ex, .st, .vars, .s)
   ## read as a number (a rewrite may use scientific notation); an mtime() whose
   ## value did not load cannot be fingerprinted
   .old <- suppressWarnings(as.numeric(sub("^rx__sensEvFp__[~=]", "", .fp)))
   if (anyNA(.old) || any(.old != as.numeric(.now)) || length(setdiff(.s$..mtimeVars, .s$..mtimeOrd)) > 0L) {
     stop(
       "the model's pruned sensitivities were built for other modeled ",
-      "alag()/f()/rate()/dur()/mtime() (or parameters moving them) than the model has now; ",
+      "alag()/f()/rate()/dur()/mtime() (or parameters moving them), d/dt() or initial ",
+      "conditions than the model has now; ",
       "rebuild the sensitivities from the edited model, or build them with prune = FALSE",
       call. = FALSE
     )

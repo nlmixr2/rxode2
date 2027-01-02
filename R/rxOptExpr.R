@@ -177,6 +177,8 @@
       return(paste0("alag(", ..rxOptLhs(x[[2]]), ")"))
     } else if (identical(x[[1]], quote(`dur`))) {
       return(paste0("dur(", ..rxOptLhs(x[[2]]), ")"))
+    } else if (identical(x[[1]], quote(`mtime`))) {
+      return(paste0("mtime(", ..rxOptLhs(x[[2]]), ")"))
     } else if (identical(x[[1]], quote(`past`))) {
       ## The delay duration is an ordinary expression, not a left-hand side, so it
       ## is rendered by the right-hand-side optimizer rather than by this one --
@@ -420,6 +422,10 @@
       return(paste(c(.extra, .ret), collapse = "\n"))
     } else if (identical(x[[1]], quote(`[`))) {
       return(paste0(..rxOpt(x[[2]]), "[", ..rxOpt(x[[3]]), "]"))
+    } else if (identical(x[[1]], quote(`if`)) || identical(x[[1]], quote(`while`))) {
+      return(.rxOptBlock(x))
+    } else if (identical(x[[1]], quote(`break`))) {
+      return("break")
     } else {
       .ret0 <- lapply(x, ..rxOpt)
       .ret <- paste0(.ret0[[1]], "(")
@@ -431,6 +437,42 @@
       return(.ret)
     }
   }
+}
+
+# An `if` / `else` or `while` statement, written as the blocks the parser reads
+.rxOptBlock <- function(x) {
+  # (the condition as written: nothing in it is shared, and a string keeps its quotes)
+  .ret <- c(paste0(as.character(x[[1]]), " (", deparse1(x[[2]]), ") {"), .rxOptBody(x[[3]]))
+  if (length(x) == 4L) {
+    .ret <- c(.ret, "}", "else {", .rxOptBody(x[[4]]))
+  }
+  .rxOptHoist(c(.ret, "}"))
+}
+
+.rxOptBody <- function(x) {
+  unlist(..rxOpt(if (identical(x[[1]], quote(`{`))) x else call("{", x)))
+}
+
+# A temporary is defined at its first use, which in a block only runs with the
+# block; what follows would read it unset.  In a model with blocks a temporary
+# reads nothing that changes (.rxOptChanging()), so each goes in front of its
+# block.
+.rxOptHoist <- function(lines) {
+  .l <- unlist(strsplit(lines, "\n", fixed = TRUE))
+  .up <- .rxOptSsaLhs(.l) %in% unlist(.rxOptEnv$.rep)
+  c(.l[.up], .l[!.up])
+}
+
+# a line opening an if/while block
+.rxOptBlockRe <- "(^|\n)[ \t}]*(if|while)[ \t]*\\("
+
+# The variables of a model with if/while blocks whose value changes: assigned
+# more than once, in a block, after a line that reads it, or by mtime().  A
+# block that runs zero, one or many times leaves no place to say which value a
+# line reads, so nothing that reads one of them is shared.
+.rxOptChanging <- function(norm, ssa) {
+  .mtime <- regmatches(norm, gregexpr("(?<=mtime\\()[^)]+", norm, perl = TRUE))[[1]]
+  c(ssa$cand, .mtime)
 }
 
 # -- Chunked optimization ------------------------------------------------------
@@ -871,7 +913,8 @@
 
 .rxOptPrefixUsed <- function(prefix, txt) {
   any(grepl(
-    paste0("(^|[^A-Za-z0-9_.])", prefix, "[0-9]+($|[^A-Za-z0-9_.])"),
+    # (.rxOptSsa() writes a reassigned temporary as rx__ssa<k>__<name>)
+    paste0("(^|[^A-Za-z0-9_.]|rx__ssax*[0-9]+__)", prefix, "[0-9]+($|[^A-Za-z0-9_.])"),
     txt
   ))
 }
@@ -1064,9 +1107,12 @@
   # below it against 3-9x gained above, so the threshold sits below the knee.
   # A model with few but enormous lines is chunked; one with many short lines is
   # not, which is the opposite of what the line count would have decided.
+  # A model with if/while blocks is not split: a chunk could hold part of a
+  # block, and what changes in it is a property of the whole model.
   if (
     nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
-      length(.ln) <= chunkLines
+      length(.ln) <= chunkLines ||
+      grepl(.rxOptBlockRe, .txt)
   ) {
     return(.rxOptExprOnce(
       .txt,
@@ -1270,9 +1316,10 @@
 
 # History calls (lag()/lead()/diff()/first()/last() and their 0 variants) are
 # never hoisted: hoisting one could move a self-recursive `x = f(lag(x, 1))`
-# reference above the assignment of x, which the parser rejects.  Mirrored by
-# csHasHistCall() in src/rxCseSel.h.
-.rxOptHistRe <- "(^|[^A-Za-z0-9_.])(lag|lead|diff)0?\\(|(^|[^A-Za-z0-9_.])(first|last)\\("
+# reference above the assignment of x, which the parser rejects.  Nor is a
+# d/dt() read (`dt(`): its value is set by the d/dt() lines, and its parts are
+# not expressions.  Mirrored by csHasHistCall() in src/rxCseSel.h.
+.rxOptHistRe <- "(^|[^A-Za-z0-9_.])(lag|lead|diff)0?\\(|(^|[^A-Za-z0-9_.])(first|last|dt)\\("
 
 # Calls that are never shared, since each evaluation can differ: random draws,
 # simeta()/simeps(), mixtures, and functions registered with rxImpureFun().
@@ -1679,12 +1726,16 @@ rxOptExpr <- function(
   if (!is.null(.ssa)) {
     .norm <- .ssa$txt
   }
+  # (with blocks, a temporary can read only what never changes; a linCmtB() state read does)
+  .block <- grepl(.rxOptBlockRe, .norm)
   ## The C pass first; it returns NA when it will not reproduce the R walker
   ## exactly, and the R implementation below then runs.  Chunking calls this
   ## same whole-model path once per chunk, so chunks go through C too.
-  .norm <- .rxOptLinCmtMarkStateReads(.norm)
+  if (!.block) {
+    .norm <- .rxOptLinCmtMarkStateReads(.norm)
+  }
   .impure <- .rxOptImpureCalls(.norm)
-  .cse <- .rxOptExprC(.norm, .impure, .expensive)
+  .cse <- if (.block) NA_character_ else .rxOptExprC(.norm, .impure, .expensive)
   if (!is.na(.cse)) {
     return(.rxIniShow(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa), .ini$ini))
   }
@@ -1715,6 +1766,12 @@ rxOptExpr <- function(
   .thetaEtaR <- rex::rex(start, or("THETA[", "ETA["), any_numbers, "]", end)
   .exprs <- .exprs[regexpr(.thetaEtaR, .exprs, perl = TRUE) == -1]
   .exprs <- .exprs[!grepl(.rxOptHistRe, .exprs, perl = TRUE)]
+  if (.block) {
+    .txt <- .rxOptSsaUndo(.exprs, .ssa)
+    .read <- regmatches(.txt, gregexpr(.rxOptSsaIdRe, .txt, perl = TRUE))
+    .changing <- .rxOptChanging(.norm, .ssa)
+    .exprs <- .exprs[!vapply(.read, function(.r) any(.r %in% .changing), logical(1))]
+  }
   if (length(.impure) > 0L) {
     .exprs <- .exprs[!grepl(.rxOptCallRe(.impure), .exprs, perl = TRUE)]
   }

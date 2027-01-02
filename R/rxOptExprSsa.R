@@ -96,7 +96,8 @@
 #'
 #' @param norm normalized model text (rxNorm())
 #' @return `NULL` when no variable needs versioning, otherwise a list with the
-#'   versioned text `txt` and the `prefix` that .rxOptSsaUndo() removes
+#'   versioned text `txt`, the `prefix` that .rxOptSsaUndo() removes and the
+#'   versioned variables `cand`
 #' @author Matthew L. Fidler
 #' @noRd
 .rxOptSsa <- function(norm) {
@@ -178,7 +179,7 @@
       .stack[[length(.stack) + 1L]] <- character(0)
     }
   }
-  list(txt = paste(.out, collapse = "\n"), prefix = .prefix)
+  list(txt = paste(.out, collapse = "\n"), prefix = .prefix, cand = .cand)
 }
 
 #' Undo .rxOptSsa() in the optimized text
