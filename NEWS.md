@@ -144,6 +144,8 @@
 
 ## New features
 
+- New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
+  observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
   `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
   gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.

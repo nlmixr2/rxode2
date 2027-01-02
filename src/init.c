@@ -572,6 +572,7 @@ SEXP _rxode2_parse_strncmpci(void);
 
 SEXP _rxode2_rxIsEt2(SEXP);
 SEXP _rxode2_etTransEvidIsObs(SEXP);
+SEXP _rxode2_etTransEvid_(SEXP);
 SEXP _rxode2_etTransGetEvidIsObs(void);
 SEXP _rxode2_etTransGetStrCmp(void);
 SEXP _rxode2_rxTranslateOneEvent_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -1313,6 +1314,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSetIni0", (DL_FUNC) &_rxode2_rxSetIni0, 1},
     {"_rxode2_rxGetIni0", (DL_FUNC) &_rxode2_rxGetIni0, 0},
     {"_rxode2_etTransEvidIsObs", (DL_FUNC) &_rxode2_etTransEvidIsObs, 1},
+    {"_rxode2_etTransEvid_", (DL_FUNC) &_rxode2_etTransEvid_, 1},
     {"_rxode2_etTransGetEvidIsObs", (DL_FUNC) &_rxode2_etTransGetEvidIsObs, 0},
     {"_rxode2_etTransGetStrCmp", (DL_FUNC) &_rxode2_etTransGetStrCmp, 0},
     {"_rxode2_rxTranslateOneEvent_", (DL_FUNC) &_rxode2_rxTranslateOneEvent_, 9},

@@ -240,6 +240,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// etTransEvid_
+IntegerVector etTransEvid_(List data);
+RcppExport SEXP _rxode2_etTransEvid_(SEXP dataSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    rcpp_result_gen = Rcpp::wrap(etTransEvid_(data));
+    return rcpp_result_gen;
+END_RCPP
+}
 // etTransGetEvidIsObs
 bool etTransGetEvidIsObs();
 RcppExport SEXP _rxode2_etTransGetEvidIsObs() {
