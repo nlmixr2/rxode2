@@ -374,7 +374,7 @@ struct rk4sTanEng : rk4sTan {
     rxMemAssign(adjointSweep, J, (size_t)nBase * (nBase + np), 0.0);
     std::vector<double> a(eff, 0.0);
     rk4s_eval_jac(cSub, t, y.data(), nBase, np, op->adjFxOff, op->adjFpOff, a.data(), eff, ind, &J[0],
-                  &J[(size_t)nBase * nBase]);
+                  J.data() + (size_t)nBase * nBase);
   }
   const double *hessAt(double t, const std::vector<double> &y) { return pairs->eval(t, y.data()); }
   rxAdjPairs::Row rowsOf(const std::vector<double> &J) const {
@@ -454,15 +454,16 @@ struct rk4sTanEng : rk4sTan {
       rxMemAssign(adjointSweep, A, eff, 0.0);
       at(cur, post ? rec[cur].post : rec[cur].pre, [&] {
         const rxAdjRhsAt rhs(t);
-        rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, &o[0], &o[nx]); });
+        rk4s_eval_jac(cSub, t, y, nBase, np, op->adjFxOff, op->adjFpOff, A.data(), eff, ind, o.data(),
+                      o.data() + nx); });
       for (int s = 0; s < nBase; ++s) if (isOff(cur, s, post)) {   // (held in the solve)
         std::fill_n(&o[(size_t)s * nBase], nBase, 0.0);
-        std::fill_n(&o[nx + (size_t)s * np], np, 0.0);
+        std::fill_n(o.data() + nx + (size_t)s * np, np, 0.0);
       }
     });
   }
   template <class Fn> void eachJ(const std::vector<double> &J, int s, Fn &&fn) const {
-    const double *x = &J[(size_t)s * nBase], *p = &J[(size_t)nBase * nBase + (size_t)s * np];
+    const double *x = J.data() + (size_t)s * nBase, *p = J.data() + (size_t)nBase * nBase + (size_t)s * np;
     for (int j = 0; j < nBase; ++j) if (x[j] != 0.0) fn(j, x[j]);
     for (int j = 0; j < np; ++j) if (p[j] != 0.0) fn(nBase + j, p[j]);
   }

@@ -681,7 +681,8 @@ static inline void rk4sLaneRosTen(const rk4sSpPat &P, const rk4sRosTen &H, int s
       c[i] = k[(size_t)i * nBase + H.pair[g].second];
       p[i] = w.KB.data() + (size_t)i * m + (size_t)H.pair[g].first * L2 + from;
     }
-    rk4sSumTerms(&w.G[(size_t)g * L2 + from], L2 - from, c[0], p[0], sN - 1, c + 1, p + 1);
+    // data() + n, not &w.G[n]: without a class from is L2, and the last pair's sum starts at the end of G
+    rk4sSumTerms(w.G.data() + (size_t)g * L2 + from, L2 - from, c[0], p[0], sN - 1, c + 1, p + 1);
   }
   auto all = [&](const std::vector<rk4sRosTen::E> &E, int nm, double *D, int ds) {   // lane by lane
     for (const rk4sRosTen::E &e : E) {

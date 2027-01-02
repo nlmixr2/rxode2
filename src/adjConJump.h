@@ -128,7 +128,7 @@ template <class Rule, class E> struct lsAdjConJump {
     return z;
   }
   View dir(const std::vector<double> &z, int a, bool par = true) const {
-    return {&z[(size_t)a * N], par && a < nd ? &eh[(size_t)a * C.nh] : NULL}; }
+    return {&z[(size_t)a * N], par && a < nd ? eh.data() + (size_t)a * C.nh : NULL}; }
 
   // ---- one side ----
   double t = 0.0;

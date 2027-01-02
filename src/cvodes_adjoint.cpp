@@ -530,7 +530,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     for (int q = 0; q < eff; ++q) A[q] = 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = yNow[q];
     calc_lhs(cSub, t, A, ind->lhs);
-    double *b = &infBlk[W.blk];
+    double *b = infBlk.data() + W.blk;
     if (op->adjDrateOff >= 0) std::copy_n(rxAdjDrateRow(op, ind->lhs, nBase, np, W.cmt, W.isDur), np, b);
     if (op->adjDfOff >= 0) std::copy_n(&ind->lhs[op->adjDfOff + W.cmt * np], np, b + np);
   };
@@ -1013,7 +1013,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           // amtRaw*dF/dtheta*lambda_c for rate(), whose t_off = t_on + F*amt/R (raw);
           // both blocks as the window's dose read them.
           const cvEvent &ev = evJumps[segEv[s]];
-          const double *blk = &infBlk[infusRec[ev.w].blk];
+          const double *blk = infBlk.data() + infusRec[ev.w].blk;
           double fac = ev.factor, lc = NV_Ith_S(B, c);
           if (op->adjDrateOff >= 0 && fac != 0.0) {
             for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += fac * blk[p] * lc;

@@ -954,7 +954,7 @@ static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const 
   for (int o = 0; o < nObs; ++o)   // (the companion is evaluated once per observation, for the first set)
     for (int k = 0; k < K; ++k) {
       if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
-                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np], k == 0)) return false;
+                       &cover[((size_t)k * nObs + o) * nBase], exMu.data() + (size_t)k * np, k == 0)) return false;
     }
   return true;
 }
