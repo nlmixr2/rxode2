@@ -2,12 +2,12 @@
 
 ## Bug fixes
 
-- The one-step adjoint methods (`ros4s`, `dop853s`, `radauiia5s`, ...) no longer
-  take the address of an element one past the end of a work vector.  This
-  happened when a set of covers had no costate on the sensitivity blocks, and for
-  the second-order (pair) rows of a model without parameters.  The results did
-  not change, but a build of rxode2 with the assertions of the C++ library on, as
-  `devtools::load_all()` makes on some systems, aborted R there.
+- The adjoint methods (`ros4s`, `dop853s`, `radauiia5s`, `cvodesadj`, ...) no
+  longer take the address of an element one past the end of a work vector, as
+  when a set of covers has no costate on the sensitivity blocks, or for
+  second-order (pair) rows solved without first-order parameters.  The results
+  did not change, but a build of rxode2 with the assertions of the C++ library
+  on, as `devtools::load_all()` makes on some systems, aborted R there.
 
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote

@@ -617,7 +617,7 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
   int wh, c, wh100, whI, wh0;
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
   if (c < 0 || c >= nBase) return;
-  double *row = &s[c * np];
+  double *row = s.data() + c * np;
   if (wh0 == EVID0_OFF) {
     // compartment off: x_c := the solve's fixed initial value
     std::fill(row, row + np, 0.0);
