@@ -1,8 +1,8 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
 
-  # The seeded sweep of cvodesadj (#1933): each observation's backward starts at the
-  # caller's covector, so the gradient equals the cover contracted with the
+  # The seeded sweep of cvodesadj and abs (#1933): each observation's backward starts at
+  # the caller's covector, so the gradient equals the cover contracted with the
   # per-observation rows of the same method, with or without output slots.
   .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .obs <- c(0.5, 1, 2, 4, 6, 8, 12, 16, 24)
@@ -71,48 +71,61 @@ rxTest({
     ))
   }
 
-  test_that("seeded cvodesadj equals the contracted per-observation rows", {
-    for (.nm in names(.scen)) {
-      .s <- .scen[[.nm]]
-      .cs <- names(.s$p)
-      .ev <- .evOf(.s)
-      .nObs <- sum(is.na(.ev$evid) | .ev$evid == 0) / .nsub
-      .cov <- withr::with_seed(3, {
-        lapply(1:2, function(k) lapply(seq_len(.nsub), function(i) matrix(rnorm(.nObs * 2), .nObs, 2)))
-      })
-      .xs <- .rxAdjointExpand(.s$txt, .cs)
-      .ms <- rxode2(.xs$text)
-      .full <- as.data.frame(rxSolve(.ms, .s$p, .ev, method = "cvodesadj", atol = 1e-10, rtol = 1e-10))
-      .full <- .full[.full$time %in% .ev$time[is.na(.ev$evid) | .ev$evid == 0], , drop = FALSE]
-      .x <- .rxAdjointExpand(.s$txt, .cs, slots = FALSE)
-      .m <- rxode2(.x$text)
-      for (.mod in list(list(m = .m, np = .x$np, lab = "slot-less"), list(m = .ms, np = .xs$np, lab = "slots"))) {
-        .r <- .rxAdjointSeeded(
-          .mod$m,
-          .s$p,
-          .ev,
-          NULL,
-          .mod$np,
-          passes = list(.cov),
-          method = "cvodesadj",
-          atol = 1e-10,
-          rtol = 1e-10
-        )
-        expect_equal(.r$ok, rep(1L, .nsub), label = paste(.nm, .mod$lab))
-        for (.k in 1:2) {
-          .ref <- .contract(.full, .cov[[.k]], .cs)
-          expect_equal(
-            unname(.r$grad[[1]][[.k]]),
-            unname(.ref),
-            tolerance = 1e-6,
-            label = paste(.nm, .mod$lab, .k)
+  # abs: no modeled rate() (refused for abs); its transpose is exact, so a tighter tolerance
+  .meths <- list(
+    cvodesadj = list(scen = names(.scen), tol = 1e-6),
+    abs = list(scen = setdiff(names(.scen), "rate"), tol = 1e-9)
+  )
+  test_that("seeded cvodesadj and abs equal the contracted per-observation rows", {
+    for (.meth in names(.meths)) {
+      .tol <- .meths[[.meth]]$tol
+      for (.nm in .meths[[.meth]]$scen) {
+        .s <- .scen[[.nm]]
+        .cs <- names(.s$p)
+        .ev <- .evOf(.s)
+        .nObs <- sum(is.na(.ev$evid) | .ev$evid == 0) / .nsub
+        .cov <- withr::with_seed(3, {
+          lapply(1:2, function(k) lapply(seq_len(.nsub), function(i) matrix(rnorm(.nObs * 2), .nObs, 2)))
+        })
+        .xs <- .rxAdjointExpand(.s$txt, .cs)
+        .ms <- rxode2(.xs$text)
+        .full <- as.data.frame(rxSolve(.ms, .s$p, .ev, method = .meth, atol = 1e-10, rtol = 1e-10))
+        .full <- .full[.full$time %in% .ev$time[is.na(.ev$evid) | .ev$evid == 0], , drop = FALSE]
+        .x <- .rxAdjointExpand(.s$txt, .cs, slots = FALSE)
+        .m <- rxode2(.x$text)
+        for (.mod in list(list(m = .m, np = .x$np, lab = "slot-less"), list(m = .ms, np = .xs$np, lab = "slots"))) {
+          .r <- .rxAdjointSeeded(
+            .mod$m,
+            .s$p,
+            .ev,
+            NULL,
+            .mod$np,
+            passes = list(.cov),
+            method = .meth,
+            atol = 1e-10,
+            rtol = 1e-10
           )
+          expect_equal(.r$ok, rep(1L, .nsub), label = paste(.meth, .nm, .mod$lab))
+          for (.k in 1:2) {
+            .ref <- .contract(.full, .cov[[.k]], .cs)
+            expect_equal(
+              unname(.r$grad[[1]][[.k]]),
+              unname(.ref),
+              tolerance = .tol,
+              label = paste(.meth, .nm, .mod$lab, .k)
+            )
+          }
         }
+        # the scalar callback gives the same gradient as one K-set
+        .r1 <- .rxAdjointSeeded(.m, .s$p, .ev, .cov[[1]], .x$np, method = .meth, atol = 1e-10, rtol = 1e-10)
+        expect_equal(.r1$ok, rep(1L, .nsub), label = paste(.meth, .nm))
+        expect_equal(
+          unname(.r1$grad),
+          unname(.contract(.full, .cov[[1]], .cs)),
+          tolerance = .tol,
+          label = paste(.meth, .nm)
+        )
       }
-      # the scalar callback gives the same gradient as one K-set
-      .r1 <- .rxAdjointSeeded(.m, .s$p, .ev, .cov[[1]], .x$np, method = "cvodesadj", atol = 1e-10, rtol = 1e-10)
-      expect_equal(.r1$ok, rep(1L, .nsub), label = .nm)
-      expect_equal(unname(.r1$grad), unname(.contract(.full, .cov[[1]], .cs)), tolerance = 1e-6, label = .nm)
     }
   })
 
@@ -144,12 +157,15 @@ rxTest({
     .cov <- withr::with_seed(9, lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * 2), length(.obs), 2)))
     # a cover with one row too few: the callback refuses that subject
     .cov[[2]] <- .cov[[2]][-1, , drop = FALSE]
-    .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = "cvodesadj")
-    expect_equal(.r$ok, c(1L, 0L, 1L))
+    .bad <- .cov
     # a covector with a missing entry (and no other nonzero one) declines its subject too
-    .cov[[2]] <- rbind(c(0, NA_real_), .cov[[2]])
-    .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .cov, .x$np, method = "cvodesadj")
-    expect_equal(.r$ok, c(1L, 0L, 1L))
+    .bad[[2]] <- rbind(c(0, NA_real_), .cov[[2]])
+    for (.meth in names(.meths)) {
+      for (.c in list(.cov, .bad)) {
+        .r <- .rxAdjointSeeded(rxode2(.x$text), .s$p, .ev, .c, .x$np, method = .meth)
+        expect_equal(.r$ok, c(1L, 0L, 1L), label = .meth)
+      }
+    }
   })
 
   test_that("a small cover gives the scaled gradient at the default tolerances", {

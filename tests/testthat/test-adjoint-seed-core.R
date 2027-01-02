@@ -44,7 +44,7 @@ rxTest({
     .xs <- .rxAdjointExpand(.txt, .cs)
     .ms <- rxode2(.xs$text)
     expect_true(any(startsWith(rxModelVars(.ms)$state, "rx__sens_")))
-    for (.meth in c("dop853s", "ck54s", "rk4s", "cvodesadj")) {
+    for (.meth in c("dop853s", "ck54s", "rk4s", "cvodesadj", "abs")) {
       .l <- .layOf(.m, .meth)
       expect_equal(.l$rc, 0L)
       # adjoint on, nBase, np, F_X and F_p lhs offsets, sensOff, method
@@ -53,12 +53,9 @@ rxTest({
       # with output slots: the same layout
       expect_equal(.layOf(.ms, .meth)$lay, .l$lay)
     }
-    # a plain model has none (forward only); a method without a seeded sweep (abs) refuses
-    # the expansion without slots, and a plain model on a stiff adjoint method
+    # a plain model has none (forward only)
     expect_equal(.layOf(.mp, "dop853s")$rc, 1L)
     expect_equal(.layOf(.m, "liblsodaadj")$rc, 0L)
-    expect_equal(.layOf(.m, "abs")$rc, 2L)
-    expect_equal(.layOf(.m, "abs")$why, 3L)
     # a stiff adjoint method cannot solve it forward only: refused, as a plain model is
     expect_error(
       do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "ros4s"), .opts)),
