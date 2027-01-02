@@ -18,24 +18,27 @@
 #ifndef RX_ADJ_PAIR_JUMP_H
 #define RX_ADJ_PAIR_JUMP_H
 
-// a function of the n parameters that the directions move: value, first to third derivatives
+// a function of the n parameters that the directions move: value, first to third derivatives; with weights w (n x n,
+// adjContract.h) also C, the fourth ones summed with those over two of their places
 struct rxAdjJet {
   int n = 0; double v = 0.0;
-  std::vector<double> g, H, T;
+  std::vector<double> g, H, T, C;
+  static const double *&weights() { static thread_local const double *w = NULL; return w; }
   rxAdjJet() {}
   rxAdjJet(int n_, double v_) : n(n_), v(v_) {
     rxMemAssign(adjointSweep, g, n, 0.0); rxMemAssign(adjointSweep, H, (size_t)n * n, 0.0);
     rxMemAssign(adjointSweep, T, (size_t)n * n * n, 0.0);
+    if (weights() != NULL) rxMemAssign(adjointSweep, C, (size_t)n * n, 0.0);
   }
   double h(int a, int b) const { return H[(size_t)a * n + b]; }
   double t(int a, int b, int c) const { return T[((size_t)a * n + b) * n + c]; }
   bool flat() const {
-    for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (d != 0.0) return false;
+    for (const std::vector<double> *x : {&g, &H, &T, &C}) for (double d : *x) if (d != 0.0) return false;
     return true;
   }
-  bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T; }
+  bool same(const rxAdjJet &A) const { return g == A.g && H == A.H && T == A.T && C == A.C; }
   bool finite() const {
-    for (const std::vector<double> *x : {&g, &H, &T}) for (double d : *x) if (!R_FINITE(d)) return false;
+    for (const std::vector<double> *x : {&g, &H, &T, &C}) for (double d : *x) if (!R_FINITE(d)) return false;
     return R_FINITE(v);
   }
   rxAdjJet &add(double sc, const rxAdjJet &A) {
@@ -43,10 +46,47 @@ struct rxAdjJet {
     for (size_t i = 0; i < g.size(); ++i) g[i] += sc * A.g[i];
     for (size_t i = 0; i < H.size(); ++i) H[i] += sc * A.H[i];
     for (size_t i = 0; i < T.size(); ++i) T[i] += sc * A.T[i];
+    for (size_t i = 0; i < C.size() && i < A.C.size(); ++i) C[i] += sc * A.C[i];
     return *this;
   }
+  // C of phi(A)
+  void fourth(const rxAdjJet &A, const double *d) {
+    const double *w = weights();
+    std::vector<double> u(n, 0.0), c3(n, 0.0), hu(n, 0.0), wh((size_t)n * n, 0.0);
+    double c2 = 0.0, s = 0.0;
+    for (int k = 0; k < n; ++k) for (int l = 0; l < n; ++l) {
+      const double x = w[(size_t)k * n + l];
+      u[k] += x * A.g[l]; c2 += x * A.h(k, l);
+      for (int a = 0; a < n; ++a) { c3[a] += x * A.t(k, l, a); wh[(size_t)k * n + a] += x * A.h(l, a); }
+    }
+    for (int k = 0; k < n; ++k) { s += A.g[k] * u[k]; for (int a = 0; a < n; ++a) hu[a] += A.h(a, k) * u[k]; }
+    for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) {
+      double tu = 0.0, hh = 0.0;
+      for (int k = 0; k < n; ++k) { tu += A.t(k, a, b) * u[k]; hh += A.h(a, k) * wh[(size_t)k * n + b]; }
+      const double gg = A.g[a] * A.g[b], x = A.h(a, b);
+      C[(size_t)a * n + b] = d[1] * A.C[(size_t)a * n + b] + d[4] * s * gg +
+        d[2] * (c3[a] * A.g[b] + c3[b] * A.g[a] + 2.0 * tu + c2 * x + 2.0 * hh) +
+        d[3] * (c2 * gg + s * x + 2.0 * (hu[a] * A.g[b] + hu[b] * A.g[a]));
+    }
+  }
+  // C of A B
+  void fourthProduct(const rxAdjJet &A, const rxAdjJet &B) {
+    const double *w = weights();
+    for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) {
+      double x = A.v * B.C[(size_t)a * n + b] + A.C[(size_t)a * n + b] * B.v;
+      for (int k = 0; k < n; ++k) for (int l = 0; l < n; ++l)
+        x += w[(size_t)k * n + l] * (fourthMixed(A, B, k, l, a, b) + fourthMixed(B, A, k, l, a, b) +
+          A.h(k, l) * B.h(a, b) + A.h(a, b) * B.h(k, l) + A.h(k, a) * B.h(l, b) + A.h(l, b) * B.h(k, a) +
+          A.h(k, b) * B.h(l, a) + A.h(l, a) * B.h(k, b));
+      C[(size_t)a * n + b] = x;
+    }
+  }
+  // the terms of A B_klab with one derivative on A
+  static double fourthMixed(const rxAdjJet &A, const rxAdjJet &B, int k, int l, int a, int b) {
+    return A.g[k] * B.t(l, a, b) + A.g[l] * B.t(k, a, b) + A.g[a] * B.t(k, l, b) + A.g[b] * B.t(k, l, a);
+  }
   rxAdjJet times(double sc) const { return rxAdjJet(n, 0.0).add(sc, *this); }
-  // phi(A), with the derivatives d[0 .. 3] of phi at A.v
+  // phi(A), with the derivatives d[0 .. 4] of phi at A.v
   static rxAdjJet of(const rxAdjJet &A, const double *d) {
     const int n = A.n;
     rxAdjJet C(n, d[0]);
@@ -59,10 +99,11 @@ struct rxAdjJet {
             d[2] * (A.h(a, b) * A.g[c] + A.h(a, c) * A.g[b] + A.h(b, c) * A.g[a]);
       }
     }
+    if (weights() != NULL) C.fourth(A, d);
     return C;
   }
   rxAdjJet inv() const {
-    const double u = 1.0 / v, d[4] = {u, -u * u, 2.0 * u * u * u, -6.0 * u * u * u * u};
+    const double u = 1.0 / v, d[5] = {u, -u * u, 2.0 * u * u * u, -6.0 * u * u * u * u, 24.0 * u * u * u * u * u};
     return of(*this, d);
   }
   rxAdjJet operator*(const rxAdjJet &B) const {   // (term by term: the factors can differ by many orders of magnitude)
@@ -78,6 +119,7 @@ struct rxAdjJet {
             A.h(b, c) * B.g[a] + A.h(a, c) * B.g[b] + A.h(a, b) * B.g[c];
       }
     }
+    if (weights() != NULL) C.fourthProduct(A, B);
     return C;
   }
 };
@@ -89,6 +131,7 @@ template <class Pr> std::vector<int> rxAdjPairOwner(const Pr &pr, int nBase) {
   for (int i = 0; i < nBase; ++i) of.push_back(i);
   for (int q = 0; q < pr.nDir * pr.nB; ++q) if (pr.tan[q] >= 0) of[pr.tan[q]] = q % pr.nB;
   for (int i = 0; i < nBase; ++i) of[i] = of[of[i]];
+  for (int i = 0; i < pr.nB; ++i) if (pr.sumOf(i) >= 0) of[pr.sumOf(i)] = i;   // (a sum of tangents)
   return of;
 }
 
@@ -155,6 +198,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   std::vector<Term> R;           // per entry of the list
   std::vector<rxAdjJet> W;       // per infusion: its rate
   const char *none = NULL;       // why the subject has no pair rows (read())
+  const char *noneCon = NULL;    // ... or the contracted set has none (weigh())
+  bool again = false;            // the rows are read once more
   const char *bad = NULL;        // ... or those of the sweep that reverses this record have none
   const char *said = NULL;       // the last one that was warned of
   rxAdjPairRule(const Pr &p, rxAdjRecList &l, const std::vector<int> &par_) : pr(p), jl(l), par(par_) {}
@@ -186,8 +231,45 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       else if (m == 0) J.H[(size_t)u * n + r] = J.H[(size_t)r * n + u] = v;
       else J.T[((size_t)(m - 1) * n + u) * n + r] = J.T[((size_t)(m - 1) * n + r) * n + u] = v;
     }
+    if (kind < 4 && H != NULL && rxAdjJet::weights() != NULL) fourths(kind, c, H, J);
     return J;
   }
+  // the fourth derivatives, summed with the weights: a row has two of the places, an entry the others, in order
+  void fourths(int kind, int c, const double *H, rxAdjJet &J) const {
+    const double *w = rxAdjJet::weights();
+    for (int e = pr.eM[12 + kind]; e < pr.eM[13 + kind]; ++e) {
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - (12 + kind) * RXADJ_MSTEP;
+      if (j / (n * n) != c) continue;
+      int p[4] = {j % (n * n) / n, j % n, q[1] - nb, q[2] - nb};
+      do J.C[(size_t)p[2] * n + p[3]] += w[(size_t)p[0] * n + p[1]] * H[q[3]]; while (std::next_permutation(p, p + 4));
+    }
+  }
+  // whether a contracted direction moves A
+  bool etas(const rxAdjJet &A) const {
+    for (int l = 0; l < pr.con; ++l) for (int a = 0; pm(l) >= 0 && a < n; ++a) {
+      if (A.g[pm(l)] != 0.0 || A.h(pm(l), a) != 0.0) return true;
+      for (int b = 0; b < n; ++b) if (A.t(pm(l), a, b) != 0.0) return true;
+    }
+    // (the fourth ones are summed over two contracted places)
+    return std::any_of(A.C.begin(), A.C.end(), [](double d) { return d != 0.0; });
+  }
+  // whether f() of c (eq: its equation) reads the time, by the model and the data, not by a value at a time: the
+  // flags row holds 8 for each way f() does, 1024 for each way the equation does (contracted expansions)
+  bool readsTime(int c, const double *H, bool eq) const {
+    const int v = (int)mod(7, c, H, 0.0).v;
+    return eq ? v >= 1024 : (v & 1023) >= 8;
+  }
+  // whether the modifier of this kind of c reads one of the directions [0, d1), by the model: it has a gradient row
+  bool inModel(int kind, int c, int d1) const {
+    for (int e = pr.eM[kind]; e < pr.eM[kind + 1]; ++e) {
+      const int *q = pr.h2 + 4 * e, j = q[0] - RXADJ_MROW - kind * RXADJ_MSTEP;
+      if (j / (n + 3) != c || j % (n + 3) != n + 1) continue;
+      for (int d = 0; d < d1; ++d) if (pm(d) == q[1] - nb) return true;
+    }
+    return false;
+  }
+  // whether a contracted direction is in the f() or the alag() of c
+  bool contractedIn(int c) const { return inModel(0, c, pr.con) || inModel(1, c, pr.con); }
   // alag() of c as read for record i (own: for this one, if it was)
   template <class E> rxAdjJet lagOf(E &eng, int i, int c, int own = -1) {
     if (i < 0 || pr.eM[2] == pr.eM[1]) return rxAdjJet(n, 0.0);
@@ -202,6 +284,9 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   // F + F_t D + F_tt D^2 / 2 + F_ttt D^3 / 6, along which the dose history moves too
   rxAdjJet fRows(int c, const double *H, const rxAdjJet &L, bool land, double t) {
     rxAdjJet F = mod(0, c, H, 1.0);
+    // (the fourth derivatives of the time rows are not formed: by the model, not by what they are at this time)
+    if (rxAdjJet::weights() != NULL && land && readsTime(c, H, false) && inModel(1, c, nd) && contractedIn(c))
+      bad = contractedTime;
     if (L.flat() || !land) return F;
     if ((int)mod(7, c, H, 0.0).v & 2) bad = "an f() whose derivative in time is not written";
     if (jumps(8, c, H, t)) bad = "a dose that a direction moves lands where its f() is not smooth in time";
@@ -218,6 +303,12 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
   // the times of the dose history h that a modifier reads and that do not move with L, by their lag jet
   struct Clock { rxAdjJet L; std::vector<int> at; };
+  // whether a contracted direction is in a lag of the doses of those times
+  bool contractedIn(const std::vector<Clock> &K) const {
+    const int nc = lsAdjNc(jl.ind, jl.op);
+    for (const Clock &x : K) for (int q : x.at) if (inModel(1, (q - 4) % nc, pr.con)) return true;
+    return false;
+  }
   // h with those times moved by d
   static std::vector<double> moved(const std::vector<double> &h, const std::vector<int> &at, int nc, double d) {
     std::vector<double> g(h);
@@ -306,6 +397,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
   }
   // f() of the dose of record i into c that lands at tLand (land: it is read there), read at t with the history hist,
   // whose times move with ref unless they have a lag of their own.  own: as for clocks()
+  static constexpr const char *contractedTime =
+    "a contracted direction in the f() or the lag of a dose that moves, with an f() that reads the time";
   template <class E> rxAdjJet fOf(E &eng, int i, int hist, int c, const rxAdjJet &L, bool land, const rxAdjJet &ref,
                                   double tLand, double t, bool own = false) {
     const double *h0 = jl.history(hist), *H = eng.mods(i, tLand, t, h0);
@@ -318,6 +411,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     const rxAdjJet F = clocked(
       [&](const std::vector<double> &g) { return fRows(c, eng.mods(i, tLand, t, g.data()), L, land, t); },
       K, 0, h, ref, t);
+    if (rxAdjJet::weights() != NULL && !K.empty() && (contractedIn(c) || contractedIn(K))) bad = contractedTime;
     if (!F.finite()) bad = "an f() that has no derivative in the time of a dose just before it";
     return F;
   }
@@ -353,6 +447,30 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     rows(eng);
     none = bad;
   }
+  // what weigh() left is of the pass before
+  void unweigh() {
+    for (rxAdjJet &A : W) A.C.clear();
+    noneCon = NULL;
+  }
+  // the modifiers once more, with the weights w of a contracted set (n x n over the parameters), known with the seeds
+  template <class E> void weigh(E &eng, const double *w) {
+    if (none != NULL || pr.eM[4] == pr.eM[0]) return;
+    rxAdjJet::weights() = w; again = true; bad = NULL;
+    rows(eng);
+    rxAdjJet::weights() = NULL; again = false;
+    noneCon = bad; bad = none;
+  }
+  // the tangents whose costates w adds up beside that of its state
+  void summed(rxAdjTanWin &w) const {
+    for (const Tan &x : tans) if (x.v == w.c) w.more.push_back(x.m);
+    if (pr.con > 0 && pr.sumOf(w.c) >= 0) w.more.push_back(pr.sumOf(w.c));
+  }
+  // whether a contracted direction moves a record or an infusion
+  bool etaMoves() const {
+    return std::any_of(W.begin(), W.end(), [&](const rxAdjJet &A) { return etas(A); }) ||
+      std::any_of(R.begin(), R.end(), [&](const Term &x) {
+        return x.c >= 0 && (etas(x.tau) || etas(x.m) || etas(x.B)); });
+  }
   template <class E> void rows(E &eng) {
     layout();
     for (const rxAdjTanWin &w : jl.W) W.push_back(rxAdjJet(n, w.R));
@@ -361,8 +479,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (size_t q = 0; q < jl.W.size(); ++q) if (jl.W[q].c < nb) {
       rxAdjTanWin &w = jl.W[q];
       window(eng, w, W[q], D[q]);
-      w.pair = !W[q].flat();
-      for (const Tan &x : tans) if (w.pair && x.v == w.c) w.more.push_back(x.m);
+      w.pair = !W[q].flat() || pr.con > 0;   // (its fourth derivatives are not known yet: weigh())
+      if (w.pair && !again) summed(w);
     }
     for (size_t i = 0; i < jl.R.size(); ++i) {
       R.emplace_back();
@@ -440,7 +558,7 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int e = 0; e < pr.e1; ++e) {
       const int *q = pr.h2 + 4 * e, i = q[0], u = q[1], r = q[2];
       const double v = S.H[q[3]];
-      if (v == 0.0 || S.off[i]) continue;
+      if (v == 0.0 || S.off[i] || r >= nV) continue;   // (r = nV: a first derivative, adjContract.h)
       pairs([&](int a, int b, int k) {
         const double *A = &WV[(size_t)a * nV], *B = &WV[(size_t)b * nV];
         S.f2[(size_t)i * npr + k] += v * (A[u] * B[r] + (u != r ? A[r] * B[u] : 0.0));
@@ -640,7 +758,8 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
     for (int k = 0; k < eng.nSet; ++k) reverseSet(eng, i, k);
   }
   template <class E> void reverseSet(E &eng, int i, int k) {
-    double *row = eng.row(k);
+    if (pr.con > 0 && k == pr.con + 1) return;   // (the contracted set: adjConJump.h)
+    double *row = pr.con > 0 && k > pr.con ? NULL : eng.row(k);
     for (int v = 0; row != NULL && v < nb; ++v) {
       const double z = eng.val(k, v), *q = &Q[(size_t)v * npr];
       if (z != 0.0) for (int p = 0; p < npr; ++p) row[p] += z * q[p];
@@ -692,7 +811,21 @@ template <class Pr> struct rxAdjPairRule : rxAdjPairs {
       row[p] += s[jl.L.nA] * h(W[q], a, b);
       size_t j = 0;
       for (const Tan &x : tans) if (x.v == w.c) row[p] += more[j++] * t(W[q], x.l, a, b);
+      if (pr.con > 0 && k == pr.con + 1 && !W[q].C.empty())
+        row[p] += contracted(q, w, pr.sumOf(w.c) >= 0 ? more[j] : 0.0, a, b);
     });
+  }
+  // the contracted set's part of an infusion: the fourth derivatives of its rate, and as at a step the third ones with
+  // the costates of the directions' sets (z: the sum of the costate on the contracted state)
+  double contracted(int q, rxAdjTanWin &w, double z, int a, int b) const {
+    if (pm(a) < 0 || pm(b) < 0) return 0.0;
+    const rxAdjJet &A = W[q];
+    auto dual = [&](int c, int d) {
+      double s = 0.0;
+      for (int k = 0; k < pr.con; ++k) for (int l = 0; l < pr.con; ++l) s += pr.weight(k, l) * t(A, k, l, d);
+      return s == 0.0 ? 0.0 : s * w.sum(jl.L, c < pr.con ? c : c + 2, rxAdjTanWin::Q)[jl.L.nA];
+    };
+    return z * A.C[(size_t)pm(a) * n + pm(b)] + dual(a, b) + dual(b, a);
   }
   // ---- the interval of a steady state, forward ----
   void rates(const rxAdjPer &P, int k, double *rate) const override {   // (they are 0 but for P.c)
