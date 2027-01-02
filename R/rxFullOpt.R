@@ -179,6 +179,12 @@
   .rxFullOptDrawBuiltin
 )
 
+## The model's name of a random draw: the generated C has rxnorm1() for
+## rxnorm(x), _rxord() for rxord(), rxt_() for rxt() and rxbinom() for rbinom()
+.rxDrawModelName <- function(name) {
+  sub("^r(?![xi])", "rx", sub("1$", "", gsub("^_|_$", "", name)), perl = TRUE)
+}
+
 ## Level, impure call names and the random draws among them, read by codegen
 ## (getRxode2FullOpt() in src/qs.cpp)
 .rxFullOptInfo <- function() {
@@ -189,6 +195,7 @@
     .rng <- .df$fun[grepl("^r[xi]", .df$fun) & .df$package == "rxode2"]
   }
   .user <- .rxImpureFunNames(.rxFullOptState$impure)
+  .draws <- unique(c(.rxFullOptDrawBuiltin, .rng))
   list(
     level = if (is.null(.rxFullOptState$level)) {
       .rxFullOptLevel()
@@ -200,6 +207,6 @@
       .rng,
       .user
     )),
-    draws = setdiff(c(.rxFullOptDrawBuiltin, .rng), .user)
+    draws = .draws[!(.rxDrawModelName(.draws) %in% .rxDrawModelName(.user))]
   )
 }

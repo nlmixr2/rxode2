@@ -69,6 +69,37 @@ rxTest({
     expect_true("x" %in% vars())
   })
 
+  test_that("rxImpureFun() keeps a draw whose generated C name is not the model's", {
+    draws <- c(
+      rxnorm = "rxnorm(x)",
+      rnorm = "rnorm(x)",
+      rinorm = "rinorm(x)",
+      rxord = "rxord(x)",
+      rxt = "rxt(x)",
+      rbinom = "rbinom(5, x)"
+    )
+    for (i in names(draws)) {
+      vars <- function() {
+        attr(rxModelVars(rxode2(paste0("d/dt(central) <- -0.1 * central; y <- ", draws[[i]])))$flags, "solveVars")
+      }
+      expect_false("x" %in% vars(), info = i)
+      rxImpureFun(i)
+      kept <- tryCatch(vars(), finally = rxRmImpureFun(i))
+      expect_true("x" %in% kept, info = i)
+    }
+  })
+
+  test_that("a registration with rxImpureFun() gives another model without the optimizations too", {
+    withr::local_options(list(rxode2.fullOpt = "none", rxode2.subjConst = FALSE))
+    vars <- function() {
+      attr(rxModelVars(rxode2("d/dt(central) <- -0.1 * central; y2 <- rxpois(x)"))$flags, "solveVars")
+    }
+    expect_false("x" %in% vars())
+    rxImpureFun("rxpois")
+    on.exit(rxRmImpureFun("rxpois"), add = TRUE)
+    expect_true("x" %in% vars())
+  })
+
   test_that("THETA[n], ETA[n] and CMT columns stop the solver", {
     d <- data.frame(time = c(0, 6, 6.25, 12), evid = 0, x = c(0, 200, 0, 0))
     exact <- 2000 * (1 - exp(-0.025))
