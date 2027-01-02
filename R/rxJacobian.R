@@ -957,21 +957,6 @@ rxExpandGrid <- function(x, y, type = 0L) {
   paste(sort(ifelse(is.finite(.v), sprintf("%.6e", .v + 0), "x"), method = "radix"), collapse = " ")
 }
 
-# The source expressions a layout's sensitivities were built from, as
-# "name=expression" model text: the modeled dose quantities / mtime() values `ex`
-# and the d/dt() and initial condition of each ODE state of `model` that is not
-# a sensitivity (a fully pruned state keeps no sensitivity, so its source is
-# not one of the states the layout's map lists).
-.rxSensSrcExprs <- function(ex, model) {
-  .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
-  .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
-  .src <- c(ex, stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm))
-  .src <- .src[!vapply(.src, is.null, logical(1))]
-  ## compared as model text: the symengine form the build holds (rx_time_pk, a
-  ## 1.0 factor) is not the one reloading the emitted text gives
-  paste0(names(.src), "=", vapply(.src, function(.e) rxFromSE(.e), character(1), USE.NAMES = FALSE))
-}
-
 # The fingerprint line of a pruned second order (character(0) when none).
 .rxSensEventFpLine <- function(model) {
   .fp <- get0("..sensEvFp", envir = model, inherits = FALSE)
