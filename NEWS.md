@@ -2,6 +2,11 @@
 
 ## Bug fixes
 
+- A `podo()` without a compartment written before any `d/dt()` became the
+  `podo()` of another compartment in a model with sensitivities, which then
+  could not be solved; the compartment is now named.  `transit()` written there
+  names it too (#3296).
+
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
   (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these

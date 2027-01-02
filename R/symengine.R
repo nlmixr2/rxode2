@@ -2623,14 +2623,22 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   return("tafd0()")
 }
 
+# The compartment a bare podo()/transit() reads in the parser: that of the last
+# d/dt(), or the first compartment before any.  Named, since lines move (#3296)
+.rxSEddtCmt <- function(envir) {
+  if (!nzchar(.rxSEstate$lastAssignedDdt) && is.environment(envir) && length(envir$..podoCmt) == 1L) {
+    return(envir$..podoCmt)
+  }
+  .rxSEstate$lastAssignedDdt
+}
+
 .rxToSETlastOrTfirst <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   .len <- length(x)
   if (.len == 1L) {
     if (identical(x[[1]], quote(`podo`))) {
-      return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
+      return(paste0("podo(", .rxSEres(.rxSEddtCmt(envir)), ")"))
     }
-    # (podo0() is the current dose whatever the compartment; podo() alone is
-    # the parser's podo of the last d/dt())
+    # (podo0() is the current dose whatever the compartment)
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
@@ -2971,7 +2979,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "exp(log((",
       .bio,
       ")*(podo0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       ")))+log(",
       .n,
       " + 1)-log(",
@@ -2983,13 +2991,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+log(t-tlast0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       ")))-((",
       .n,
       "+1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       "))-lgamma(1+",
       .n,
       "))"
@@ -3006,7 +3014,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     paste0(
       "exp(log(podo0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       "))+(log(",
       .n,
       "+1)-log(",
@@ -3018,13 +3026,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       "+1)-log(",
       .mtt,
       "))+ log(t-tlast0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       ")))-((",
       .n,
       " + 1)/(",
       .mtt,
       "))*(t-tlast0(",
-      .rxSEres(.rxSEstate$lastAssignedDdt),
+      .rxSEres(.rxSEddtCmt(envir)),
       "))-lgamma(1+",
       .n,
       "))"
@@ -6042,6 +6050,7 @@ rxS <- function(
     assign("crossTime", .rxCrossSE(.rxCrossStates(.mv)), envir = .env)
   }
   .env$..s0 <- symengine::S("0")
+  .env$..podoCmt <- head(rxState(.mv), 1L)
   .env$..extraTheta <- list()
   .env$..extraEta <- list()
   .env$..curCall <- character(0)
