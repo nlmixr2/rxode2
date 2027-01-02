@@ -4918,6 +4918,112 @@ static inline void ssCompanionsIgnore(rx_solving_options_ind *ind) {
   for (size_t k = 0; k < _ssComp.size(); ++k) pushIgnoredDose(_ssComp[k].dose, ind);
 }
 
+// Forward sensitivity to a parameter-dependent delay() duration: a bolus into a
+// delayed state j makes sensitivity compartment k jump by f(k)*[y_j] alag(k)
+// after it arrives (the alag()/f() lines of .rxDelaySensAugment()).  rxSolve()
+// mirrors each other dose onto k; an ss bolus's jumps are applied here, in every
+// steady-state cycle and, for those after the dose record, as pushed boluses
+// (rxode2#2403).  The 0-based (j, k) pairs are set per solve by
+// .rxSetDelaySensJumpSS().
+static std::vector<int> _rxDjFrom, _rxDjTo;
+extern "C" SEXP _rxode2_rxSetDelaySensJumpSS(SEXP from, SEXP to) {
+  int n = Rf_length(from);
+  if (TYPEOF(from) != INTSXP || TYPEOF(to) != INTSXP || Rf_length(to) != n) {
+    (Rf_error)("'from' and 'to' must be integer vectors of the same length");
+  }
+  rxMemAssign(fixed, _rxDjFrom, (size_t)n, 0);
+  rxMemAssign(fixed, _rxDjTo, (size_t)n, 0);
+  std::copy(INTEGER(from), INTEGER(from) + n, _rxDjFrom.begin());
+  std::copy(INTEGER(to), INTEGER(to) + n, _rxDjTo.begin());
+  return R_NilValue;
+}
+// a jump of the ss dose being handled: its compartment and its alag() as
+// nPer*ii + phase, 0 < phase <= ii (phase 0: no delay); `done` when the last
+// cycle segment held it
+struct ssDelayJump { int cmt; double nPer, phase; bool done; };
+static thread_local std::vector<ssDelayJump> _ssDj;
+static thread_local double _ssDjAmt = 0.0;   // [y_j] of the cycle's dose
+static thread_local int _ssDjSrc = -1;        // j, the dose's compartment
+static inline void ssDelayJumpsFind(rx_solving_options *op, rx_solving_options_ind *ind, int id,
+                                    double *yp, double t0, double ii) {
+  _ssDj.clear();
+  _ssDjAmt = 0.0;
+  _ssDjSrc = ind->cmt;
+  if (ii <= 0.0) return;
+  bool any = false;
+  for (size_t k = 0; k < _rxDjFrom.size(); ++k) any = any || _rxDjFrom[k] == ind->cmt;
+  if (!any) return;
+  // [y_j] until a cycle measures it (none does when minSS = maxSS = 1)
+  _ssDjAmt = getAmt(ind, id, ind->cmt, getDose(ind, ind->idose[ind->ixds]), t0, yp);
+  int neq = rxEffNeq(ind, op);
+  for (size_t k = 0; k < _rxDjFrom.size(); ++k) {
+    if (_rxDjFrom[k] != ind->cmt || _rxDjTo[k] < 0 || _rxDjTo[k] >= neq) continue;
+    int wh0 = ind->wh0;
+    ind->wh0 = EVID0_REGULAR;   // (getLag() reads no alag() for an ss lag record)
+    double lag = getLag(ind, id, _rxDjTo[k], t0, yp) - t0;
+    ind->wh0 = wh0;
+    if (!R_FINITE(lag)) continue;   // never arrives
+    double phase = 0.0, nPer = 0.0;
+    if (lag > 0.0) {
+      phase = fmod(lag, ii);
+      nPer = round((lag - phase)/ii);
+      if (phase == 0.0) { phase = ii; nPer -= 1.0; }
+    }
+    _ssDj.push_back(ssDelayJump{_rxDjTo[k], nPer, phase, false});
+  }
+  std::sort(_ssDj.begin(), _ssDj.end(),
+            [](const ssDelayJump &a, const ssDelayJump &b) { return a.phase < b.phase; });
+}
+// a steady-state cycle segment [xp, xout] on the cycle clock that applies the
+// jumps whose phase it holds.  In the first cycle delay() longer than ii still
+// reads the history before the doses, so it has no jump.
+static inline void solveSSCycleDj(int *neq, int *BadDose, double *InfusionRate,
+                                  double *dose, double *yp, double xout, double xp,
+                                  int id, int *i, int nx, int *istate,
+                                  rx_solving_options *op, rx_solving_options_ind *ind,
+                                  t_update_inis u_inis, void *ctx, bool first = false) {
+  double x = xp;
+  for (size_t k = 0; k < _ssDj.size(); ++k) {
+    double ph = _ssDj[k].phase;
+    _ssDj[k].done = ph <= xout;
+    if (!_ssDj[k].done || (first && _ssDj[k].nPer > 0.0)) continue;
+    if (ph > x) {
+      solveSSCycle(neq, BadDose, InfusionRate, dose, yp, ph, x, id, i, nx,
+                   istate, op, ind, u_inis, ctx);
+      x = ph;
+    }
+    // a delay() in the jump's f() reads the steady-state history's clock
+    double tOff = ind->delayTOff;
+    if (ind->delaySS) ind->delayTOff = ind->delaySSClock - ph;
+    yp[_ssDj[k].cmt] += getAmt(ind, neq[1], _ssDj[k].cmt, _ssDjAmt, ph, yp);
+    ind->delayTOff = tOff;
+    *istate = 1;
+  }
+  if (xout > x || _ssDj.empty()) {
+    solveSSCycle(neq, BadDose, InfusionRate, dose, yp, xout, x, id, i, nx,
+                 istate, op, ind, u_inis, ctx);
+  }
+}
+// push the jumps of the ss dose and of the virtual doses before it that land
+// after the record at t0, up to the last record.  The last virtual dose arrived
+// xLast before t0 and the ss dose arrives overIi + 1 intervals after that one;
+// counting intervals keeps a jump at t0 in either the cycle or the pushes.
+static inline void ssDelayJumpsPush(rx_solving_options_ind *ind, double t0,
+                                    double xLast, int overIi, double ii) {
+  if (_ssDj.empty()) return;
+  double tEnd = t0, tMin = nextafter(t0, R_PosInf);
+  for (int j = 0; j < ind->n_all_times; ++j) tEnd = max2(tEnd, getAllTimes(ind, ind->ix[j]));
+  for (size_t k = 0; k < _ssDj.size(); ++k) {
+    int evid = getEvidClassic(_ssDj[k].cmt + 1, _ssDjAmt, 0.0, 0.0, 0.0, 1, 0.0);
+    double qMax = _ssDj[k].nPer + overIi + 1.0;
+    for (double q = _ssDj[k].done ? 1.0 : 0.0; q <= qMax; q += 1.0) {
+      double t = t0 + ((_ssDj[k].phase - xLast) + q*ii);
+      if (t > tEnd) break;
+      pushDosingEvent(max2(t, tMin), _ssDjAmt, evid, ind);
+    }
+  }
+}
+
 // An ss modeled-rate / modeled-duration infusion with tangent copies (the adjoint's z = (x, T) model: splitInfusion() copies the record
 // into the tangent states, and the stop of a copy of a moving window is marked ii < 0, a net-zero input).  Every copy is part of the same
 // steady-state cycle as the source infusion: the start and the stop of each member are applied in every cycle with the lead's (the
@@ -5039,9 +5145,9 @@ static inline void handleSSbolusIterate(int *neq,
   }
   // restart: the cycle clock is not the solver's last time
   *istate=1;
-  // yp is last solve or y0
-  solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
-                *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
+  // yp is last solve or y0, holding the first dose
+  solveSSCycleDj(neq, BadDose, InfusionRate, dose, yp,
+                 *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx, true);
   *xp2 = *xout2;
   int evid=0;
   // rxControl(ssMethod="anderson") accelerates the trough map (#1762)
@@ -5059,15 +5165,18 @@ static inline void handleSSbolusIterate(int *neq,
     *xout2 = *curIi;
     // Use "real" xout for handle_evid functions.
     evid = getEvid(ind, ind->ix[*i])-adjustEvidBolusLag;
+    int djCmt = _ssDj.empty() ? -1 : _ssDjSrc;
+    double djY0 = djCmt >= 0 ? yp[djCmt] : 0.0;
     handle_evid(evid, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    if (djCmt >= 0) _ssDjAmt = yp[djCmt] - djY0;
     ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     // restart so lsoda integrates from the dosed yp, not its internal state
     *istate=1;
     // yp is last solve or y0
-    solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
-                  *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
+    solveSSCycleDj(neq, BadDose, InfusionRate, dose, yp,
+                   *xout2, *xp2, id, i, nx, istate, op, ind, u_inis, ctx);
     ind->ixds--; // This dose stays in place
     // REprintf("ixds-- #2\n");
     *istate=1;
@@ -7009,6 +7118,7 @@ void handleSS(int *neq,
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
   _ssComp.clear();
+  _ssDj.clear();
   _ssInfComp.clear(); _ssInfLeadNetZero = false;
   // reset adjoint ss handoffs
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;
@@ -7750,6 +7860,7 @@ void handleSS(int *neq,
       // the reset state does not move with the record: the jumps of the dose given
       // again from it are -f(x+)
       ssFlagRestart(giveFirst, ss3, op, doSS2);
+      ssDelayJumpsFind(op, ind, neq[1], yp, startTimeD, curIi);
       handleSSbolus(neq,
                     BadDose,
                     InfusionRate,
@@ -7782,15 +7893,17 @@ void handleSS(int *neq,
         xout2 = curIi - curLagExtra;
         // Use "real" xout for handle_evid functions.
         *istate=1;
+        double djY0 = _ssDj.empty() ? 0.0 : yp[_ssDjSrc];
         handle_evid(getEvid(ind, ind->ix[bi])-adjustEvidBolusLag, neq[0],
                     BadDose, InfusionRate, dose, yp,
                     xout, neq[1], ind);
+        if (!_ssDj.empty()) _ssDjAmt = yp[_ssDjSrc] - djY0;
         ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, adjustEvidBolusLag);
         // covariates stay at the dose time, as in the cycles
         ind->ssTime = xp;
         // yp is last solve or y0
-        solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
-                      xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
+        solveSSCycleDj(neq, BadDose, InfusionRate, dose, yp,
+                       xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
         ind->ssTime = NA_REAL;
         lagShift.apply(yp, InfusionRate, curIi - curLagExtra);
         if (overIi > 0) {
@@ -7821,6 +7934,7 @@ void handleSS(int *neq,
         // REprintf("ixds-- #3\n");
         xp2 = xout2;
       }
+      ssDelayJumpsPush(ind, startTimeD, isSsLag ? curIi - curLagExtra : curIi, isSsLag ? overIi : 0, curIi);
     } else {
       if (dur > curIi || rateMoved) {
         // in this case, the duration is greater than the inter-dose interval

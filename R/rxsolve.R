@@ -4833,6 +4833,11 @@ rxSolve.default <- function(
     )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
+  # a nested solve does not see the steady-state delay() jumps of the one around it
+  if (.hasDelay || length(.rxDelaySensJumpSSEnv$pairs[[1L]]) > 0L) {
+    .djPrev <- .rxSetDelaySensJumpSS()
+    on.exit(.rxRestoreDelaySensJumpSS(.djPrev), add = TRUE)
+  }
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4875,7 +4880,12 @@ rxSolve.default <- function(
           # normalized text; only the cheap event rbind runs per solve.
           .map <- tryCatch(.rxDelaySensJumpMapCached(object, .cs, .norm), error = function(e) NULL)
           if (!is.null(.map)) {
-            events <- tryCatch(.rxDelaySensJumpEvents(.map$jumpMap, .map$st, events), error = function(e) events)
+            events <- tryCatch(
+              .rxDelaySensJumpEvents(.map$jumpMap, .map$st, events, .ctl),
+              error = function(e) events
+            )
+            # an ss bolus's jumps are applied in its steady-state cycles (#2403)
+            .rxSetDelaySensJumpSS(.map$jumpMap, rxModelVars(object)$state)
           }
         }
         # Second-order breaking-point jump (parameter-dependent delay): inject the

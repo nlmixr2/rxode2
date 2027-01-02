@@ -765,6 +765,8 @@
 #' @param events an rxode2 event table (to mirror the state-j doses onto the
 #'   sensitivity compartments).
 #' @param jumpMap the jump map from `.rxDelaySensJumpMap()` (`$jumpMap`).
+#' @param ctl the solve's [rxControl()]; its `addlDropSs`, `resetCancelsPending` and
+#'   `tieOrder` decide which `addl` repeats of a steady-state dose are plain doses.
 #' @param st ODE state names (`$st` from `.rxDelaySensJumpMap()`), for numeric-cmt
 #'   resolution.
 #' @return `.rxDelaySensJumpMap()`: list with `alagf`, `jumpMap`, and `st`, or
@@ -901,7 +903,7 @@
 #' @rdname dot-rxDelaySensJumpMap
 #' @export
 #' @keywords internal
-.rxDelaySensJumpEvents <- function(jumpMap, st, events) {
+.rxDelaySensJumpEvents <- function(jumpMap, st, events, ctl = NULL) {
   if (is.null(jumpMap) || length(jumpMap) == 0L || isTRUE(attr(st, "doseHistory"))) {
     return(events)
   }
@@ -965,6 +967,33 @@
     as.character(.cmtV)
   }
   .cmtN[.cmtN %in% "(default)"] <- if (.lin) NA_character_ else st[1L]
+  # an ss bolus's jumps are applied by its steady-state cycles (C, #2403); only
+  # its addl repeats are mirrored, from the first repeat on (with
+  # addlDropSs = FALSE they are steady-state doses too)
+  .ss <- .num("ss", 0)
+  .ss[is.na(.ss)] <- 0
+  .ii <- .num("ii", 0)
+  .ii[is.na(.ii)] <- 0
+  .rate <- .num("rate", 0)
+  .dur <- .num("dur", 0)
+  .ssBolus <- .ss %in% 1:3 & .ii > 0 & (is.na(.rate) | .rate == 0) & (is.na(.dur) | .dur == 0)
+  .addl <- .num("addl", 0)
+  .addl[is.na(.addl)] <- 0
+  .time <- .num("time", 0)
+  .id <- if (is.null(.nm("id"))) rep(1L, nrow(.ev)) else .ev[[.nm("id")]]
+  .addlDropSs <- !identical(ctl$addlDropSs, FALSE)
+  # a reset before the first repeat cancels the repeats (one at the dose's time
+  # comes after it only in data order)
+  # (a leading reset is dropped by the translator)
+  .reset <- .evid %in% 3:4 & stats::ave(as.numeric(.evid != 3), .id, FUN = cummax) == 1
+  .canceled <- function(r) {
+    if (identical(ctl$resetCancelsPending, FALSE)) {
+      return(FALSE)
+    }
+    .after <- .time > .time[r] |
+      (identical(ctl$tieOrder, "data") & .time == .time[r] & seq_along(.time) > r)
+    isTRUE(any(.reset & .id == .id[r] & .after & .time <= .time[r] + .ii[r]))
+  }
   .add <- .ev[0, , drop = FALSE]
   for (.jm in jumpMap) {
     for (.r in which(.isDose)) {
@@ -973,6 +1002,15 @@
       }
       .row <- .ev[.r, , drop = FALSE]
       .row[[.cmtCol]] <- .jm$sensCmt
+      if (.ssBolus[.r]) {
+        if (.addl[.r] < 1 || !.addlDropSs || !(.evid[.r] %in% c(1, 4, NA)) || .canceled(.r)) {
+          next
+        }
+        .t <- .time[.r] + .ii[.r]
+        attributes(.t) <- attributes(.row[[.nm("time")]]) # units
+        .row[[.nm("time")]] <- .t
+        .row[[.nm("addl")]] <- .addl[.r] - 1
+      }
       # a plain bolus: a mirrored reset (evid 4) or steady state (ss) record
       # would reset or re-solve the real compartments again
       # (with no evid column the nonzero amt makes it a dose)
@@ -997,6 +1035,30 @@
     .ev[[.cmtCol]] <- .cmtN
   }
   rbind(.ev, .add)
+}
+
+#' Hand the steady-state delay() jumps of a solve to C
+#'
+#' @param jumpMap,st as for `.rxDelaySensJumpEvents()`; `NULL` clears them.
+#' @param state the compiled model's states (`rxModelVars()$state`).
+#' @param pairs 0-based `list(from, to)` compartments, as returned.
+#' @return `.rxSetDelaySensJumpSS()`: the pairs it replaced, to restore with
+#'   `.rxRestoreDelaySensJumpSS()` (a nested solve keeps the outer's).
+#' @author Matthew L. Fidler
+#' @noRd
+.rxDelaySensJumpSSEnv <- new.env(parent = emptyenv())
+.rxDelaySensJumpSSEnv$pairs <- list(integer(0), integer(0))
+.rxSetDelaySensJumpSS <- function(jumpMap = NULL, state = character(0)) {
+  .from <- match(vapply(jumpMap, function(x) x$stateJ, character(1)), state) - 1L
+  .to <- match(vapply(jumpMap, function(x) x$sensCmt, character(1)), state) - 1L
+  .ok <- !is.na(.from) & !is.na(.to)
+  .prev <- .rxDelaySensJumpSSEnv$pairs
+  .rxRestoreDelaySensJumpSS(list(as.integer(.from[.ok]), as.integer(.to[.ok])))
+  .prev
+}
+.rxRestoreDelaySensJumpSS <- function(pairs) {
+  .rxDelaySensJumpSSEnv$pairs <- pairs
+  invisible(.Call(`_rxode2_rxSetDelaySensJumpSS`, pairs[[1L]], pairs[[2L]]))
 }
 
 #' @rdname dot-rxDelaySensJumpMap
