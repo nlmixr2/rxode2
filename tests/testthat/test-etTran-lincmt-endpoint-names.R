@@ -36,6 +36,21 @@ rxTest({
     # a dose into a peripheral compartment by name stays there
     e <- etTrans(d(c("peripheral1", "central", "cq", "cp", "cr")), u$simulationModel)
     expect_equal(e$CMT[e$EVID != 0], c(3L, 2L))
+    # a dose that names an endpoint is still ignored with a warning, not put into a peripheral compartment
+    .dose <- function(d) {
+      expect_warning(.r <- rxSolve(u, d, returnType = "data.frame"), "ignored")
+      expect_equal(.r$cp, c(0, 0))
+    }
+    .one <- data.frame(id = 1, time = c(0, 1, 2), amt = c(100, 0, 0), cmt = c("cq", "cp", "cr"))
+    .dose(.one)
+    .dose(cbind(.one, evid = c(1, 0, 0)))
+    .dose(cbind(.one, mdv = c(1, 0, 0)))
+    # the observed endpoints have their own names, for named and for numbered data
+    for (.cmt in list(names, 1:5)) {
+      .n <- rxSparseRich(etTrans(d(.cmt), u$simulationModel))$endpoint
+      expect_equal(as.character(.n$endpoint), c("cq", "cp", "cr"))
+      expect_equal(.n$cmt, 3:5)
+    }
   })
 
   test_that("a model that numbers its compartments by position keeps them", {

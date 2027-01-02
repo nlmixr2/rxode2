@@ -748,20 +748,27 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
 
 // A linCmt() model without ODE states numbers its endpoints after depot and central only, not after the
 // peripherals: dvid() and numbered data say 3 and 4 where the endpoints' cmt() names are the 4th and 5th
-// compartment.  Give an endpoint named in the data the model's own number, read as numbered data are.
-static inline void toCmtLinEndpoints(IntegerVector &out, int nState, const IntegerVector &mvDvid,
-                                     int stateSize, int numLin, int numLinSens, int depotLin,
-                                     int numCmt, int numSens) {
+// compartment.  The number before the first endpoint for such a model, else -1.
+static inline int linEndpointBase(int nState, const IntegerVector &mvDvid, int stateSize, int numLin,
+                                  int depotLin, int numSens) {
   int nPeriph = numLin - depotLin - 1, nEnd = nState - stateSize;
-  if (nPeriph <= 0 || stateSize - numSens != numLin || nEnd != mvDvid.size()) return;
-  int base = numLin - nPeriph; // the number before the first endpoint
+  if (nPeriph <= 0 || stateSize - numSens != numLin || nEnd != mvDvid.size()) return -1;
+  int base = numLin - nPeriph;
   IntegerVector dvid = clone(mvDvid);
   SORT(dvid.begin(), dvid.end());
   for (int j = 0; j < nEnd; j++) {
-    if (dvid[j] != base + j + 1) return;
+    if (dvid[j] != base + j + 1) return -1;
   }
+  return base;
+}
+
+// Give an endpoint named in the data the model's own number, read as numbered data are.  Only where the
+// record is no dose: the number is that of a peripheral compartment to a dose.
+static inline void toCmtLinEndpoints(IntegerVector &out, const LogicalVector &isDose, int base, int nState,
+                                     int stateSize, int numLin, int numLinSens, int depotLin,
+                                     int numCmt, int numSens) {
   for (int i = out.size(); i--;) {
-    if (!IntegerVector::is_na(out[i]) && out[i] > stateSize && out[i] <= nState) {
+    if (!isDose[i] && !IntegerVector::is_na(out[i]) && out[i] > stateSize && out[i] <= nState) {
       out[i] = getCmtNum(base + out[i] - stateSize, numLin, numLinSens, depotLin,
                          numCmt, numSens, false);
     }
@@ -771,31 +778,24 @@ static inline void toCmtLinEndpoints(IntegerVector &out, int nState, const Integ
 IntegerVector toCmt(RObject inCmt, CharacterVector& state,
                     const bool isDvid,
                     const int stateSize, const int sensSize, IntegerVector& curDvid,
-                    const IntegerVector& mvDvid,
                     const IntegerVector& inId, const CharacterVector& idLvl,
                     int &numLin, int &numLinSens, int &depotLin, int &numCmt,
                     int &numSens, int &cmt1){
-  IntegerVector named;
   if (rxIsNumIntLgl(inCmt)) {
-    if (!rxIsFactor(inCmt)) {
-      if (isDvid) return toCmtDvid(inCmt, state, curDvid);
-      IntegerVector in = asIv(inCmt, "inCmt");
-      IntegerVector out(in.size());
-      for (int i = in.size(); i--;){
-        out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
-                           numSens, false);
-      }
-      return out;
+    if (rxIsFactor(inCmt)) return toCmtFactor(inCmt, state, inId, idLvl);
+    if (isDvid) return toCmtDvid(inCmt, state, curDvid);
+    IntegerVector in = asIv(inCmt, "inCmt");
+    IntegerVector out(in.size());
+    for (int i = in.size(); i--;){
+      out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
+                         numSens, false);
     }
-    named = toCmtFactor(inCmt, state, inId, idLvl);
+    return out;
   } else if (rxIsChar(inCmt)) {
-    named = toCmtChar(inCmt, state, inId, idLvl, cmt1);
-  } else {
-    stop(_("should not reach here"));
+    return toCmtChar(inCmt, state, inId, idLvl, cmt1);
   }
-  toCmtLinEndpoints(named, state.size(), mvDvid, stateSize, numLin, numLinSens,
-                    depotLin, numCmt, numSens);
-  return named;
+  stop(_("should not reach here"));
+  return IntegerVector::create(0);
 }
 
 // True when `cmt` (or its negative) is a compartment that dvid() lists; a negative dvid()
@@ -3550,7 +3550,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (cmtCol != -1) {
     inCmt = as<IntegerVector>(toCmt(inData[cmtCol], state, false,
                                     state0.size(), stateS.size(), curDvid,
-                                    mv[RxMv_dvid], inId, idLvl,
+                                    inId, idLvl,
                                     numLin, numLinSens, depotLin, numCmt,
                                     numSens, cmt1));//as<IntegerVector>();
     cmtInfo = inCmt.attr("cmtNames");
@@ -3560,7 +3560,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (dvidCol != -1) {
     inDvid = as<IntegerVector>(toCmt(inData[dvidCol], state, true,
                                      state0.size(), stateS.size(),
-                                     curDvid, mv[RxMv_dvid], inId, idLvl,
+                                     curDvid, inId, idLvl,
                                      numLin, numLinSens, depotLin, numCmt,
                                      numSens, cmt1));//as<IntegerVector>();
     inDvid.attr("cmtNames") = R_NilValue;
@@ -3644,6 +3644,24 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     } else {
       stop(_("amount ('amt') needs to be a number"));
+    }
+  }
+  const int linEndBase = linEndpointBase(state.size(), mv[RxMv_dvid], state0.size(), numLin,
+                                         depotLin, numSens);
+  if (linEndBase != -1) {
+    R_xlen_t nRec = Rf_xlength(inData[0]);
+    LogicalVector isDose(nRec);
+    for (R_xlen_t i = 0; i < nRec; i++) {
+      if (hasEvid && !evidIsMDV) {
+        isDose[i] = inEvid[i] != 0 && inEvid[i] != 2 && inEvid[i] != 3;
+      } else {
+        isDose[i] = amtCol != -1 && !ISNAN(inAmt[i]) && inAmt[i] != 0;
+      }
+    }
+    for (int col : {cmtCol, dvidCol}) {
+      if (col == -1 || !(rxIsChar(inData[col]) || rxIsFactor(inData[col]))) continue;
+      toCmtLinEndpoints(col == cmtCol ? inCmt : inDvid, isDose, linEndBase, state.size(), state0.size(),
+                        numLin, numLinSens, depotLin, numCmt, numSens);
     }
   }
   NumericVector inIi;
@@ -6077,8 +6095,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_mixUnif] = mixUnif;
   e[RxTrans_nobsMean] = obsD.all.mean;
   e[RxTrans_nobsSd] = obsD.all.sd();
-  e[RxTrans_nobsCmt] = obsD.byCmtDf(Rf_isNull(cmtInfo) ? state
-                                     : as<CharacterVector>(cmtInfo));
+  CharacterVector obsNames = clone(Rf_isNull(cmtInfo) ? state : as<CharacterVector>(cmtInfo));
+  // observations carry the model's endpoint numbers
+  for (int j = state0.size(); linEndBase != -1 && j < state.size(); j++) {
+    obsNames[linEndBase + j - state0.size()] = state[j];
+  }
+  e[RxTrans_nobsCmt] = obsD.byCmtDf(obsNames);
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;

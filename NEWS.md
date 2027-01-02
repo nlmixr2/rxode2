@@ -5,7 +5,7 @@
 - A 2- or 3-compartment `linCmt()` model with more than one endpoint takes data that name the endpoints
   (`cmt = "cp"`), with the model's endpoint numbers (`ui$predDf$cmt`).  It stopped with "'dvid'->'cmt' ...
   undefined compartment", and data naming only the first of two endpoints were read as the second
-  (nlmixr2/rxode2#3288).
+  (nlmixr2/rxode2#3288).  `rxSparseRich()` names these endpoints instead of the peripheral compartments.
 
 - `lnorm()`: where the prediction is 0 or less (an observation ahead of the first dose) the transformed
   prediction is the constant floor of `log()` as before, and its derivatives are now 0.  They were taken of `log()`
