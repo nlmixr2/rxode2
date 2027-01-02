@@ -854,8 +854,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
   as.numeric((.rxSensMix(name, args)^2 * 997) %% 1 < 0.5)
 }
 
-# The truth value (0 or 1) of a condition.
+# The truth value (0 or 1) of a condition, NA for one that cannot be evaluated at
+# the numbers tried (sin() of an overflowed exp()).
 .rxSensTruth <- function(x) {
+  if (is.na(x)) {
+    return(NA_real_)
+  }
   if (x == 0 || x == 1) as.numeric(x) else .rxSensBit("!=", list(x, 0))
 }
 
@@ -900,7 +904,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## symengine orders the arguments of these
     max = function(...) .rxSensMix("max", sort(c(...))),
     min = function(...) .rxSensMix("min", sort(c(...))),
-    ifelse = function(cond, yes, no) if (.rxSensTruth(cond) == 1) yes else no,
+    ifelse = function(cond, yes, no) {
+      .t <- .rxSensTruth(cond)
+      if (is.na(.t)) {
+        NaN
+      } else if (.t == 1) {
+        yes
+      } else {
+        no
+      }
+    },
     "==" = function(x, y) .rxSensBit("==", list(x, y)),
     "<" = function(x, y) .rxSensBit("<", list(x, y)),
     ">" = function(x, y) .rxSensBit(">", list(x, y)),
