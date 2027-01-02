@@ -55,6 +55,7 @@ struct lsoda_common_t {
 	/* static variables for lsoda() */
 
 	double   h, hu, rc, tn;
+	double   hfree; /* the step before it was last cut to end at tcrit */
 	double   tsw, pdnorm;
 
 	/* no static variable for prja(), solsy() */
