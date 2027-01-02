@@ -555,10 +555,11 @@ struct lsAdjProbe {
     return seg < t0.size() && rec[seg] == i && fabs(t0[seg] - t) <= 1e-12 * (1.0 + fabs(t));
   }
   // the segment that an event on the way to record i opens: by record, as an mtime() that reads a state has not quite
-  // the same time in both forwards
+  // the same time in both forwards.  When no segment that is left runs to i, only this forward starts there: it stays in
+  // the current one
   size_t next(int i) const {
     const auto at = std::find(rec.begin() + std::min(seg, rec.size()), rec.end(), i);
-    return at == rec.end() ? seg : (size_t)(at - rec.begin());
+    return at != rec.end() ? (size_t)(at - rec.begin()) : seg > 0 ? seg - 1 : 0;
   }
   lsAdjProbe(const lsAdjProbe &) = delete;
   lsAdjProbe &operator=(const lsAdjProbe &) = delete;
