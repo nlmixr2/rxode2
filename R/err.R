@@ -1386,7 +1386,7 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
   .dotFree <- gsub("[^A-Za-z0-9]", "_", var)
   c(
     paste0("rxerr.", var),
-    paste0(c("rx.arRes.", "rx.arT.", "rx.arDt.", "rx.arNf.", "rx.arPhi.", "rx.arS."), var),
+    paste0(c("rx.arRes.", "rx.arNew.", "rx.arT.", "rx.arDt.", "rx.arNf.", "rx.arPhi.", "rx.arS."), var),
     paste0(c("rx_arO_", "rx_arS_", "rx_arE_", "rx_arT_", "rx_arEp_", "rx_arDt_", "rx_arNf_", "rx_arPhi_"), .dotFree)
   )
 }
@@ -1396,8 +1396,8 @@ rxErrTypeCombine <- function(oldErrType, newErrType) {
 #' @param var Endpoint variable
 #' @param cond Endpoint condition
 #' @param taken Names that are already used
-#' @return `rx.<var>.<cond>`, suffixed with `.1`, `.2`, ... if needed; the
-#'   names derived from it (see [.errEndpointDerivedNames()]) are free too
+#' @return \code{rx.<var>.<cond>}, suffixed with \code{.1}, \code{.2}, ... if needed; the
+#'   names derived from it (see \code{.errEndpointDerivedNames()}) are free too
 #' @author Matthew L. Fidler
 #' @noRd
 .errEndpointAliasName <- function(var, cond, taken) {
