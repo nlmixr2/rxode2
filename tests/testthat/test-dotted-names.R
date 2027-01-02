@@ -29,7 +29,7 @@ rxTest({
   test_that("switch times named with a leading dot are written into C as the model writes them", {
     expect_equal(
       .rxEventSensCExpr(".cl + ._on*.5 + ..a.b + 2.*x + 1.e3"),
-      "_DoT_cl + _DoT__on*.5 + _DoT__DoT_a_DoT_b + 2.*x + 1.e3"
+      "_DoT_cl+_DoT__on*.5+_DoT__DoT_a_DoT_b+2.*x+1.e3"
     )
     .m <- "mtime(tm) <- exp(lt)
       k <- 0.1
