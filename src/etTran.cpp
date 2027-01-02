@@ -752,6 +752,8 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
 struct etLinEndpoints {
   int first = 0;        // compartments before the first endpoint
   std::vector<int> num; // the number each endpoint has in numbered data; empty for any other model
+  // only a name counts compartments; a number already is the endpoint's
+  bool cmtNamed = false, dvidNamed = false;
   // the number of the compartment named `cmt` counts
   int operator()(int cmt) const {
     int k = cmt - first - 1;
@@ -763,7 +765,22 @@ struct etLinEndpoints {
     for (size_t k = 0; k < num.size(); ++k) ret[num[k] - 1] = state[first + k];
     return ret;
   }
+  // Give an endpoint named on an observation or EVID 2 record its number.  Not on a dose (or reset): the
+  // number is that of a peripheral compartment there.
+  void record(int cevid, int &cmt, int &cmt100, int &cmt99, IntegerVector &inDvid, int i) const {
+    if (cevid != 0 && cevid != 2) return;
+    if (cmtNamed) {
+      cmt = (*this)(cmt);
+      cmt100 = cmt / 100;
+      cmt99 = cmt - cmt100 * 100;
+    }
+    if (dvidNamed) inDvid[i] = (*this)(inDvid[i]);
+  }
 };
+
+static inline bool etColNamed(const List &data, int col) {
+  return col != -1 && (rxIsChar(data[col]) || rxIsFactor(data[col]));
+}
 
 static inline etLinEndpoints linEndpoints(int nState, const IntegerVector &mvDvid, int stateSize, int numLin,
                                           int numLinSens, int depotLin, int numCmt, int numSens) {
@@ -3696,11 +3713,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       stop(_("amount ('amt') needs to be a number"));
     }
   }
-  const etLinEndpoints linEnd = linEndpoints(state.size(), mv[RxMv_dvid], state0.size(), numLin,
+  etLinEndpoints linEnd = linEndpoints(state.size(), mv[RxMv_dvid], state0.size(), numLin,
                                              numLinSens, depotLin, numCmt, numSens);
-  // only a name counts compartments; a number already is the endpoint's
-  const bool cmtNamed = cmtCol != -1 && (rxIsChar(inData[cmtCol]) || rxIsFactor(inData[cmtCol]));
-  const bool dvidNamed = dvidCol != -1 && (rxIsChar(inData[dvidCol]) || rxIsFactor(inData[dvidCol]));
+  linEnd.cmtNamed = etColNamed(inData, cmtCol);
+  linEnd.dvidNamed = etColNamed(inData, dvidCol);
   NumericVector inIi;
   if (iiCol != -1) {
     if (rxIsNumIntLgl(inData[iiCol])) {
@@ -4308,16 +4324,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       etTransModeledCheckAdd(modeledChk, statePropSplit, cmt, rateI,
                              knotSplit.size() >= 2 ? knotSplit[0] : 0);
     }
-    // An endpoint named on an observation or EVID 2 record gets its number.  Not on a dose (or reset):
-    // the number is that of a peripheral compartment there.
-    if (cevid == 0 || cevid == 2) {
-      if (cmtNamed) {
-        cmt = linEnd(cmt);
-        cmt100 = cmt / 100;
-        cmt99 = cmt - cmt100 * 100;
-      }
-      if (dvidNamed) inDvid[i] = linEnd(inDvid[i]);
-    }
+    linEnd.record(cevid, cmt, cmt100, cmt99, inDvid, i);
     // set when the row carries a hand-encoded classic internal evid, which is
     // emitted verbatim rather than translated
     bool classicEvid = false;
