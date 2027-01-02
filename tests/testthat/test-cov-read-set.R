@@ -52,7 +52,8 @@ rxTest({
 
   .dydt <- function(m) {
     .c <- readLines(rxC(m))
-    .s <- grep("__dydt\\(int", .c)[1]
+    # the symbol prefix is rx_<md5>_<arch>_: "__" only when r_arch is empty (not on Windows)
+    .s <- grep("dydt\\(int", .c)[1]
     .c[.s:(.s + grep("^}", .c[-(1:.s)])[1])]
   }
 
