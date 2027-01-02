@@ -6565,8 +6565,28 @@ static inline int esSS2LagD(esSS2Lag &s, bool full, std::vector<double> *f, std:
   return 1;
 }
 
+// f_t(t, y) added to ft (ns): the time partial and covariate slopes of the dLagJac table, else a difference in time
+static inline bool esSSFt(rx_solving_options_ind *ind, int id, double t, double *y, int neq, double *ft) {
+  int ns = _rxEsNState, np2 = _rxEsNParam2;
+  double *G = _esRhsQ(id, t, y, ns, np2);
+  if (G == NULL) return false;
+  size_t to = (size_t)ns * ns * np2 + np2 + 1;
+  std::vector<double> w;
+  rxMemAssign(fixed, w, 2 * (size_t)ns, 0.0);
+  bool ok = true;
+  if (_esRhsQOk(G, ns, np2) && G[to] == 1.0) {
+    for (int k = 0; k < ns; ++k) ft[k] += G[to + 1 + k];
+    _esFtCov(id, t, ns, G, G, ft, w.data(), ind);
+  } else {
+    ok = _esFtFd(id, t, y, ns, neq, w.data(), ft, ind);
+  }
+  free(G);
+  return ok;
+}
+
 // The moving-time part of the second-order rows, both parameters moving the record:
-// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)), zero when J is constant
+// T = J(x-) f0(x-) + J(x_ss) f(x_ss) + J(x+) f(x+) - 2 J(x+) (f0(x-) + f(x_ss)) + f_t(x-) + f_t(x_ss) - f_t(x+),
+// zero when J is constant and the equations do not read the time
 static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<double> &T) {
   int ns = _rxEsNState;
   std::vector<double> w, ab;
@@ -6579,6 +6599,13 @@ static inline int esSS2LagT(esSS2Lag &s, std::vector<double> *f, std::vector<dou
   for (int j = 0; j < 4; ++j) {
     if (!_esJv(s.id, s.t, s.y[j < 3 ? j : 2], ns, s.neq, vs[j], w.data(), NULL, s.ind)) return 0;
     for (int k = 0; k < ns; ++k) T[k] += sg[j] * w[k];
+  }
+  if (dLagJacEs == NULL || _rxEsUseCalcJac) return 1;
+  for (int j = 0; j < 3; ++j) {
+    std::vector<double> ft;
+    rxMemAssign(fixed, ft, ns, 0.0);
+    if (!esSSFt(s.ind, s.id, s.t, s.y[j], s.neq, ft.data())) return 0;
+    for (int k = 0; k < ns; ++k) T[k] += (j < 2 ? ft[k] : -ft[k]);
   }
   return 1;
 }
@@ -6994,11 +7021,41 @@ static inline void ssFlagRestart(bool giveFirst, bool ss3, rx_solving_options *o
   *rxSsRestarted() = giveFirst && !ss3 && op->ssReset && !doSS2;
 }
 
+// The second-order rows of that shift.  The state x0(p) left at the record time T(p) has first-order rows
+// S_p = x0_p - f*T_p and
+//   S_pq = x0_pq - (J S_p + f_p)*T_q - (J x0_q + f_q)*T_p - f_t*T_p*T_q - f*T_pq
+// yp holds x0; post: the full right-hand side after the first-order shift; lag: T_p; f: the right-hand side
+static inline void esSSMovedLag2(rx_solving_options_ind *ind, int id, int cmt, double t, double *yp, int neq,
+                                 const std::vector<double> &post, const double *lag, const std::vector<double> &f) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  std::vector<double> lagQ, lag2, ft;
+  rxMemAssign(fixed, lagQ, (size_t)ns * np2, 0.0);
+  rxMemAssign(fixed, lag2, (size_t)ns * np * np2, 0.0);
+  rxMemAssign(fixed, ft, ns, 0.0);
+  rxEsLag(dLagQEs, id, t, yp, lagQ.data());
+  rxEsLag(d2LagEs, id, t, yp, lag2.data());
+  double *G = _esRhsQ(id, t, yp, ns, np2);  // G[k][q] = J x0_q + f_q
+  if (G == NULL) return;
+  // the running infusions' d(rate)/dq, which the table leaves out
+  _esGOverlay(id, t, yp, ns, np, np2, neq, cmt, G, ind);
+  bool haveFt = esSSFt(ind, id, t, yp, neq, ft.data());
+  for (int p = 0; haveFt && p < np; ++p) {
+    for (int q = 0; q < np2; ++q) {
+      double tp = lag[cmt * np + p], tq = lagQ[cmt * np2 + q], tpq = lag2[cmt * (np * np2) + p * np2 + q];
+      for (int k = 0; k < ns; ++k) {
+        double v = post[ns + p * ns + k] * tq + G[cmt * (ns * np2) + k * np2 + q] * tp + ft[k] * tp * tq + f[k] * tpq;
+        if (v != 0.0) _esAdd2(yp, ns, np, np2, p, q, k, -v);
+      }
+    }
+  }
+  free(G);
+}
+
 // A steady-state dose that moves as a whole with its lag (ssAtDoseTime=FALSE, classic records): its cycles run on the
 // time since the dose, so the state they leave does not depend on the lag (unless f() or a covariate changes in time,
 // which is not covered).  They run without lag jumps and apply()
 // shifts that state by -f*d(alag)/dp, f read at the record's time; a later start of the record adds its own jump
-// (rxode2#3136).  Higher-order, matExp() and delay() solves and constant-rate steady states keep their lag terms.
+// (rxode2#3136).  Third-order, matExp() and delay() solves and constant-rate steady states keep their lag terms.
 struct esSSMovedLag {
   rx_solving_options_ind *ind;
   int neq, id, cmt, idx;
@@ -7007,7 +7064,9 @@ struct esSSMovedLag {
   esSSMovedLag(rx_solving_options_ind *i, rx_solving_options *op, int n, int id0, int rec, double tRec, bool moved) :
     ind(i), neq(n), id(id0), cmt(i->cmt), idx(rec), t(tRec),
     armed(moved && _esOn() && dLagEs != NULL && !_rxEsUseCalcJac && !op->hasDelay && _rxEsNParam > 0 &&
-          _rxEsNParam2 <= 0 && _rxEsNParam3 <= 0 && cmt >= 0 && cmt < _rxEsNState && _esDense(n)) {
+          (_rxEsNParam2 <= 0 || (d2LagEs != NULL && dLagQEs != NULL && dLagJacEs != NULL &&
+                                 _esNeed2(_rxEsNState, _rxEsNParam, _rxEsNParam2) <= n)) &&
+          _rxEsNParam3 <= 0 && cmt >= 0 && cmt < _rxEsNState && _esDense(n)) {
     _rxEsSSNoLag = armed;
   }
   ~esSSMovedLag() { off(); }
@@ -7028,8 +7087,20 @@ struct esSSMovedLag {
     rxEsLag(dLagEs, id, t, yp, lag.data());
     if (std::any_of(lag.begin() + cmt * np, lag.begin() + (cmt + 1) * np, [](double v) { return v != 0.0; }) &&
         _esRhs(id, t, yp, ns, neq, f.data(), ind)) {
+      std::vector<double> y1;
+      rxMemAssign(fixed, y1, yp, yp + neq);
       for (int p = 0; p < np; ++p) {
-        for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] -= f[k] * lag[cmt * np + p];
+        for (int k = 0; k < ns; ++k) y1[ns + p * ns + k] -= f[k] * lag[cmt * np + p];
+      }
+      if (_rxEsNParam2 > 0) {
+        std::vector<double> post;
+        rxMemAssign(fixed, post, neq, 0.0);
+        if (_esRhsFull(id, t, y1.data(), neq, post.data(), ind)) {
+          esSSMovedLag2(ind, id, cmt, t, yp, neq, post, lag.data(), f);
+        }
+      }
+      for (int p = 0; p < np; ++p) {
+        for (int k = 0; k < ns; ++k) yp[ns + p * ns + k] = y1[ns + p * ns + k];
       }
     }
     ind->idx = was;
