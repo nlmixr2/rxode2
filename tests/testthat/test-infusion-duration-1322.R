@@ -40,12 +40,12 @@ rxTest({
     s0 <- rxSolve(mod, ev, c(lg = 0))
     expect_equal(unique(s0$dd), 100)
 
-    # before the lagged dose lands there is no dose yet, which is what a plain
-    # (non steady state) lagged infusion has always reported
+    # before the lagged dose lands, the steady state's last dose landed one
+    # interval earlier (#1920); a plain lagged infusion has no dose yet
     s2 <- rxSolve(mod, ev, c(lg = 2))
-    expect_true(is.na(s2$dd[s2$time == 0]))
-    expect_true(is.na(s2$tl[s2$time == 0]))
-    expect_equal(unique(s2$dd[s2$time > 0]), 100)
+    expect_equal(s2$dd[s2$time == 0], 100)
+    expect_equal(s2$tl[s2$time == 0], 10)
+    expect_equal(unique(s2$dd), 100)
 
     ref <- rxSolve(mod, et(amt = 100, rate = 100 / 8) |> et(seq(0, 24, by = 2)), c(lg = 2))
     expect_true(is.na(ref$dd[ref$time == 0]))
