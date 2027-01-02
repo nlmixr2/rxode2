@@ -728,6 +728,13 @@ struct rx_solving_options_ind_s {
   int     ssMdlOn;
   int     ssMdlX0;
   int     ssMdlX1;
+  // an alag() that reads a state, with event sensitivities: the state each dose record's lag was last read with
+  // (op->neq doubles for each of the lagYN records in the ascending lagYRaw, NaN: none), which the derivatives of
+  // that alag() read again at the arrival (rxEsLag()).  Freed in rxFreeInd().
+  double *lagY;
+  int    *lagYRaw;
+  int     lagYN;
+  int     lagYCap;     /* records they have room for */
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
