@@ -13,7 +13,6 @@
  * Element i: ((i / run_len) % n_vals) + 1
  */
 
-#define R_NO_REMAP
 #include <R.h>
 #include <Rversion.h>
 
