@@ -2458,6 +2458,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- A model with second-order event sensitivities ignores a dose record into any of its sensitivity
+  compartments, not only the first-order ones: the contracted-state copies of nlmixr2est's Laplace
+  adjoint were applied as doses there.  `.rxAdjointDoseFixes()` reports it as `sens2DoseCopy`
+  (nlmixr2/nlmixr2est#1891).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,

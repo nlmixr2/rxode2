@@ -2712,6 +2712,8 @@
 #'   time and has its lag term; `liblsodaadj` and the one-step methods),
 #'   `lagSsInf` (a steady-state constant infusion, `amt = 0, rate = R, ss = 1`,
 #'   moved by a modeled `alag()` has its lag term; both engines),
+#'   `sens2DoseCopy` (a model with second-order sensitivities ignores the dose
+#'   records of the contracted states' copies, as it ignores the tangents'),
 #'   `tanJump` (the methods of `.rxAdjointTanJumpMethods`, seeded: tangent states `rx_as_<state>_<eta>` of a model
 #'   built with `eventSens = "jump"` are moved by the event sensitivities and need no
 #'   dosed copies), `tanJumpSs` (also at steady state, where copies are not
@@ -2756,6 +2758,7 @@
     tanJumpSs = TRUE,
     lagSsClassic = TRUE,
     lagSsInf = TRUE,
+    sens2DoseCopy = TRUE,
     sweepLagPairs = TRUE,
     sweepJumpRule = TRUE,
     sweepLagSs = TRUE
