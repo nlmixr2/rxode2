@@ -2192,6 +2192,9 @@
   of a `delay()` model whose Jacobian reads the delayed state, such as
   `y*delay(y, tau)`, now matches finite differences; it drifted by about 1e-4
   because the frozen Jacobian's dependence on the history was dropped (#2385).
+- `method="cvodesadj"` sensitivities of a `delay()` model after an `evid = 3` or
+  `evid = 4` reset now include the dependence on the states before the reset; it
+  was dropped without a warning (#2809).
 - `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
   Both are dense solvers, but they recorded no `delay()` history, so
   `rxSolve()` refused them (#1599).
@@ -3761,6 +3764,9 @@
   initial state at every time (#1469).
 
 ### Adjoint sensitivities
+- `method="cvodesadj"` sensitivities to a modeled `rate()`, `dur()` or `f()` were
+  wrong when an `evid = 3` or `evid = 4` reset cancelled a running infusion; the
+  infusion now ends at the reset (#2809).
 
 - `method = "liblsodaadj"` gives accurate sensitivities where a state sits at an equilibrium, such as the
   derivative to a bioavailability of 0, a turnover state at its baseline, or a steady-state infusion lasting a
