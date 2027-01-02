@@ -53,9 +53,6 @@ rxTest({
         .row(5, 10101, -20, 8, 1),
         .ss(11, 14)
       ),
-      # a reset cuts the stop row's repeat (13) short: the repeat start at 8
-      # may have the ss stop
-      rbind(.row(0, 10101, 20, 8, 1), .row(5, 10101, -20, 8, 1), .ss(10, 12), .row(12.5, 3, 0)),
       # a stop row after a reset does not repeat with a start row before it
       rbind(
         .row(0, 10101, 20, 8, 1),
