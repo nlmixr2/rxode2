@@ -541,6 +541,7 @@ model <- function(
     if (!is.environment(.closure)) {
       .closure <- parent.env(envir)
     }
+    .udfModelRebind(envir, .closure)
     .udfFuns <- .udfModelFuns(substitute(x), envir, .closure)
     for (.i in ls(.udfFuns, all.names = TRUE)) {
       assign(.i, get(.i, envir = .udfFuns), envir = .meta)
