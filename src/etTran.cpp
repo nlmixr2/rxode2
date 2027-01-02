@@ -762,17 +762,32 @@ static inline int linEndpointBase(int nState, const IntegerVector &mvDvid, int s
   return base;
 }
 
-// Give an endpoint named in the data the model's own number, read as numbered data are.  Only where the
-// record is no dose: the number is that of a peripheral compartment to a dose.
-static inline void toCmtLinEndpoints(IntegerVector &out, const LogicalVector &isDose, int base, int nState,
-                                     int stateSize, int numLin, int numLinSens, int depotLin,
-                                     int numCmt, int numSens) {
+// Is a record a dose, by its evid or, without one, by its amt?
+static inline bool linEndpointIsDose(R_xlen_t i, const IntegerVector &evid, const NumericVector &amt) {
+  if (i < evid.size()) return evid[i] != 0 && evid[i] != 2 && evid[i] != 3;
+  return i < amt.size() && !ISNAN(amt[i]) && amt[i] != 0;
+}
+
+// Give an endpoint named in the data column `col` the model's own number in `out`, read as numbered data are.
+// Only where the record is no dose: the number is that of a peripheral compartment to a dose.
+static inline void toCmtLinEndpoints(IntegerVector &out, SEXP col, const IntegerVector &evid,
+                                     const NumericVector &amt, int base, int nState, int stateSize,
+                                     int numLin, int numLinSens, int depotLin, int numCmt, int numSens) {
+  if (base == -1 || !(rxIsChar(col) || rxIsFactor(col))) return;
   for (int i = out.size(); i--;) {
-    if (!isDose[i] && !IntegerVector::is_na(out[i]) && out[i] > stateSize && out[i] <= nState) {
+    if (out[i] > stateSize && out[i] <= nState && !linEndpointIsDose(i, evid, amt)) {
       out[i] = getCmtNum(base + out[i] - stateSize, numLin, numLinSens, depotLin,
                          numCmt, numSens, false);
     }
   }
+}
+
+// The compartment names by the number an observation carries: endpoints at the model's own numbers.
+static inline CharacterVector linEndpointNames(const RObject &cmtInfo, const CharacterVector &state,
+                                               int base, int stateSize) {
+  CharacterVector ret = clone(Rf_isNull(cmtInfo) ? state : as<CharacterVector>(cmtInfo));
+  for (int j = stateSize; base != -1 && j < state.size(); j++) ret[base + j - stateSize] = state[j];
+  return ret;
 }
 
 IntegerVector toCmt(RObject inCmt, CharacterVector& state,
@@ -3648,21 +3663,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   const int linEndBase = linEndpointBase(state.size(), mv[RxMv_dvid], state0.size(), numLin,
                                          depotLin, numSens);
-  if (linEndBase != -1) {
-    R_xlen_t nRec = Rf_xlength(inData[0]);
-    LogicalVector isDose(nRec);
-    for (R_xlen_t i = 0; i < nRec; i++) {
-      if (hasEvid && !evidIsMDV) {
-        isDose[i] = inEvid[i] != 0 && inEvid[i] != 2 && inEvid[i] != 3;
-      } else {
-        isDose[i] = amtCol != -1 && !ISNAN(inAmt[i]) && inAmt[i] != 0;
-      }
-    }
-    for (int col : {cmtCol, dvidCol}) {
-      if (col == -1 || !(rxIsChar(inData[col]) || rxIsFactor(inData[col]))) continue;
-      toCmtLinEndpoints(col == cmtCol ? inCmt : inDvid, isDose, linEndBase, state.size(), state0.size(),
-                        numLin, numLinSens, depotLin, numCmt, numSens);
-    }
+  const IntegerVector linEvid = hasEvid && !evidIsMDV ? inEvid : IntegerVector(0);
+  if (cmtCol != -1) {
+    toCmtLinEndpoints(inCmt, inData[cmtCol], linEvid, inAmt, linEndBase, state.size(), state0.size(),
+                      numLin, numLinSens, depotLin, numCmt, numSens);
+  }
+  if (dvidCol != -1) {
+    toCmtLinEndpoints(inDvid, inData[dvidCol], linEvid, inAmt, linEndBase, state.size(), state0.size(),
+                      numLin, numLinSens, depotLin, numCmt, numSens);
   }
   NumericVector inIi;
   if (iiCol != -1) {
@@ -6095,12 +6103,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_mixUnif] = mixUnif;
   e[RxTrans_nobsMean] = obsD.all.mean;
   e[RxTrans_nobsSd] = obsD.all.sd();
-  CharacterVector obsNames = clone(Rf_isNull(cmtInfo) ? state : as<CharacterVector>(cmtInfo));
-  // observations carry the model's endpoint numbers
-  for (int j = state0.size(); linEndBase != -1 && j < state.size(); j++) {
-    obsNames[linEndBase + j - state0.size()] = state[j];
-  }
-  e[RxTrans_nobsCmt] = obsD.byCmtDf(obsNames);
+  e[RxTrans_nobsCmt] = obsD.byCmtDf(linEndpointNames(cmtInfo, state, linEndBase, state0.size()));
   e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
