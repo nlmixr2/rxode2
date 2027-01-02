@@ -66,6 +66,7 @@ extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
 extern "C" void rxCrossSetN(int n);
+extern "C" void rxInfIntoSet(SEXP mv);
 extern "C" void rxCrossSetCopies(SEXP state);
 extern "C" void rxCrossAlloc(int nSize);
 extern "C" int rxCrossN(void);
@@ -899,8 +900,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(37);
-  CharacterVector retN(37);
+  List ret(38);
+  CharacterVector retN(38);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -1028,6 +1029,9 @@ List rxModelVars_blank() {
 
   ret[36] = CharacterVector::create(); // readFirst
   retN[36] = "readFirst";
+
+  ret[37] = IntegerVector::create(); // infusionInto
+  retN[37] = "infusionInto";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -8104,6 +8108,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       rxModelHistRec = histRec;
       rxSetSolvePar(mvRaw, solveVars);
       if (mvRaw.size() > RxMv_state) rxCrossSetCopies(mvRaw[RxMv_state]);
+      rxInfIntoSet(mvRaw);
       // nsub/nsim are restored with the solve (nSize only with a solve state)
       rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));
     }
@@ -8459,6 +8464,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
     rxCrossSetCopies(rxSolveDat->mv[RxMv_state]);
+    rxInfIntoSet(rxSolveDat->mv);
     // Build the delay-history column map: record dense history only for the ODE
     // states that delay() actually looks back on (propDelay bit in stateProp).
     // delayState[col] = ODE state index for history column `col`; delayCol[state]
@@ -8621,6 +8627,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     if (rxCrossN() > 0 && (method >= 200 || method == 4)) {
       rxCrossSetN(0);
       (Rf_error)("crossTime()/crossValue() are not supported with the adjoint sensitivity methods");
+    }
+    if (_rxInfIntoN > 0 && (method >= 200 || method == 4)) {
+      (Rf_error)("infusionInto() is not supported with the adjoint sensitivity methods");
     }
 
     if (rxAdjLayoutMethod(method)) {

@@ -1016,6 +1016,8 @@ typedef struct rxEsShape {
   // _rxEsActive 2 is the reset-only layout of an eventSens = "fd" model (.rxEventSensReset()): replace, multiply and
   // turn-off records act on its sensitivities, and no jump does
   static inline int _esOn(void) { return _rxEsActive == 1 && !_rxEsForeign; }
+  extern "C" int _rxInfIntoN;
+  extern "C" const int *_rxInfInto;
   extern "C" thread_local int _esSSDurOffCmt;
   extern "C" thread_local int _esSSRateOffCmt;
   extern "C" thread_local int _esSSFOffCmt;
@@ -1041,6 +1043,8 @@ typedef struct rxEsShape {
   extern rx_solving_options_ind *inds_global;
   extern rx_solving_options_ind *inds_thread;
   extern t_calc_jac calc_jac;
+  extern int _rxInfIntoN;
+  extern const int *_rxInfInto;
   extern __thread int _esSSDurOffCmt;
   extern __thread int _esSSRateOffCmt;
   extern __thread int _esSSFOffCmt;

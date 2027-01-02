@@ -1276,6 +1276,28 @@ static inline void rxEsUseInstalled(void) { _rxEsCur = &_rxEsG; }
 // rxSolve() set the dims) and the model whose jump tables are installed (dydtEs); a direct ind_solve() caller solving
 // another model leaves the shape installed, and its dims must not act on that model's compartments.
 thread_local int _rxEsForeign = 0;
+// infusionInto() of the model being solved: _rxInfIntoN (source, target) state pairs, 0-based, in _rxInfInto
+// (the directives', then their sensitivity states'), set by rxSolve() through rxInfIntoSet()
+int _rxInfIntoN = 0;
+const int *_rxInfInto = NULL;
+static std::vector<int> _rxInfIntoStore;
+extern "C" void rxInfIntoSet(SEXP mv) {
+  _rxInfIntoN = 0;
+  _rxInfInto = NULL;
+  SEXP nm = Rf_getAttrib(mv, R_NamesSymbol);
+  if (TYPEOF(mv) != VECSXP || TYPEOF(nm) != STRSXP) return;
+  for (int i = 0; i < Rf_length(mv); ++i) {
+    if (strcmp(CHAR(STRING_ELT(nm, i)), "infusionInto") != 0) continue;
+    SEXP v = VECTOR_ELT(mv, i);
+    int n = TYPEOF(v) == INTSXP ? Rf_length(v) / 2 : 0;
+    if (n == 0) return;
+    rxMemAssign(fixed, _rxInfIntoStore, (size_t)(2 * n), 0);
+    for (int j = 0; j < 2 * n; ++j) _rxInfIntoStore[j] = INTEGER(v)[j] - 1;
+    _rxInfInto = _rxInfIntoStore.data();
+    _rxInfIntoN = n;
+    return;
+  }
+}
 // The ss markers below, and the table of armed ss doses after them, are per thread: they follow the subject a thread solves,
 // so subjects on different threads (or one after another) do not overwrite each other's armed stops.
 // Marker (cmt of a modeled-dur ss observation-window infusion) for the forward
