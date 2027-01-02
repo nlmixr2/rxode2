@@ -266,7 +266,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
     
-    if (getEvid(ind, ind->ix[i]) != 3 && !isSameTime(xout, xp)) {
+    if (!rxSkipToReset(op, getEvid(ind, ind->ix[i])) && !isSameTime(xout, xp)) {
       if (ind->err){
         ind->rc[0] = -1000;
         badSolveExit(i);

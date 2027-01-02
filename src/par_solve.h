@@ -637,6 +637,12 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->whI = whI;
     ind->wh0 = wh0;
   }
+  // A reset replaces the state, so the interval before it is not integrated,
+  // except in a delay() model: its history must run up to the reset (#2803)
+  static inline int rxSkipToReset(rx_solving_options *op, int evid) {
+    return evid == 3 && !op->hasDelay;
+  }
+
   // x(0) at a reset or steady-state record reads that record's covariates, as NONMEM
   // re-runs $PK on it (rxode2#1587); _inis() would reload them at t = 0.  A pushed
   // record has no values of its own and is read at its time.
@@ -650,7 +656,6 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     rxDrawKeyClear(ind);
     ind->_update_par_ptr_in = old;
   }
-
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
