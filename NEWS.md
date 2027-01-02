@@ -2821,6 +2821,12 @@
 
 ### Solving
 
+- `podo()`, `podo0()`, `dose()` and `dose0()` now add up boluses (or phantom
+  doses), other than steady-state doses, given at the same time into the same
+  compartment; they kept only the first amount, so `transit()` and right-hand
+  sides reading them saw part of the dose (#2755).  With no compartment, they
+  give the sum of the compartment dosed last.
+
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as
   for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe
