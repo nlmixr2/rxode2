@@ -21,6 +21,6 @@ Checks the comparisons \code{rxS(timeSwitch = )} recorded (\code{..tswRefuse}) a
 the sensitivity parameters: a comparison reading time in another shape than
 \code{t >= g} (\code{t - tb >= 0}, \code{tad() >= tlag}), a switch time reading a state,
 or, with \code{timeSwitch = "check"} (matExp), any moving switch.  These keep the
-smoothed step derivative (as before \code{timeSwitch}); one warning names them.
+derivative of 0, so the jump is left out; one warning names them.
 }
 \keyword{internal}
