@@ -10,6 +10,8 @@ rxTest({
       "cl <- exp(tcl + eta.cl)*(1 + 0.1*cos(2*pi*t/24))",
       "cl <- pi*exp(tcl + eta.cl)",
       "cl <- pi^2*exp(tcl + eta.cl)",
+      ## a condition that overflows at one of the numbers tried
+      "s1 <- sin(6.28*(t - exp(tcl + eta.cl))/per)\n cl <- ifelse(s1 > 0, s1, 0)*exp(tcl)",
       ## a shared tad() is reloaded with another name of the time
       "cl <- exp(tcl + eta.cl)*(1 + tad())",
       "cl <- exp(tcl + eta.cl)*(1 + tad(depot))",
@@ -78,6 +80,8 @@ rxTest({
     expect_identical(.v("Rx_pow_di(pi,2)*a"), .v("9.86960440108936*a"))
     expect_identical(.v("ifelse(((SEX==1)!=0), a, b)"), .v("ifelse((SEX==1), a, b)"))
     expect_identical(.v("max(a, b)"), .v("max(b, a)"))
+    expect_identical(.v("ifelse(((sin(exp(a))>0)!=0), a, b)"), .v("ifelse((sin(exp(a))>0), a, b)"))
+    expect_false(.v("ifelse((sin(exp(a))>0), a, b)") == .v("ifelse((sin(exp(a))>0), 2*a, b)"))
     expect_identical(.v("log1p(x)"), .v("log(1+x)"))
     expect_identical(.v("Rx_pow(x,1.5)"), .v("x^1.5"))
     expect_identical(.v("ifelse((a==1), b, 0)*d"), .v("ifelse((a==1), b*d, 0)"))
