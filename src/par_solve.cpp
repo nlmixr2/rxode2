@@ -1550,6 +1550,16 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
+// Raw amount an ss window forces: a fixed duration or modeled rate()/dur() takes its
+// record's raw amount, not curDoseS[cmt] (a co-timed dose leaves that at the first amount;
+// rxode2#2738). Fixed durations keep the raw amt/dur so the forcing does not divide by f().
+static inline double armSSRawAmt(rx_solving_options_ind *ind, int infBixds, int whI, int cmt) {
+  if (whI == EVIDF_INF_DUR || whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) {
+    return getDose(ind, ind->idose[infBixds]);
+  }
+  return ind->curDoseS[cmt];
+}
+
 // The registered dose r: dose infBixds into cmt (infusion kind whI), its f(), stop time dur after t0
 static inline void esSSRegSet(rx_solving_options_ind *ind, esSSReg *r, int infBixds, int cmt, int whI,
                               double f, double dur, double t0) {
@@ -1558,8 +1568,7 @@ static inline void esSSRegSet(rx_solving_options_ind *ind, esSSReg *r, int infBi
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
   r->fCmt = (whI == EVIDF_INF_RATE && dFEs != NULL && f != 0.0) ? cmt : -1;
   r->rec = ind->idose[infBixds];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  r->amt = armSSRawAmt(ind, infBixds, whI, cmt);
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as armSSOffs() does

@@ -2493,6 +2493,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Jump event sensitivities of two co-timed steady-state doses into one
+  compartment with a modeled `rate()` or `dur()` now agree with finite
+  differences.  The second regimen's window took the first dose's amount, so
+  its stop jumped by the wrong amount (#2738).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
