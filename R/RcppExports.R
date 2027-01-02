@@ -164,6 +164,10 @@ etTransEvidIsObs <- function(isObsSexp) {
     .Call(`_rxode2_etTransEvidIsObs`, isObsSexp)
 }
 
+etTransEvid_ <- function(data) {
+    .Call(`_rxode2_etTransEvid_`, data)
+}
+
 etTransGetEvidIsObs <- function() {
     .Call(`_rxode2_etTransGetEvidIsObs`)
 }

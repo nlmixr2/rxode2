@@ -3364,7 +3364,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   Hessian over the leading `hess` states): the pair set's stages whose
 #'   costate is zero beyond those states use it.
 #' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
-#'   `"liblsodaadj"`
+#'   `"liblsodaadj"`.  With `blk` (the tangents along q directions, then the contracted state) and no `pairs`, `comb`
+#'   (as `pairs$contract`) has the model states' adjoints of the first q sets formed as combinations of those that set
+#'   q + 2 (the contracted state's) has on the tangents, instead of swept
 #' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` or a one-step method with
 #'   every state (its sensitivity
 #'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
@@ -3628,7 +3630,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   if (!is.null(jac$blk)) {
     .blk <- as.matrix(jac$blk)
     storage.mode(.blk) <- "integer"
-    .con <- pairs$contract
+    .con <- if (is.null(pairs)) jac$comb else pairs$contract
     if (!is.null(.con)) {
       .con <- as.matrix(.con)
       storage.mode(.con) <- "double"

@@ -1395,7 +1395,8 @@ extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS, SEXP conS) {
   if (q < 1 || q * q != Rf_nrows(conS)) Rf_error("bad matrices of a contracted set");
   rxMemAssign(adjointSweep, _rxAdjKFixCon, REAL(conS), REAL(conS) + Rf_xlength(conS));
   _rxAdjKFixQ = q;
-  rxode2AdjPairSet(NULL, NULL, NULL, q, nBase, 0, 0, 0, 4);
+  // (without pair rows: only the combinations of rxode2AdjXComb())
+  if (rk4sAdj().pairNDir > 0) rxode2AdjPairSet(NULL, NULL, NULL, q, nBase, 0, 0, 0, 4);
   return R_NilValue;
 }
 // The R-level pair hook asks for output seeds only (no pair directions, hess = 2, outputs present)
