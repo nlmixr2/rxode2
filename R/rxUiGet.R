@@ -529,6 +529,8 @@ attr(rxUiGet.funPrint, "desc") <- "Normalized, quoted model function (for printi
 #' @rdname rxUiGet
 rxUiGet.fun <- function(x, ...) {
   .ret <- rxUiGet.funPrint(x, ...)
+  # read by .udfModelRebind() when the function is run
+  .udfMeta <- .udfModelMeta(x[[1]])
   .ret2 <- function() {}
   body(.ret2) <- as.call(.ret)
   .ret2

@@ -1,6 +1,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
-  # The kept-record control of liblsodaadj (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
+  # The kept-record control of liblsodaadj, dop853s and ros4s (rxode2AdjKeepCtl, pointer slot 151): an inner plain solve keeps its forward
   # record, and the gradient's seeded solve at the same point replays it instead of solving forward again.  Off (the
   # default) nothing changes; on, the gradient is identical() to the re-solved one.
   # the rxode2 library loaded now (installed, or built by load_all)
@@ -64,6 +64,12 @@ rxTest({
       .oral,
       data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = c(40, 25), evid = 1L))
     ),
+    # (no step of dop853 reaches the edge of its stability region: every one is reversed)
+    slow = list(
+      txt = .oral$txt,
+      par = function(i) c(ka = 0.2 + 0.01 * i, cl = 2.7 + 0.05 * i, v = 31 + 0.4 * i),
+      data = .made(function(i) data.frame(time = c(0, 10), amt = 100 + i, rate = 0, evid = 1L))
+    ),
     # (stiff: BDF steps, whose corrector goes through liblsoda's own matrix; one dose, since the record of a stiff
     # subject that restarts is not kept, see the test at the end)
     stiff = list(
@@ -79,7 +85,7 @@ rxTest({
     )
   )
   # the subjects of the data set, one parameter row each; the seeded solve of the adjoint model at their parameters
-  .setup <- function(s, nsub) {
+  .setup <- function(s, nsub, stiff = FALSE, jac = FALSE) {
     .d <- s$data()
     names(.d) <- tolower(names(.d))
     .d <- .d[.d$id %in% unique(.d$id)[seq_len(nsub)], , drop = FALSE]
@@ -87,7 +93,7 @@ rxTest({
     .ids <- sort(unique(.d$id))
     .p <- do.call(rbind, lapply(.ids, function(i) data.frame(id = i, t(s$par(i)))))
     .cs <- c("ka", "cl", "v")
-    .x <- .rxAdjointExpand(s$txt, .cs, slots = FALSE)
+    .x <- .rxAdjointExpand(s$txt, .cs, stiff = stiff, slots = FALSE, jac = !jac, stiffSp = stiff && jac)
     .m <- rxode2(.x$text)
     .ev <- .d[, intersect(c("id", "time", "amt", "rate", "evid", "cmt", "wt"), names(.d))]
     if (is.null(.ev$cmt)) {
@@ -96,9 +102,14 @@ rxTest({
     .nObs <- vapply(.ids, function(i) sum(.ev$id == i & (is.na(.ev$evid) | .ev$evid == 0)), 0L)
     .nb <- length(.x$st[!startsWith(.x$st, "rx__")])
     .cov <- withr::with_seed(5, lapply(.ids, function(i) matrix(rnorm(.nObs[i] * .nb), .nObs[i], .nb)))
-    list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids)
+    # (jac: the derivatives in a companion model, as nlmixr2est has them; the one-step methods replay with it only)
+    .jl <- if (jac) {
+      .j <- .x$jacComp
+      list(model = .rxAdjointVjpModel(.m, .j$text), row = .j$row, col = .j$col, val = .j$val, h2 = .j$h2)
+    }
+    list(m = .m, p = .p, ev = .ev, x = .x, cov = .cov, ids = .ids, jac = .jl)
   }
-  .grad <- function(S, cores = 1L, ...) {
+  .grad <- function(S, cores = 1L, method = "liblsodaadj", tol = 1e-9, ...) {
     .rxAdjointSeeded(
       S$m,
       S$p,
@@ -106,22 +117,24 @@ rxTest({
       NULL,
       S$x$np,
       passes = list(list(S$cov)),
-      method = "liblsodaadj",
-      atol = 1e-9,
-      rtol = 1e-9,
+      method = method,
+      atol = tol,
+      rtol = tol,
       cores = cores,
+      jac = S$jac,
       ...
     )
   }
   # the inner solve: plain liblsoda at the same point with the gradient's seeds registered, keeping its record; each
   # subject is solved through ind_solve(), as est does (rxSolve()'s own loop, par_liblsoda(), keeps nothing)
-  .inner <- function(S, cores = 1L) {
+  .inner <- function(S, cores = 1L, method = "liblsoda", tol = 1e-9, ...) {
     .off <- as.integer(cumsum(c(0L, vapply(S$cov, length, 0L)))[seq_along(S$cov)])
     .Call(`_rxode2_rxAdjSeedFixedSet`, .flat(S$cov), .off, as.integer(S$x$np), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2"))
-    rxSolve(S$m, S$p, S$ev, method = "liblsoda", atol = 1e-9, rtol = 1e-9, cores = cores, .setupOnly = 1L)
+    rxSolve(S$m, S$p, S$ev, method = method, atol = tol, rtol = tol, cores = cores, ..., .setupOnly = 1L)
     on.exit(rxSolveFree(), add = TRUE)
-    adjKeepIndSolve(rxModelVars(S$m)$trans, length(S$ids), .so, cores)
+    .plain <- if (method == "liblsoda") -1L else unname(odeMethodToInt(NULL)[method])
+    adjKeepIndSolve(rxModelVars(S$m)$trans, length(S$ids), .so, cores, .plain)
     invisible()
   }
   test_that("keeping on with cores = 2: the replayed gradient is the re-solved one", {
@@ -147,6 +160,151 @@ rxTest({
       expect_identical(.rep$grad, .ref$grad)
     }
   })
+  # the gradient of S from the records of a plain solve, and what became of them
+  .replayed <- function(S, method, tol = 1e-9, cores = 1L, kb = -1L) {
+    .n <- length(S$ids)
+    .code <- unname(odeMethodToInt(NULL)[paste0(method, "s")])
+    .lay <- .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(S$m), .code, PACKAGE = "rxode2")$lay
+    on.exit({
+      .ctl(10L, -1L)
+      .ctl(1L, 0L, NULL)
+      .ctl(4L, -1L)
+    })
+    .ctl(0L, .n)
+    .ctl(1L, 0L, .lay)
+    .ctl(10L, kb)
+    # (one maximal step for both solves: rxSolve() chooses it by the method)
+    .inner(S, cores = cores, method = method, tol = tol, hmax = 100)
+    .ask <- function(what) vapply(seq_len(.n) - 1L, function(i) .ctl(what, i), 0L)
+    .kept <- .ask(5L)
+    for (.i in seq_len(.n) - 1L) {
+      .ctl(3L, .i, 1L)
+    }
+    .g <- .grad(S, cores = cores, method = paste0(method, "s"), tol = tol, hmax = 100)
+    .done <- .ask(7L)
+    list(
+      kept = .kept,
+      replayed = .done,
+      g = .g$grad,
+      again = .grad(S, cores = cores, method = paste0(method, "s"), tol = tol, hmax = 100)$grad
+    )
+  }
+  for (.meth in c("dop853", "ros4")) {
+    test_that(paste0(.meth, ": the adjoint reverses the steps of the plain solve"), {
+      .ready()
+      .adj <- paste0(.meth, "s")
+      for (.nm in names(.models)) {
+        .S <- .setup(.models[[.nm]], 3L, stiff = .rxAdjointMethodStiff(.adj), jac = TRUE)
+        .k <- if (is.null(.models[[.nm]]$kept)) 1L else .models[[.nm]]$kept
+        .ref <- .grad(.S, method = .adj, hmax = 100)
+        expect_identical(.ref$ok, rep(1L, 3L), info = .nm)
+        .r <- .replayed(.S, .meth)
+        expect_identical(.r$kept, rep(.k, 3L), info = .nm)
+        # (other steps than the reversal's own: equal to the accuracy of the solves, each checked at a tighter tolerance)
+        .exact <- .grad(.S, method = .adj, tol = 1e-12, hmax = 100)$grad
+        .err <- function(g) max(abs(unlist(g) - unlist(.exact))) / max(abs(unlist(.exact)))
+        expect_lt(.err(.r$g), if (.meth == "ros4") 1e-5 else 1e-6, label = paste(.nm, "replayed"))
+        # a record is replayed once
+        expect_identical(.r$again, .ref$grad, info = .nm)
+        # 1 and 2 threads
+        expect_identical(.replayed(.S, .meth, cores = 2L)$g, .r$g, info = .nm)
+        # (all steps come from the record.  rxSolve() gives a plain ros4 solve a model of its own, with the Jacobian: another
+        # model's record is not taken.  nlmixr2est solves one model on both sides and tests it.)
+        if (.nm == "slow" && .meth == "dop853") {
+          expect_identical(.r$replayed, rep(1L, 3L))
+          expect_false(identical(.r$g, .ref$grad))
+        }
+        if (.meth == "ros4") {
+          expect_identical(.r$g, .ref$grad, info = .nm)
+        }
+      }
+    })
+    test_that(paste0(.meth, ": a record that passes the memory limit is not kept"), {
+      .ready()
+      .S <- .setup(.models$theo, 3L, stiff = .meth == "ros4", jac = TRUE)
+      # 3 KB for three subjects: less than one solve's steps
+      .r <- .replayed(.S, .meth, kb = 3L)
+      expect_identical(.r$kept, rep(0L, 3L))
+      expect_identical(.r$g, .grad(.S, method = paste0(.meth, "s"), hmax = 100)$grad)
+    })
+  }
+  for (.meth in c("dop853", "ros4")) {
+    test_that(paste0(.meth, ": the records hold no more than the memory limit"), {
+      .ready()
+      .S <- .setup(.models$theo, 3L, stiff = .meth == "ros4", jac = TRUE)
+      .lay <- .Call(
+        `_rxode2_rxAdjLayoutOf`,
+        rxModelVars(.S$m),
+        unname(odeMethodToInt(NULL)[paste0(.meth, "s")]),
+        PACKAGE = "rxode2"
+      )$lay
+      withr::defer({
+        .ctl(10L, -1L)
+        .ctl(1L, 0L, NULL)
+        .ctl(0L, 0L)
+      })
+      .held <- function(kb) {
+        .ctl(0L, 0L)
+        .ctl(0L, 3L)
+        .ctl(1L, 0L, .lay)
+        .ctl(10L, kb)
+        # (twice: the buffers of the first records are reused)
+        .inner(.S, method = .meth, hmax = 100)
+        .inner(.S, method = .meth, hmax = 100)
+        sum(vapply(0:2, function(i) .ctl(6L, i), 0))
+      }
+      .full <- ceiling(.held(-1L) / 1024)
+      .kept <- 0L
+      for (.kb in ceiling(.full * seq(0.5, 1.2, 0.05))) {
+        .by <- .held(.kb)
+        expect_lte(.by, .kb * 1024, label = paste("bytes held at a limit of", .kb, "KB"))
+        .kept <- .kept + sum(vapply(0:2, function(i) .ctl(5L, i), 0L))
+      }
+      expect_gt(.kept, 0L)
+      # a smaller limit releases what the slots hold
+      .held(-1L)
+      .ctl(10L, 3L)
+      expect_lte(sum(vapply(0:2, function(i) .ctl(6L, i), 0)), 3 * 1024)
+    })
+  }
+  for (.meth in c("dop853", "ros4", "liblsoda")) {
+    test_that(paste0(.meth, ": a record made at another infusion rate or amount is not replayed"), {
+      .ready()
+      .mk <- function(rate, amt = 100) {
+        c(.oral, data = .made(function(i) data.frame(time = c(0, 10), amt = amt, rate = rate, evid = 1L)))
+      }
+      .adj <- if (.meth == "liblsoda") "liblsodaadj" else paste0(.meth, "s")
+      .set <- function(s) .setup(s, 3L, stiff = .meth == "ros4", jac = .meth != "liblsoda")
+      .A <- .set(.mk(20))
+      .lay <- .Call(
+        `_rxode2_rxAdjLayoutOf`,
+        rxModelVars(.A$m),
+        unname(odeMethodToInt(NULL)[.adj]),
+        PACKAGE = "rxode2"
+      )$lay
+      withr::defer({
+        .ctl(1L, 0L, NULL)
+        .ctl(4L, -1L)
+      })
+      .others <- list(rate = .mk(25), amt = .mk(20, 90))
+      for (.nm in names(.others)) {
+        # (the same model on both sides: the other data only)
+        .B <- .A
+        .B$ev <- .set(.others[[.nm]])$ev
+        .g <- function() .grad(.B, method = .adj, hmax = 100)$grad
+        .ref <- .g()
+        .ctl(0L, 3L)
+        .ctl(1L, 0L, .lay)
+        .inner(.A, method = .meth, hmax = 100)
+        for (.i in 0:2) {
+          .ctl(3L, .i, 1L)
+        }
+        expect_identical(.g(), .ref, info = .nm)
+        expect_identical(vapply(0:2, function(i) .ctl(7L, i), 0L), rep(0L, 3L), info = .nm)
+        .ctl(1L, 0L, NULL)
+      }
+    })
+  }
   test_that("a record made at other covariate values, or interpolated otherwise, is not replayed", {
     .ready()
     .data <- function(wt) {
