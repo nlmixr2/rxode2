@@ -689,6 +689,24 @@ ini({
 It works on a 1x1 block as well, since an inverse Wishart of dimension one
 is an inverse gamma.  An improper `nu <= p - 1` is an error.
 
+Without a scale the prior follows the block, so changing the omega estimates
+(as a fit does) changes the prior too.  Give the scale matrix as the second
+argument to keep the prior fixed: a number for a 1x1 block, otherwise a
+`lotri()` or `matrix()` of the size of the block:
+
+``` r
+ini({
+  eta.cl + eta.v ~ c(0.3,
+                     0.01, 0.1)
+  eta.ka ~ 0.5
+  prior(eta.cl, eta.v) ~ invWishart(4, lotri(eta.cl + eta.v ~ c(0.3,
+                                                                0.01, 0.1)))
+  prior(eta.ka) ~ invWishart(4, 0.5)
+})
+```
+
+Both `rxPriorLogDensity()` and simulating from the prior use that scale.
+
 When every block shares the same degrees of freedom, a one-sided `~` sets
 them all at once instead of naming each block:
 

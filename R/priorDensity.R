@@ -329,17 +329,6 @@
           )
         )
       }
-      if (length(.p$args) > 1L) {
-        .rxPriorDensityStop(
-          .key,
-          .prior,
-          paste0(
-            "an explicit inverse-Wishart scale matrix argument is not ",
-            "yet supported; only 'invWishart(nu)', which uses the ",
-            "block's own values as the scale, is implemented"
-          )
-        )
-      }
       .blk <- .rxPriorOmegaBlockFor(ui, .name)
       if (is.null(.blk)) {
         .rxPriorDensityStop(.key, .prior, "could not find the omega block this prior is on")
@@ -366,13 +355,14 @@
           )
         )
       }
+      .scale <- .rxPriorOmegaScale(.p, .prior, .nm, .rxPriorDensityStop)
       .omKeys <- paste0("om.", .nm)
       .seenPrior <- .rxPriorMarkSeen(.seenPrior, .omKeys, .prior)
       .terms[[length(.terms) + 1L]] <- list(
         type = if (identical(method, "nwpri")) "invWishartNwpri" else "invWishart",
         names = .omKeys,
         nu = as.double(.nu),
-        Psi = .blk
+        Psi = if (is.null(.scale)) .blk else .scale
       )
       .seen <- c(.seen, .omKeys)
       next

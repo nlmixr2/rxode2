@@ -92,6 +92,30 @@ rxTest({
     expect_true(all(vapply(.s$omegaList, function(m) all(eigen(m)$values > 0), logical(1))))
   })
 
+  test_that("an explicit scale keeps the omega draws when the estimates change (#2847)", {
+    skipIfOldLotri()
+
+    .draw <- function(ui) {
+      withr::with_seed(7, rxSolve(ui, .ev(), nSub = 2, nStud = 5))$omegaList
+    }
+    .ref <- .draw(.mod())
+    .u <- .mod() |>
+      ini(
+        prior(eta.cl, eta.v) ~ invWishart(200, lotri(eta.cl + eta.v ~ c(0.3, 0.01, 0.1))),
+        prior(eta.ka) ~ invWishart(4, 0.6)
+      )
+    expect_equal(.draw(.u), .ref)
+    ## as a fit does, change the estimates in place; piping a block would
+    ## reorder the etas, and with them the random draws
+    .u <- rxUiDecompress(.u)
+    .ini <- .u$iniDf
+    .om <- !is.na(.ini$neta1)
+    .ini$est[.om] <- 2 * .ini$est[.om]
+    assign("iniDf", .ini, envir = .u)
+    expect_equal(.u$omega["eta.ka", "eta.ka"], 1.2)
+    expect_equal(.draw(.u), .ref)
+  })
+
   test_that("the between subject variability uses the per study omega", {
     skipIfOldLotri()
 

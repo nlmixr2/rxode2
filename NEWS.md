@@ -144,6 +144,12 @@
 
 ## New features
 
+- `rxPriorLogDensity()`, `rxPriorBuildSpec()` and `rxSolve()`'s prior
+  simulation now use an explicit inverse-Wishart scale, e.g.
+  `prior(eta.cl) ~ invWishart(10, 0.3)` or a matrix/`lotri()` for a block, so
+  updating the omega estimates does not change the prior.  The density used to
+  refuse it and the simulation ignored it; `invWishart(nu)` still uses the
+  block's own values (#2847).
 - New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
   observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and

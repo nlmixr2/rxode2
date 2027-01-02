@@ -83,6 +83,20 @@ rxTest({
     expect_equal(length(unique(.d[2, ])), 3L)
   })
 
+  test_that("an explicit scale replaces only its own level (#2847)", {
+    skipIfOldLotri()
+    skip_on_cran()
+    .solve <- function(prior, seed = 3) {
+      set.seed(seed)
+      .diag(rxSolve(.mod(prior), .ev(), nStud = 3, nSub = 4))
+    }
+    .plain <- .solve("prior(eta.v) ~ invWishart(5)")
+    expect_equal(.solve("prior(eta.v) ~ invWishart(5, 0.1)"), .plain)
+    .d <- .solve("prior(eta.v) ~ invWishart(5, 0.4)")
+    expect_equal(.d[1, ], .plain[1, ])
+    expect_equal(.d[2:3, ], 4 * .plain[2:3, ])
+  })
+
   test_that("a nested model with no prior is unchanged", {
     skip_on_cran()
     set.seed(3)

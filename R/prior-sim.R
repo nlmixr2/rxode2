@@ -347,16 +347,80 @@
   .ret
 }
 
+#' The explicit scale matrix an inverse-Wishart prior carries
+#'
+#' `invWishart(nu, Sigma)` stores its scale as written: a number for a 1x1
+#' block, else a matrix or `lotri()` expression.  A named scale is put in the
+#' order of the block; an unnamed one is taken to be in that order already.
+#'
+#' @param p parsed prior from `.rxPriorParse()`
+#' @param prior prior as stored in the `prior` column
+#' @param names names of the omega block, in order
+#' @param stopFun function of `(name, prior, why)` that raises the error
+#' @return numeric matrix named by `names`, or `NULL` when the prior gives
+#'   only its degrees of freedom
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPriorOmegaScale <- function(p, prior, names, stopFun = .rxPriorStop) {
+  if (length(p$args) < 2L) {
+    return(NULL)
+  }
+  .m <- try(eval(p$args[[2]], envir = .rxPriorEvalEnv()), silent = TRUE)
+  if (inherits(.m, "try-error") || !is.numeric(.m) || !(is.matrix(.m) || length(.m) == 1L)) {
+    stopFun(names, prior, "the scale has to be a number, a matrix or a 'lotri()' matrix")
+  }
+  .m <- as.matrix(.m)
+  .n <- length(names)
+  if (!identical(dim(.m), c(.n, .n))) {
+    stopFun(
+      names,
+      prior,
+      paste0("the scale matrix is ", nrow(.m), "x", ncol(.m), ", but the omega block is ", .n, "x", .n)
+    )
+  }
+  .dn <- Filter(Negate(is.null), dimnames(.m))
+  if (length(.dn) > 0L) {
+    if (!setequal(.dn[[1]], names) || !all(vapply(.dn, identical, logical(1), .dn[[1]]))) {
+      stopFun(names, prior, "the names of the scale matrix are not the names of the omega block")
+    }
+    .o <- match(names, .dn[[1]])
+    .m <- .m[.o, .o, drop = FALSE]
+  }
+  .m <- matrix(as.double(.m), .n, .n, dimnames = list(names, names))
+  if (!all(is.finite(.m)) || !isSymmetric(.m) || inherits(try(chol(.m), silent = TRUE), "try-error")) {
+    stopFun(names, prior, "the scale matrix is not symmetric positive definite")
+  }
+  .m
+}
+
+#' The matrix an omega block is drawn around
+#'
+#' @param blk the block at its estimate
+#' @param x the block's entry of `.rxPriorOmegaNu()`
+#' @return the explicit prior scale in the order of `blk`, or `blk` when there
+#'   is none or `cvPost()` does not draw the block (`nu <= 1`)
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPriorOmegaCenter <- function(blk, x) {
+  if (is.null(x$scale) || x$nu <= 1) {
+    return(blk)
+  }
+  .nm <- dimnames(blk)[[1]]
+  x$scale[.nm, .nm, drop = FALSE]
+}
+
 #' The prior degrees of freedom of each omega block
 #'
 #' `prior(eta.cl, eta.v) ~ invWishart(4)` says the block itself is the
 #' inverse Wishart scale matrix and 4 is its degrees of freedom, which is
-#' the `$OMEGAP`/`$OMEGAPD` pair of a NONMEM `NWPRI` model.  'lotri'
+#' the `$OMEGAP`/`$OMEGAPD` pair of a NONMEM `NWPRI` model; a second
+#' argument gives the scale matrix instead of the block.  'lotri'
 #' stores it on the first diagonal element of the block.
 #'
 #' @param ui rxode2 ui model
-#' @return list of `list(names=, nu=)`, one entry per omega block that
-#'   carries degrees of freedom; empty when none do
+#' @return list of `list(names=, nu=, scale=)`, one entry per omega block that
+#'   carries degrees of freedom (`scale` is `NULL` unless the prior gives
+#'   one); empty when none do
 #' @noRd
 #' @author Matthew L. Fidler
 .rxPriorOmegaNu <- function(ui) {
@@ -409,7 +473,8 @@
         )
       )
     }
-    .ret[[length(.ret) + 1L]] <- list(names = .nm, nu = as.double(.nu))
+    .scale <- if (identical(.info$stanName, "inv_wishart")) .rxPriorOmegaScale(.info, .p, .nm)
+    .ret[[length(.ret) + 1L]] <- list(names = .nm, nu = as.double(.nu), scale = .scale)
   }
   .ret
 }
@@ -529,7 +594,8 @@
   .lst <- lapply(.lst, function(x) {
     if (is.na(x$nu)) list(nu = 1.0) else x
   })
-  .ret <- .blk
+  names(omegaNu) <- names(.nu)
+  .ret <- lapply(.blk, function(b) .rxPriorOmegaCenter(b, omegaNu[[dimnames(b)[[1]][1]]]))
   attr(.ret, "lotri") <- .lst
   attr(.ret, "start") <- 1L
   class(.ret) <- "lotri"
@@ -620,6 +686,7 @@
     }
     .used[.w] <- TRUE
     .cur$nu <- omegaNu[[.w]]$nu
+    omega[[.cnd[.i]]] <- .rxPriorOmegaCenter(omega[[.cnd[.i]]], omegaNu[[.w]])
     .lst[[.cnd[.i]]] <- .cur
   }
   if (!all(.used)) {
