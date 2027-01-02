@@ -2498,6 +2498,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Jump event sensitivities of a state whose name starts with `rx_as_` and that
+  declares both `rate()` and `dur()` (or `alag()` and `f()`) now match central
+  differences, and a `splitInfusion()` copy into such a state is kept.  Such a
+  state was taken for an adjoint tangent copy; now only a state named
+  `rx_as_<state>_<suffix>` for another state of the model is (that name form
+  stays reserved for nlmixr2est's tangent states) (#2588).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,

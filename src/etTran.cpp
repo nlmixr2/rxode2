@@ -2209,6 +2209,37 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
 // (rxAddlCovDose).  A row splitInfusion() copies into several compartments has
 // a record in each; given `cmt`, a record links to the one in its own
 // compartment (#2619), else to the row's first record.
+// The input rows the links name (flags by row), empty when no link names one
+static std::vector<char> etTransLinkWanted(const std::vector<int>& link) {
+  int maxP = -1;
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] > maxP) maxP = link[i];
+  }
+  if (maxP < 0) return std::vector<char>();
+  std::vector<char> wanted((size_t)maxP + 1, 0);
+  for (size_t i = 0; i < link.size(); ++i) {
+    if (link[i] >= 0) wanted[link[i]] = 1;
+  }
+  return wanted;
+}
+
+// The earlier input record a linked output row r points to, or -1: the record
+// in the row's own compartment when `cmt` is given, else the row's first record
+static int etTransLinkTarget(int p, int r, bool hasCmt, int cmtR,
+                             const std::unordered_map<int, int>& inputRow,
+                             const std::map<std::pair<int, int>, int>& inputRowCmt) {
+  int to = -1;
+  if (hasCmt) {
+    auto ic = inputRowCmt.find(std::make_pair(p, cmtR));
+    if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
+  }
+  if (to == -1) {
+    auto it = inputRow.find(p);
+    if (it != inputRow.end()) to = it->second;
+  }
+  return to;
+}
+
 static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& idxInput,
                                         const std::vector<char>& recImplied,
@@ -2216,16 +2247,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
                                         const std::vector<int>& evid,
                                         const std::vector<int>& cmt) {
   if (link.size() != idxInput.size()) return IntegerVector(0);
-  // the input rows the links name, which are the only ones looked up below
-  int maxP = -1;
-  for (size_t i = 0; i < link.size(); ++i) {
-    if (link[i] > maxP) maxP = link[i];
-  }
-  if (maxP < 0) return IntegerVector(0);
-  std::vector<char> wanted((size_t)maxP + 1, 0);
-  for (size_t i = 0; i < link.size(); ++i) {
-    if (link[i] >= 0) wanted[link[i]] = 1;
-  }
+  std::vector<char> wanted = etTransLinkWanted(link);
+  if (wanted.empty()) return IntegerVector(0);
   std::vector<int> outRow, outPre;
   etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
   bool hasCmt = cmt.size() == idxInput.size();
@@ -2237,15 +2260,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];
     if (p < 0) continue;
-    int to = -1;
-    if (hasCmt) {
-      auto ic = inputRowCmt.find(std::make_pair(p, cmt[outPre[r]]));
-      if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
-    }
-    if (to == -1) {
-      auto it = inputRow.find(p);
-      if (it != inputRow.end()) to = it->second;
-    }
+    int cmtR = hasCmt ? cmt[outPre[r]] : 0;
+    int to = etTransLinkTarget(p, r, hasCmt, cmtR, inputRow, inputRowCmt);
     if (to == -1 || to >= r) continue;
     ret.push_back(r + 1);
     ret.push_back(to + 1);
@@ -2877,6 +2893,23 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (TYPEOF(mv[RxMv_stateProp]) == INTSXP) {
     statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
   }
+  // a state is an adjoint tangent copy only when it is named rx_as_<state>_<suffix> for another state of this model (nlmixr2est's
+  // adjoint and Hessian-sweep models; that form stays reserved): a user's own state that merely starts with rx_as_ is not one (rxode2#2588)
+  LogicalVector tangentNm(statePropSplit.size(), false);
+  if (statePropSplit.size() > 0 && statePropSplit.hasAttribute("names")) {
+    CharacterVector nmS = statePropSplit.attr("names");
+    const int nS = std::min((int)nmS.size(), (int)statePropSplit.size());
+    for (int i = 0; i < nS; ++i) {
+      std::string si(CHAR(STRING_ELT(nmS, i)));
+      if (si.compare(0, 6, "rx_as_") != 0) continue;
+      for (int k = 0; k < (int)nmS.size() && !tangentNm[i]; ++k) {
+        if (k == i) continue;
+        std::string pre = "rx_as_" + std::string(CHAR(STRING_ELT(nmS, k))) + "_";
+        if (si.size() > pre.size() && si.compare(0, pre.size(), pre) == 0) tangentNm[i] = true;
+      }
+    }
+  }
+  auto tangentName = [&](int cmt0) { return cmt0 >= 0 && cmt0 < (int)tangentNm.size() && tangentNm[cmt0] == TRUE; };
   // Every tangent* predicate below requires a state named rx_as_ (or rx_sg_,
   // for the lagged-infusion bolus), so a model with none makes all of them
   // false and the post-translation passes that act only on them do nothing.
@@ -2897,18 +2930,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto tangentLagBolus = [&](int cmt0) {
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
     if (!((statePropSplit[cmt0] & 4) && (statePropSplit[cmt0] & 2)) || (statePropSplit[cmt0] & (8 | 16))) return false;
+    if (tangentName(cmt0)) return true;
+    // a contracted second-order state rx_sg_* of the seeded adjoint (#2219)
     if (!statePropSplit.hasAttribute("names")) return false;
     CharacterVector nmS = statePropSplit.attr("names");
     if (cmt0 >= nmS.size()) return false;
-    std::string nm = std::string(CHAR(STRING_ELT(nmS, cmt0)));
-    return nm.compare(0, 6, "rx_as_") == 0 || nm.compare(0, 6, "rx_sg_") == 0;
+    return std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_sg_") == 0;
   };
   auto tangentNetZero = [&](int cmt0) {   // cmt0: 0-based compartment
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
     if (!((statePropSplit[cmt0] & 8) && (statePropSplit[cmt0] & 16))) return false;
-    if (!statePropSplit.hasAttribute("names")) return false;
-    CharacterVector nmS = statePropSplit.attr("names");
-    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+    return tangentName(cmt0);
   };
   // an adjoint tangent copy of a FIXED-RATE infusion for an eta in the bioavailability: the state is named rx_as_*, declares f() (and no
   // alag(), rate() or dur()).  The window of a fixed-rate infusion ends at ton + F D0, so d/deta of its input is the bolus A F_k at the stop and
@@ -2917,9 +2949,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto tangentFOnly = [&](int cmt0) {
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
     if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 8 | 16))) return false;
-    if (!statePropSplit.hasAttribute("names")) return false;
-    CharacterVector nmS = statePropSplit.attr("names");
-    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+    return tangentName(cmt0);
   };
   // an adjoint tangent copy of a MODELED infusion for an eta in the bioavailability: rx_as_*, declares f() and no alag() or dur() (rate() optional).
   // Its window is the source's (the stop moves with the source's f, rate or dur); at the stop it gets the bolus f(T) A less what its own rate()
@@ -2927,9 +2957,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   auto tangentWinMark = [&](int cmt0, int src1) {
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return 0.0;
     if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 16))) return 0.0;
-    if (!statePropSplit.hasAttribute("names")) return 0.0;
-    CharacterVector nmS = statePropSplit.attr("names");
-    if (!(cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0)) return 0.0;
+    if (!tangentName(cmt0)) return 0.0;
     return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0));
   };
   CharacterVector trans = mv[RxMv_trans];
