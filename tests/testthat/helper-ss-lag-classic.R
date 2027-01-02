@@ -52,3 +52,39 @@
   .h$addl[.rep] <- 2
   .h
 }
+# Hand-encoded classic tables of rxode2#2799: rows shifted by t, each row with
+# addl written out as its repeats in place, and the classic records of an ss
+# dose of amt repeating every `by` from t0 (addl times) with one stop row at
+# stopAt repeating stopAddl times
+.ssLagAt <- function(r, t, ...) transform(r, time = r$time + t, ...)
+.ssLagExpand <- function(d) {
+  do.call(
+    rbind,
+    lapply(seq_len(nrow(d)), function(i) {
+      .r <- d[i, ]
+      if (.r$addl == 0) {
+        return(.r)
+      }
+      .ii <- if (.r$evid %% 100 == 1) 0 else .r$ii
+      do.call(rbind, lapply(0:.r$addl, function(k) transform(.r, time = .r$time + k * .r$ii, ii = .ii, addl = 0)))
+    })
+  )
+}
+.ssLagSeries <- function(m, amt, by, t0, addl, stopAt, stopAddl = 0) {
+  .p <- transform(.ssLagHand(m, transform(.ssLagDose("drate", amt, 1), ii = by)), addl = 0)
+  .s0 <- .p[.p$evid %% 100 == 1 & .p$amt > 0, ]
+  .s0$time <- t0
+  .s0$ii <- if (addl > 0) by else 0
+  .s0$addl <- addl
+  .p0 <- .p[.p$evid %% 100 == 1 & .p$amt < 0, ]
+  .p0$time <- stopAt
+  .p0$ii <- if (stopAddl > 0) by else 0
+  .p0$addl <- stopAddl
+  rbind(.ssLagAt(.p[.p$evid %% 100 != 1, ], t0), .s0, .p0)
+}
+# table d solves, and as it does written out row by row
+.ssLagExpectWritten <- function(m, d, o) {
+  .got <- .ssLagSolve(m, d, o)
+  testthat::expect_true(all(is.finite(.got)))
+  testthat::expect_equal(.got, .ssLagSolve(m, .ssLagExpand(d), o), tolerance = 1e-5)
+}
