@@ -6,9 +6,10 @@
 # its values solves again with the same arguments and random state.
 
 # The handle rxSolve.default() returns; the generic adds what a replay needs
-.rxSolvePointerNew <- function(meta) {
+.rxSolvePointerNew <- function(meta, seed) {
   meta <- unclass(meta)
   .env <- new.env(parent = emptyenv())
+  .env$seed <- seed
   .env$replay <- NULL
   .env$data <- NULL
   structure(
@@ -23,21 +24,45 @@
 
 # The pipeline state rxSolve() reads and clears
 .rxSolvePointerPipe <- function() {
-  .n <- ls(.etInfo, pattern = "^pipeline", sorted = FALSE)
-  mget(.n, envir = .etInfo)
+  .n <- c(
+    "Rx",
+    "Inits",
+    "Events",
+    "Params",
+    "ICov",
+    "Keep",
+    "ThetaMat",
+    "Omega",
+    "Iov",
+    "Sigma",
+    "DfObs",
+    "DfSub",
+    "NSub",
+    "NStud"
+  )
+  mget(paste0("pipeline", .n), envir = .etInfo)
 }
 
-# The random and pipeline state before a solve, taken on every rxSolve() since
-# the return type can come from the model
-.rxSolvePointerStart <- function(returnType) {
-  if (
-    is.null(.rxGetRandomSeed()) &&
-      (identical(returnType, "pointer") || isTRUE(all.equal(returnType, 6)))
-  ) {
+# The random state a replay starts its solve from, while one is running
+.rxSolvePointerReplay <- new.env(parent = emptyenv())
+.rxSolvePointerReplay$seed <- NULL
+
+# The random state a pointer solve starts from; in a replay, puts that state back
+.rxSolvePointerSeed <- function(ctl) {
+  .seed <- .rxSolvePointerReplay$seed
+  if (!is.null(.seed)) {
+    .rxSolvePointerReplay$seed <- NULL
+    .rxSetSeed(.seed)
+    return(NULL)
+  }
+  if (!identical(as.integer(ctl$returnType), 6L)) {
+    return(NULL)
+  }
+  if (is.null(ctl$seed) && is.null(.rxGetRandomSeed())) {
     # start the session's generator, so that there is a state to replay from
     stats::runif(1L)
   }
-  list(seed = .rxGetSeed(), pipe = .rxSolvePointerPipe())
+  .rxGetSeed()
 }
 
 # A copy of an argument that the caller can change by reference
@@ -56,7 +81,7 @@
 # Called as each rxSolve() generic exits, so the outermost call is what is kept:
 # replaying it repeats the setup of the ui and function methods.  `frame` is the
 # generic's frame, whose promises are already evaluated.
-.rxSolvePointerBind <- function(x, start, frame) {
+.rxSolvePointerBind <- function(x, pipe, frame) {
   if (!inherits(x, "rxSolvePointer")) {
     return(invisible())
   }
@@ -67,10 +92,11 @@
     eval(quote(list(...)), frame),
     list(returnType = "data.frame", envir = get("envir", envir = frame))
   )
-  start$args <- lapply(.args, .rxSolvePointerCopy)
-  start$pipe <- lapply(start$pipe, .rxSolvePointerCopy)
   .env <- unclass(x)$env
-  .env$replay <- start
+  .env$replay <- list(
+    args = lapply(.args, .rxSolvePointerCopy),
+    pipe = lapply(pipe, .rxSolvePointerCopy)
+  )
   invisible()
 }
 
@@ -83,12 +109,18 @@
       stop("this solve cannot be repeated for its values; solve with 'rxSolve()'", call. = FALSE)
     }
     .pipe <- .rxSolvePointerPipe()
-    on.exit(list2env(.pipe, envir = .etInfo), add = TRUE)
-    .env$data <- rxWithPreserveSeed({
-      .rxSetSeed(.replay$seed)
-      list2env(.replay$pipe, envir = .etInfo)
-      do.call(rxSolve, .replay$args, quote = TRUE)
-    })
+    .seedRestore <- .rxSeedSuspend()
+    on.exit(
+      {
+        .rxSolvePointerReplay$seed <- NULL
+        .seedRestore()
+        list2env(.pipe, envir = .etInfo)
+      },
+      add = TRUE
+    )
+    .rxSolvePointerReplay$seed <- .env$seed
+    list2env(.replay$pipe, envir = .etInfo)
+    .env$data <- do.call(rxSolve, .replay$args, quote = TRUE)
     .env$replay <- NULL
   }
   .env$data

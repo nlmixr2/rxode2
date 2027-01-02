@@ -2872,10 +2872,10 @@ rxSolve <- function(
   ## rxControl() early return above never emits; nested solves are silent
   .rxEventEnter()
   .rxEventCallSave <- sys.call()
-  .ptrStart <- .rxSolvePointerStart(returnType)
+  .ptrPipe <- .rxSolvePointerPipe()
   on.exit(
     {
-      .rxSolvePointerBind(returnValue(), .ptrStart, environment())
+      .rxSolvePointerBind(returnValue(), .ptrPipe, environment())
       .rxEventExitSolve(returnValue(), object, .rxEventCallSave)
     },
     add = TRUE
@@ -5460,6 +5460,8 @@ rxSolve.default <- function(
     }
     .minfo(sprintf("omega/sigma items treated as zero: '%s'", paste(.ctl$.zeros, collapse = "', '")))
   }
+  # every argument is evaluated by now and nothing is drawn yet
+  .ptrSeed <- .rxSolvePointerSeed(.ctl)
   .eventsForSolve <- if (is.rxEt(events) || inherits(events, "data.frame")) {
     .etPrepareSolveEvents(events, .ctl)
   } else {
@@ -5744,7 +5746,7 @@ rxSolve.default <- function(
   lapply(.ws, function(x) warning(x, call. = FALSE))
   .ret <- .ret[[1]]
   if (inherits(.ret, "rxSolvePointer")) {
-    return(.rxSolvePointerNew(.ret))
+    return(.rxSolvePointerNew(.ret, .ptrSeed))
   }
   if (.ctl$returnType == 4L) {
     data.table::setDT(.ret)

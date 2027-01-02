@@ -45,6 +45,28 @@ rxTest({
     })
   })
 
+  test_that("an argument that draws does not shift the solve's own draws", {
+    .f <- function(rt) {
+      withr::with_seed(7, rxSolve(.sim, c(tka = stats::runif(1)), .ev3, returnType = rt))
+    }
+    expect_equal(as.data.frame(.f("pointer")), .f("data.frame"), ignore_attr = TRUE)
+  })
+
+  test_that("a seeded solve leaves a session without a random state without one", {
+    withr::with_preserve_seed({
+      .rmRseed()
+      .h <- rxSolve(.sim, .ev3, returnType = "pointer", seed = 42)
+      expect_null(.rxGetRandomSeed())
+      .got <- as.data.frame(.h)
+      expect_null(.rxGetRandomSeed())
+      expect_equal(.got, rxSolve(.sim, .ev3, returnType = "data.frame", seed = 42), ignore_attr = TRUE)
+      # and without a seed the draws still repeat
+      .h <- rxSolve(.sim, .ev3, returnType = "pointer")
+      .got <- as.data.frame(.h)
+      expect_true(all(is.finite(.got$sim)))
+    })
+  })
+
   test_that("a ui without variability keeps its handle and its column names", {
     .h <- rxSolve(.sim, .ev3, returnType = "pointer", omega = NA, sigma = NA)
     .d <- rxSolve(.sim, .ev3, returnType = "data.frame", omega = NA, sigma = NA)
