@@ -3139,14 +3139,12 @@
   state now stops with the rate its last start adds.  The stop removed the rate
   read before the steady-state cycles, so the difference kept infusing after
   the infusion ended (#2636).
-
 - `rxSolve(ssReset = TRUE)` with an `ss = 1` bolus now gives as many doses as
   `ssReset = FALSE`; the reset erased the first one, which changed the result
   when `minSS == maxSS` or `maxSS` was reached (#2891).
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
-
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated
