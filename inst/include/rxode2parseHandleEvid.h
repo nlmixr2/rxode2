@@ -1564,20 +1564,25 @@ static inline double _esRhsT(double xout) {
 // (unnamed namespace: each source file has its own copy of the variables above, so the linker must not merge the
 // constructors)
 namespace {
-// ... and with the dose history of the cycle (its dose at the clock's 0, solveSSCycle()), until scope exit
+// ... and with the dose history of the cycle (its dose at the clock's 0, solveSSCycle()), until scope exit.  The
+// cycle's clock is without the shift of the resets before the dose (rxSsClock, par_solve.cpp)
 struct _esCycleHist {
   rx_solving_options_ind *ind;
   int cmt;
-  double tlast, tlastS;
-  _esCycleHist(rx_solving_options_ind *i) : ind(std::isnan(_rxEsSSClock) ? NULL : i), cmt(-1), tlast(0.0), tlastS(0.0) {
+  double tlast, tlastS, shift;
+  _esCycleHist(rx_solving_options_ind *i) : _esCycleHist(i, !std::isnan(_rxEsSSClock), i->cmt) {}
+  _esCycleHist(rx_solving_options_ind *i, bool on, int c) :
+    ind(on ? i : NULL), cmt(-1), tlast(0.0), tlastS(0.0), shift(0.0) {
     if (ind == NULL) return;
-    if (ind->cmt >= 0 && ind->cmt < op_global.neq + op_global.extraCmt) cmt = ind->cmt;
-    tlast = ind->tlast; ind->tlast = ind->curShift;
-    if (cmt >= 0) { tlastS = ind->tlastS[cmt]; ind->tlastS[cmt] = ind->curShift; }
+    if (c >= 0 && c < op_global.neq + op_global.extraCmt) cmt = c;
+    shift = ind->curShift; ind->curShift = 0.0;
+    tlast = ind->tlast; ind->tlast = 0.0;
+    if (cmt >= 0) { tlastS = ind->tlastS[cmt]; ind->tlastS[cmt] = 0.0; }
   }
   _esCycleHist(const _esCycleHist &) = delete;
   ~_esCycleHist() {
     if (ind == NULL) return;
+    ind->curShift = shift;
     ind->tlast = tlast;
     if (cmt >= 0) ind->tlastS[cmt] = tlastS;
   }
@@ -4370,6 +4375,7 @@ static inline void _esOnYTotal3(int id, double xout, double tR, double *y0, doub
   if (sb != NULL) {
     _esEv3Side sd;
     sd.E0 = sb; sd.X2 = sb + neq; sd.X3 = sd.X2 + ns; sd.Xa = sd.X3 + ns;
+    _esCycleHist cycle(ind, _rxEsSSLag == 2, cmt);
     if (_esEv3SideEval(&tr, &sd, id, xout, y0, IR, NULL, neq, 1, sb + n1, sb + n1 + neq, ind)) {
       for (int s = 0; s < tr.n3; s++) {
         const double *sl = _esEv3Sl(&tr, s);
@@ -4441,11 +4447,16 @@ static inline void _esOnYTotal(int id, double xout, double tR, double *y, double
     _esScale(L1, n1 + n2, sg);  // (L2 follows L1)
     memcpy(y0, y, (size_t)neq * sizeof(double));
     esSSCycleRead atDose(ind);
-    if (_esRhsFull(id, xout, y0, neq, E0, ind)) {
+    int ok;
+    {
+      _esCycleHist cycle(ind, _rxEsSSLag == 2, cmt);   // (the lag above is read on the record's clock)
+      ok = _esRhsFull(id, xout, y0, neq, E0, ind);
+      if (ok && o2) _esOnYTotal2(id, xout, y0, y, cmt, neq, E0, L1, L2, ind);
+    }
+    if (ok) {
       for (int p = 0; p < np; p++) {
         for (int k = 0; k < ns; k++) y[ns + p * ns + k] += E0[k] * L1[cmt * np + p];
       }
-      if (o2) _esOnYTotal2(id, xout, y0, y, cmt, neq, E0, L1, L2, ind);
       if (o2 && _esEv3On()) _esOnYTotal3(id, xout, tR, y0, y, IR, cmt, neq, L1, L2, sg, ind);
     }
   }

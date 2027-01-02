@@ -3206,6 +3206,9 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     int _doseSs = _rxPushOccSs(_occFlg, _ss, op);
     double _doseTime = _rxPushDoseTime(_time + _rep * _ii, _curTime, op);
     if (ISNA(_doseTime)) continue;
+    // the model's clock to the records' one, which differ after a reset that
+    // restarts time (rxode2#2821)
+    _doseTime -= _ind->curShift;
 
     // NONMEM (and etTran.cpp's data-table addl expansion, see the case 4:
     // comment there) resets only on the FIRST occurrence of an evid=4
@@ -3387,8 +3390,6 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
   int savedIdx = ind->idx;
   int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
     savedWhI = ind->whI, savedWh0 = ind->wh0;
-  double savedCurShift = ind->curShift;
-  ind->curShift = 0.0;
   int changed = 0;
   for (int k = i + 1; k < ind->n_all_times; k++) {
     int infBidx = stopOfStart(rx, op, ind, k, startRaw, EVIDF_INF_RATE);
@@ -3407,7 +3408,6 @@ static inline int refreshFixedRateStopAtDose(rx_solve *rx, rx_solving_options_in
     }
     break;
   }
-  ind->curShift = savedCurShift;
   ind->idx = savedIdx;
   ind->wh = savedWh; ind->cmt = savedCmt; ind->wh100 = savedWh100;
   ind->whI = savedWhI; ind->wh0 = savedWh0;
@@ -3429,10 +3429,8 @@ static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
 // Guards on needSortAlag; saves/restores ind wh fields to avoid side effects.
 // Returns 1 if any lag-adjusted time changed (re-sort needed), 0 otherwise.
 //
-// NOTE: The generated RxLag function returns (t + _alag[cmt] - ind->curShift).
-// sortInd runs with curShift=0, so timeThread[raw] = all_times[raw] + lag.
-// At runtime after a reset curShift != 0; we must zero it temporarily so
-// getLag gives the same sort-key convention as sortInd.
+// ind->curShift stays as it is: alag() reads the model's time, and the lagged
+// time RxLag returns is on the records' clock whatever the shift (rxode2#2821).
 // Whether refreshLagTimesIfNeeded() re-evaluates the lag of record `raw` at
 // xout: a compartment dose (mtime records are retimed by
 // recomputeMtimeIfNeeded()) timed by its own lag (isDoseTimedByOther()) whose
@@ -3469,9 +3467,6 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   int savedIdx = ind->idx;
   int savedWh = ind->wh, savedCmt = ind->cmt, savedWh100 = ind->wh100,
       savedWhI = ind->whI, savedWh0 = ind->wh0;
-  // Zero curShift so getLag matches the sort-time convention (sortInd uses curShift=0).
-  double savedCurShift = ind->curShift;
-  ind->curShift = 0.0;
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
     // an infusion's stop moves with its start (refreshInfusionStop())
@@ -3494,7 +3489,6 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
       }
     }
   }
-  ind->curShift = savedCurShift;
   ind->idx = savedIdx;
   ind->wh = savedWh; ind->cmt = savedCmt; ind->wh100 = savedWh100;
   ind->whI = savedWhI; ind->wh0 = savedWh0;
@@ -3542,17 +3536,11 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
   }
   for (int i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
-    if (!isObs(getEvid(ind, i))) {
-      time[i] = getTime__(ind->ix[i], ind, 1);
-      lagTimed(ind, i, -1, ind->solve);
-      ind->ixds++;
-    } else {
-      if (getEvid(ind, i) == 3) {
-        ind->curShift -= rx->maxShift;
-      }
-      time[i] = getTime__(ind->ix[i], ind, 1);
-      lagTimed(ind, i, -1, ind->solve);
-    }
+    // alag() and the other modifiers read the model's time
+    if (getEvid(ind, i) == 3) ind->curShift -= rxResetShift(rx, ind, i);
+    time[i] = getTime__(ind->ix[i], ind, 1);
+    lagTimed(ind, i, -1, ind->solve);
+    if (!isObs(getEvid(ind, i))) ind->ixds++;
     // this subject's own times only: op->naTime stays set until the next
     // solve set-up, and a caller that solves a subject again (nlmixr2est)
     // needs its records sorted after another solve saw an NA alag()
@@ -3561,6 +3549,7 @@ extern "C" void sortInd(rx_solving_options_ind *ind) {
       break;
     }
   }
+  ind->curShift = 0;
   if (doSort) {
     reSortMainTimeline(ind, 0);
   }
@@ -4552,6 +4541,14 @@ struct ssRecHold : rxReadAt {
   }
 };
 
+// While in scope the model's t is the solver's own clock: a steady-state solve
+// runs from 0, without the shift of the resets before its dose (rxode2#2821).
+struct rxSsClock {
+  rx_solving_options_ind *ind; double shift;
+  rxSsClock(rx_solving_options_ind *ind_) : ind(ind_), shift(ind_->curShift) { ind->curShift = 0.0; }
+  ~rxSsClock() { ind->curShift = shift; }
+};
+
 static inline void solveWith1Pt(int *neq,
                                 int *BadDose,
                                 double *InfusionRate,
@@ -4564,6 +4561,7 @@ static inline void solveWith1Pt(int *neq,
                                 rx_solving_options_ind *ind,
                                 t_update_inis u_inis,
                                 void *ctx){
+  rxSsClock _clk(ind);
   int idid = 1;
   ssRecHold ssRec(ind, *i);
   // Per-individual effective neq under neqOverride; allocations are still
@@ -4607,12 +4605,14 @@ static inline void solveSSCycle(int *neq,
                                 rx_solving_options_ind *ind,
                                 t_update_inis u_inis,
                                 void *ctx) {
+  rxSsClock _clk(ind);
   int cmt = ind->cmt;
   bool hasCmt = cmt >= 0 && cmt < op->neq + op->extraCmt;
   double tlast = ind->tlast;
   double tlastS = hasCmt ? ind->tlastS[cmt] : 0.0;
-  ind->tlast = ind->curShift;
-  if (hasCmt) ind->tlastS[cmt] = ind->curShift;
+  // the steady state's own clock starts at 0 (rxSsClock above)
+  ind->tlast = 0.0;
+  if (hasCmt) ind->tlastS[cmt] = 0.0;
   // a switch that moves with a parameter (`tad() > 1` after a lagged dose, `t > p`): the
   // cycle stops there for its jump.
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
@@ -6004,7 +6004,7 @@ extern "C" void handleSSinf8(int *neq,
 
     // turn off infusion
     ind->InfusionRate[ind->cmt] = 0.0;
-    *xp2=*xout;
+    *xp2 = *xout + ind->curShift;
     *istate=1;
 
     ind->linSS = 0; // switch back to normal solve
@@ -6069,7 +6069,7 @@ extern "C" void handleSSinf8(int *neq,
         if (R_FINITE(step)) infStep = max2(infStep, step);
       }
     }
-    *xp2=*xout;
+    *xp2 = *xout + ind->curShift;
     *istate=1;
   }
   // the step count actually run, which the user's minSS/maxSS do not fix; the
