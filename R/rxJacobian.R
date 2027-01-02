@@ -576,7 +576,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .num <- state[.pos > 0L & .isNum]
   .expr <- state[order(.pos)]
   .expr <- .expr[.expr %in% state[!.isNum]]
-  .put <- function(ini, p, value) symengine::subs(ini, symengine::Symbol(.rxSEres(p)), value)
+  .put <- .rxSensIniPut
   .set <- if (start) .num else character(0)
   for (.s in .expr) {
     .nm <- paste0("rx_", .s, "_ini_0__")
@@ -595,6 +595,41 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .set <- c(.set, .s)
   }
+}
+
+# The dose-history calls in a symengine expression, named by their printed form: their
+# argument names a compartment, not its amount
+.rxSensHistCalls <- function(e, acc = list()) {
+  if (is.numeric(e)) {
+    return(acc)
+  }
+  if (symengine::get_type(e) == "FunctionSymbol") {
+    .nm <- as.character(e)
+    .fun <- sub("0?\\(.*$", "", .nm)
+    if (.fun %in% c("tlast", "tfirst", "tad", "tafd", "dose", "podo", "dosenum")) {
+      acc[[.nm]] <- e
+      return(acc)
+    }
+  }
+  .a <- symengine::get_args(e)
+  for (.i in seq_along(.a)) {
+    acc <- .rxSensHistCalls(.a[[.i]], acc)
+  }
+  acc
+}
+
+# `ini` with `value` for the amount of state `p`, leaving tafd0(p) and the like alone
+.rxSensIniPut <- function(ini, p, value) {
+  .calls <- .rxSensHistCalls(ini)
+  .z <- lapply(seq_along(.calls), function(.i) symengine::Symbol(paste0("rx_histC", .i, "_")))
+  for (.i in seq_along(.calls)) {
+    ini <- symengine::subs(ini, .calls[[.i]], .z[[.i]])
+  }
+  ini <- symengine::subs(ini, symengine::Symbol(.rxSEres(p)), value)
+  for (.i in seq_along(.calls)) {
+    ini <- symengine::subs(ini, .z[[.i]], .calls[[.i]])
+  }
+  ini
 }
 
 # The states of `expr` whose x(0) line (at `pos`) comes after the line at which the initial
@@ -1284,7 +1319,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .share <- FALSE
       if (!missing(vars3)) {
         stop(
-          "third-order sensitivities are not supported for a right-hand side using ",
+          "third-order sensitivities are not supported for a right-hand side or initial condition using ",
           "tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
           call. = FALSE
         )
@@ -1292,7 +1327,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
       for (.i in which(!.skip)) {
         .x0 <- get0(.grd$s0[.i], envir = model, inherits = FALSE)
-        if (!inherits(.x0, "Basic") || !grepl("tlast|tfirst|tad0|tafd0", as.character(.x0))) next
+        if (!inherits(.x0, "Basic") || !grepl("tlast|tfirst|tad0|tafd0", as.character(.x0))) {
+          next
+        }
         .v <- .rxSensRowVars(.full[.i], length(.state), vars, .rxSensArgOrNull(vars2), NULL)
         .ini <- paste0("rx_", .grd$ddS2[.i], "_ini_0__")
         # the chained rows hold theirs in the model, the others only in `.s0se`

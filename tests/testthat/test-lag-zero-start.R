@@ -130,6 +130,27 @@ rxTest({
     }
   })
 
+  test_that("tafd0(cmt) in an x(0) keeps its compartment when cmt(0) is an expression", {
+    e <- et(amt = 300, cmt = "depot") |> et(evid = 3, time = 2.8) |> et(c(1, 2.9, 3.9, 6))
+    m <- rxode2(
+      paste0(
+        "d/dt(depot) = -depot; d/dt(center) = -0.1*center; alag(depot) = p; ",
+        "depot(0) = a; center(0) = 5 + a*tafd0(depot) + depot"
+      ),
+      calcSens = c("p", "a"),
+      calcSens2 = c("p", "a")
+    )
+    got <- .solve(m, e, params = c(p = 0.437, a = 2))
+    # at the reset: center(0) = 5 + a*(2.8 - p) + a
+    i <- got$time > 2.8
+    decay <- exp(-0.1 * (got$time[i] - 2.8))
+    expect_equal(got$center[i], (5 + 2 * (2.8 - 0.437) + 2) * decay, tolerance = 1e-6)
+    expect_equal(got$rx__sens_center_BY_p__[i], -2 * decay, tolerance = 1e-6)
+    expect_equal(got$rx__sens_center_BY_a__[i], (2.8 - 0.437 + 1) * decay, tolerance = 1e-6)
+    expect_equal(got$rx__sens_center_BY_p_BY_a__[i], -decay, tolerance = 1e-6)
+    expect_equal(got$rx__sens_center_BY_a_BY_p__[i], -decay, tolerance = 1e-6)
+  })
+
   test_that("the example of #3271 and a lag that starts from a(0) are lagged", {
     ode <- "d/dt(depot) = -0.5*depot; d/dt(center) = -0.1*center; "
     m <- rxode2(paste0(ode, "alag(center) = 0.02*depot"))
@@ -226,6 +247,12 @@ rxTest({
         expect_error(.solve(m, e, method = meth), "alag\\(center\\)' is negative")
       }
     }
+    # whatever the size of the times
+    far <- et(amt = 100, cmt = "depot", time = 1e9) |>
+      et(amt = 100, cmt = "center", time = 1e9 + 2) |>
+      et(1e9 + c(1, 3))
+    m <- rxode2("d/dt(depot) = 0; d/dt(center) = -0.1*center; alag(center) = -0.01*depot")
+    expect_error(rxSolve(m, far), "alag\\(center\\)' is negative")
     # a rounding error below 0 is 0
     expect_equal(
       .solve(rxode2(paste0(.ode, "alag(center) = -1e-12*depot")), e)$center,

@@ -11,7 +11,8 @@
 
 - The sensitivities of an initial condition that reads `tafd0()` or `tad0()` of a
   dose with an estimated `alag()` (applied again at a reset) follow the moved
-  dose; they were 0.
+  dose; they were 0.  With an expression for that compartment's own initial
+  condition (`depot(0) = a`) they failed to compile or were 0 too.
 
 - The event sensitivities of a model solved in a pool sized by another model
   (`nlmixr2est` solves several models in one) size and read their tables by that

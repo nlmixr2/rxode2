@@ -1549,7 +1549,9 @@ static inline int _esRhsQOk(double *G, int ns, int np2);
 // (rx->npars): a peer solved in the pool may have more parameters, or fewer.  Their indices are the pool's, as a
 // peer's parameters are the first ones of the pool's (or its own, after them).
 static inline int _esNPar(void) {
-  return _rxEsNPar;
+  if (_rxEsNPar >= 0) return _rxEsNPar;
+  // a model compiled before it registered its count
+  return rx_global.npars > 0 ? rx_global.npars : 0;
 }
 
 // The steady state of a lagged dose (esSSLagShift, par_solve.cpp): 1 while its cycles run, whose doses do not move

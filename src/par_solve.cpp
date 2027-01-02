@@ -1890,8 +1890,8 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
   return R_NilValue;
 }
 
-// A compiled model's own parameter count, which it registers as <prefix>npars.  A model compiled before it did keeps
-// the pool's count.
+// A compiled model's own parameter count, which it registers as <prefix>npars.  -1 for a model compiled before it did:
+// _esNPar() then reads the pool's count, which may not be set yet when the model is loaded.
 struct rxEsNParReq {
   const char *lib;
   char nm[300];
@@ -1909,7 +1909,7 @@ static int rxEsModelNPar(const char *lib, const char *prefix) {
   rxEsNParReq q;
   q.lib = lib;
   snprintf(q.nm, 300, "%snpars", prefix);
-  q.npar = rx_global.npars;
+  q.npar = -1;
   R_tryCatchError(rxEsNParGet, &q, rxEsNParOld, NULL);
   return q.npar;
 }
@@ -3563,6 +3563,22 @@ static inline int lagRefreshPending(rx_solve *rx, rx_solving_options_ind *ind,
   return 0;
 }
 
+// A lag this little below 0 is a state's solver error or the rounding of the dose's time
+static inline double rxNegLagTol(double rawTime) {
+  return 1e-6 + 4.0 * DBL_EPSILON * fabs(rawTime);
+}
+
+// Fail the solve for an alag(cmt) that is negative at its dose, keeping the first
+// error (the subjects share op across threads)
+static inline void rxNegLagStop(rx_solving_options *op, int cmt) {
+  int newBadSolve = 1;
+#pragma omp atomic write
+  op->badSolve = newBadSolve;
+  int newNaTime = rxErrNaTimeNegLag + 10 * cmt;
+#pragma omp critical
+  { if (op->naTime == 0) op->naTime = newNaTime; }
+}
+
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
                                           rx_solving_options_ind *ind,
                                           double *yp, int nextI,
@@ -3594,10 +3610,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     // the integration is at the dose's time already: a lag that is negative here
     // cannot be honored (one below it by a state's rounding error is 0)
     if (!ISNA(newTime) && newTime < rawTime) {
-      if (rawTime - newTime > sqrt(DBL_EPSILON) * max2(1.0, fabs(rawTime))) {
-        op->badSolve = 1;
-        op->naTime = rxErrNaTimeNegLag + 10 * cmt;
-      }
+      if (rawTime - newTime > rxNegLagTol(rawTime)) rxNegLagStop(op, cmt);
       newTime = rawTime;
     }
     if (!ISNA(newTime) && newTime != time[raw]) {
