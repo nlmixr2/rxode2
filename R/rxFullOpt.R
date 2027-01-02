@@ -179,10 +179,13 @@
   .rxFullOptDrawBuiltin
 )
 
-## The model's name of a random draw: the generated C has rxnorm1() for
-## rxnorm(x), _rxord() for rxord(), rxt_() for rxt() and rxbinom() for rbinom()
-.rxDrawModelName <- function(name) {
-  sub("^r(?![xi])", "rx", sub("1$", "", gsub("^_|_$", "", name)), perl = TRUE)
+## Is each random draw (as in the generated C) one of the functions `user`?  C has
+## rxnorm1() for rxnorm(x), _rxord() for rxord(), rxt_() for rxt() and rxbinom()
+## for rbinom()
+.rxDrawIsUser <- function(draws, user) {
+  .model <- sub("1$", "", gsub("^_|_$", "", draws))
+  .user <- c(user, sub("^r(?=n?binom)", "rx", user, perl = TRUE))
+  draws %in% .user | .model %in% .user
 }
 
 ## Level, impure call names and the random draws among them, read by codegen
@@ -207,6 +210,6 @@
       .rng,
       .user
     )),
-    draws = .draws[!(.rxDrawModelName(.draws) %in% .rxDrawModelName(.user))]
+    draws = .draws[!.rxDrawIsUser(.draws, .user)]
   )
 }

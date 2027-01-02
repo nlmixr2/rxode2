@@ -87,6 +87,10 @@ rxTest({
       kept <- tryCatch(vars(), finally = rxRmImpureFun(i))
       expect_true("x" %in% kept, info = i)
     }
+    expect_identical(
+      .rxDrawIsUser(c("rxt_", "rxnorm1", "_rxord"), c("rt1", "rnorm_", "rxnorm11", "ord")),
+      c(FALSE, FALSE, FALSE)
+    )
   })
 
   test_that("a registration with rxImpureFun() gives another model without the optimizations too", {
