@@ -94,7 +94,9 @@ rxTest({
     # the stop at 49 closes the repeat: a later ss stop is the only one open
     .p <- rbind(.p[-nrow(.p), ], .ss(60, 10109), .row(63, 10101, -20), .row(70, 0, 0))
     expect_no_warning(etTrans(.p, .m))
-    # the plain infusion's repeat (8 to 13) is open at the ss stop
+    # the plain infusion's repeat (8 to 13) is open at the ss stop, but its
+    # stop row repeats with its start row: the repeat stop at 13 is its own,
+    # and the ss stop at 12 is the ss record's (#2782)
     .p <- rbind(
       .row(0, 10101, 20, 8, 1),
       .row(5, 10101, -20, 8, 1),
@@ -102,7 +104,7 @@ rxTest({
       .row(12, 10101, -20),
       .row(20, 0, 0)
     )
-    expect_warning(etTrans(.p, .m), .warn)
+    expect_no_warning(etTrans(.p, .m))
     # a repeat stop (at 11) that closes nothing does not hide an open start
     .p <- rbind(
       .row(0, 10101, 20),
@@ -176,6 +178,19 @@ rxTest({
     # ss=2 twins with one ii and a repeat (10 to 12) that may have the later stop
     .p <- rbind(
       .row(0, 10101, 20, 10, 1),
+      .row(2, 10101, -20),
+      .row(10, 10101, -20),
+      .ss(10, 10119),
+      .ss(10, 10119),
+      .row(12, 10101, -20),
+      .row(12, 10101, -20),
+      .row(15, 10101, -20),
+      .row(20, 0, 0)
+    )
+    expect_warning(etTrans(.p, .m), "rows: 4, 7$")
+    # ... but not when its stop row repeats with it: the repeat stop at 12 is its own
+    .p <- rbind(
+      .row(0, 10101, 20, 10, 1),
       .row(2, 10101, -20, 10, 1),
       .ss(10, 10119),
       .ss(10, 10119),
@@ -183,7 +198,7 @@ rxTest({
       .row(15, 10101, -20),
       .row(20, 0, 0)
     )
-    expect_warning(etTrans(.p, .m), "rows: 3, 6$")
+    expect_no_warning(etTrans(.p, .m))
     # a repeat start at the ss stop's time is not open at it
     .p <- rbind(
       .row(0, 10101, 20, 12, 1),
