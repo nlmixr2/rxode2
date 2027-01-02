@@ -147,6 +147,16 @@ static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bo
   return last;
 }
 
+// the window that the record raw (of event ev) closes as the stop of a modeled infusion, or -1
+static inline int cvInfusStopIdx(const std::vector<cvInfus> &infus, rx_solving_options_ind *ind, int ev, int raw,
+                                 int nBase) {
+  if (isObs(ev)) return -1;
+  int wh, c, wh100, whI, wh0;
+  getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+  if ((whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF) || c < 0 || c >= nBase) return -1;
+  return cvInfusCloseIdx(infus, c, false, false, rk4sInfusionStartKey(ind, raw));
+}
+
 // A reset at t cancels the running infusions: their open windows end there.
 static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
   for (size_t w = 0; w < infus.size(); ++w)
@@ -486,8 +496,12 @@ struct cvLagRows {
   }
   // df()/dt of a bolus, replace or multiply record, read only where it has such a term: a record whose f() is not read
   // where it lands (a stop, an infusion read at its data time) is no reason to refuse
-  void atLand(int pos, int raw, int c, double t, double *y) {
-    if (has(raw)) ft[raw] = lsAdjDoseAmtFt(rx, ind, pos, c, 1.0, t, y, &why);
+  template <class Ev> void atLand(const std::vector<Ev> &ev, size_t n0, int pos, int raw, double t, double *y) {
+    for (size_t e = n0; e < ev.size(); ++e) {
+      const Ev &E = ev[e];
+      if (has(raw) && ((E.type == 0 && E.factor != 0.0) || ((E.type == 5 || E.type == 6) && E.raw != 0.0)))
+        ft[raw] = lsAdjDoseAmtFt(rx, ind, pos, E.cmt, 1.0, t, y, &why);
+    }
   }
   bool has(int raw) const { return raw >= 0 && of[raw] >= 0; }
   // the time the f() of a fixed-rate or fixed-duration window is read at: where a fixed duration lands, else the data
@@ -871,24 +885,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
                                !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0, _raw0});
       }
       // a modeled stop closes its window only once the solve applied it: a cancelled one would close a later window
-      if (!_unapplied && !isObs(_evNow) && op->adjDrateOff >= 0) {
-        int _wh, _cmt, _wh100, _whI, _wh0;
-        getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-        if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase) {
-          int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, _raw0));
-          if (_w >= 0) {
-            infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
-            infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
-          }
-        }
+      const int _wStop = _unapplied || op->adjDrateOff < 0 ? -1 : cvInfusStopIdx(infusRec, ind, _evNow, _raw0, nBase);
+      if (_wStop >= 0) {
+        infusRec[_wStop].tOff = xout; infusRec[_wStop].offSeq = seq;
+        infusRec[_wStop].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
       }
       cvMultFactor(ind, evJumps, _ev0, _dfOff < 0 ? NULL : &evY[_dfOff], xout, yp);
       lag.dose(_iRec, _evNow, xout, yp);
-      for (size_t _e = _ev0; _e < evJumps.size(); ++_e) {
-        const cvEvent &E = evJumps[_e];
-        if ((E.type == 0 && E.factor != 0.0) || ((E.type == 5 || E.type == 6) && E.raw != 0.0))
-          lag.atLand(_iRec, _raw0, E.cmt, xout, yp);
-      }
+      lag.atLand(evJumps, _ev0, _iRec, _raw0, xout, yp);
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
