@@ -8976,6 +8976,22 @@ struct rxLsodaStop {
     return fabs(t - from) <= 100.0 * DBL_EPSILON * (fabs(from) + fabs(from - cov.times.front()));
   }
 
+  // solve(to, stop) from the stop at xp.  Where the model also switches on time
+  // there, the history has nothing of the switch and the first step can fail at
+  // every size tried: it starts anew
+  template <class Solve>
+  void solveFrom(const double &xp, double to, double stop, int *state, Solve &solve) const {
+    const double from = xp;
+    const bool kept = *state != 1;
+    if (odepack && kept) rxOdepackHold();
+    solve(to, stop);
+    const bool again = kept && (*state == -4 || *state == -5) && stuck(from, xp);
+    if (odepack) rxOdepackRelease(!again);
+    if (!again) return;
+    *state = 1;
+    solve(to, stop);
+  }
+
   // Calls solve(to, tcrit) from xp to xout.  Such a solver reads the right-hand
   // side at its step ends only, so a change in between is stepped over: it stops
   // at each change, and restarts after a jump, as at a dose
@@ -8998,18 +9014,7 @@ struct rxLsodaStop {
       if (rx->op->stiff < 200) {
         rxCovStretch(xp, stop, 0.5 * (xp + (next == times.end() ? stop : min2(*next, stop))));
       }
-      const double from = xp;
-      const bool kept = *state != 1;
-      if (odepack && kept) rxOdepackHold();
-      solve(to, stop);
-      // Where the model also switches on time at the stop, the history has nothing
-      // of the switch and the first step can fail at every size tried: start anew
-      const bool again = kept && (*state == -4 || *state == -5) && stuck(from, xp);
-      if (odepack) rxOdepackRelease(!again);
-      if (again) {
-        *state = 1;
-        solve(to, stop);
-      }
+      solveFrom(xp, to, stop, state, solve);
       if (!before || *state < 0) break;
       // a kink (linear, spline) only has to be stepped to; a jump restarts
       if (cov.how[j] == 2) restart(state);
