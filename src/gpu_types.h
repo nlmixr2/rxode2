@@ -33,6 +33,7 @@ typedef void (*rxGpuHostTimeline_t)(int *n, int *nthreads, int *off, RXG_HOST_PA
 #define RXGS_RD_HI 7
 #define RXGS_RD_LOW 8
 #define RXGS_RD_TOLF 9
+#define RXGS_RD_INI 10
 #define RXGS_RI_SUB 0
 #define RXGS_RI_COV 1
 #define RXGS_RI_NONMEM 2

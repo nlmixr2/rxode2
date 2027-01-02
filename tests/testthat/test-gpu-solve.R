@@ -231,6 +231,27 @@ rxTest({
     }
   })
 
+  test_that("a dose at the first time is not the delay() pre-history", {
+    .m <- rxode2({
+      x(0) <- x0
+      d/dt(x) <- -k * delay(x, 6)
+      d/dt(w) <- -0.1 * delay(w, 6)
+    })
+    .ev <- et(amt = 100, cmt = "x") |> et(amt = 50, cmt = "w") |> et(1:10) |> et(id = 1:3)
+    .p <- data.frame(k = 0.1, x0 = c(0, 5, 20))
+    .ini <- c(w = 2)
+    .ref <- rxSolve(.m, .p, .ev, inits = .ini, method = "dop853", atol = 1e-10, rtol = 1e-10)
+    ## up to the first delay the slope is set by the initial condition alone
+    expect_equal(.ref$w[.ref$time == 5], rep(52 - 0.1 * 2 * 5, 3), tolerance = 1e-6)
+    for (.be in .backends()) {
+      for (.meth in .gpuMethods) {
+        .r <- .solve(.m, .ev, .meth, .be, params = .p, inits = .ini, atol = 1e-10, rtol = 1e-10)
+        expect_equal(.r$x, .ref$x, tolerance = 1e-4, label = paste(.be, .meth))
+        expect_equal(.r$w, .ref$w, tolerance = 1e-4, label = paste(.be, .meth))
+      }
+    }
+  })
+
   test_that("models that cannot run as device code use the host methods", {
     .m <- rxode2({
       d/dt(central) <- -0.2 * central * ifelse(newind <= 1, 2, 1)
