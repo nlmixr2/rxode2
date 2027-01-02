@@ -963,6 +963,29 @@
   )
 }
 
+## A replace or multiply dose changes y_j by an amount that depends on the
+## state, which the mirrored bolus of the jump cannot carry: refuse it, with a
+## class rxSolve() lets through.
+.rxDelayJumpRefuse <- function(jumpMap, evid, classic, to) {
+  # (wh0 30 turns the compartment off, whatever whI holds)
+  .special <- evid %in% c(5, 6) | (classic$classic & classic$whI %in% c(4, 5) & classic$wh0 != 30)
+  for (.jm in jumpMap) {
+    if (any(.special & to %in% .jm$stateJ)) {
+      stop(errorCondition(
+        paste0(
+          "'",
+          .jm$sensCmt,
+          "' does not support a replace (evid=5) or multiply (evid=6) dose into '",
+          .jm$stateJ,
+          "', whose arrival at the delay() moves with the parameter"
+        ),
+        class = "rxDelaySensJumpError"
+      ))
+    }
+  }
+  invisible()
+}
+
 ## Classic evid of a plain bolus into state number `cmt`
 .rxDelayJumpClassicBolus <- function(cmt) {
   (cmt %/% 100) * 100000 + (cmt %% 100) * 100 + 1
@@ -1032,6 +1055,13 @@
   .cmtV <- if (.hasCmt) .ev[[.cmtCol]] else rep(st[1L], nrow(.ev))
   # a linCmt() model's numeric or missing cmt cannot be named from st
   .cmtN <- if (.lin && !.hasCmt) rep(NA_character_, nrow(.ev)) else .rxDelayJumpCmtName(.cmtV, st, .lin)
+  # a replace or multiply dose is refused before the rows are named or mirrored
+  .to <- ifelse(.cl$classic, st[match(.cl$cmt, seq_along(st))], .cmtN)
+  # etTrans() ignores a record whose (numeric) time is missing
+  if (!is.null(.nm("time")) && is.numeric(.ev[[.nm("time")]])) {
+    .to[is.na(.ev[[.nm("time")]])] <- NA_character_
+  }
+  .rxDelayJumpRefuse(jumpMap, .evid, .cl, .to)
   .stateJ <- vapply(jumpMap, function(x) x$stateJ, character(1))
   # the mirrored rows of the other doses name their compartment, so name every
   # row's compartment.  An observation's number that cannot be named only
@@ -1051,7 +1081,6 @@
     }
   }
   .dose <- .isDose | .clDose
-  .to <- ifelse(.clDose, st[match(.cl$cmt, seq_along(st))], .cmtN)
   if (!any(.dose & .to %in% .stateJ)) {
     return(events)
   }
@@ -1065,6 +1094,9 @@
       class = "rxDelaySensJumpTranslated"
     ))
     return(events)
+  }
+  if (!is.null(.nm("evid")) && is.factor(.ev[[.nm("evid")]])) {
+    .ev[[.nm("evid")]] <- .evid # the mirrored evid may not be a level
   }
   .add <- .ev[0, , drop = FALSE]
   .src <- integer(0)
