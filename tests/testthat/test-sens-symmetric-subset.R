@@ -97,6 +97,13 @@ rxTest({
     expect_null(.rxEventSensSymLayout(list(map2 = .swap), .st, .sp))
     .full <- rbind(.m2, data.frame(state = .st, p = "b", q = "a", sensCmt = 13:14))
     expect_null(.rxEventSensSymLayout(list(map2 = .full), .st, .sp))
+    ## other states between the first- and the second-order block: read by compartment
+    .gap <- .m2
+    .gap$sensCmt <- .gap$sensCmt + 3L
+    .ly <- .rxEventSensSymLayout(list(map2 = .gap), .st, .sp)
+    expect_equal(.ly, list(c(3L, 0L, 1L, -1L, 2L), .gap$sensCmt - 1L))
+    ## ... but not the full grid
+    expect_null(.rxEventSensSymLayout(list(map2 = transform(.full, sensCmt = sensCmt + 3L)), .st, .sp))
   })
 
   test_that("a vars2-subset symmetric model solves like the full grid, with replace/multiply/off jumps", {
