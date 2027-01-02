@@ -2,6 +2,7 @@
 #ifndef __RXODE2PARSEGETTTIME_H__
 #define __RXODE2PARSEGETTTIME_H__
 #include "needSortDefines.h"
+#include "rxMemAlloc.h"
 #include "rxode2dataErr.h"
 #if defined(__cplusplus)
 
@@ -117,9 +118,70 @@ static inline int getLagNewind(rx_solving_options_ind *ind) {
   return ind->_newind;
 }
 
-// The solve has timed the record `raw` with the alag() it just read (from = -1)
+// The kept states of alag() reads (ind->lagY): the place of record `raw` in the ascending ind->lagYRaw
+static inline int lagStatePlace(const rx_solving_options_ind *ind, int raw) {
+  return ind->lagYN == 0 ? 0 : (int)(std::lower_bound(ind->lagYRaw, ind->lagYRaw + ind->lagYN, raw) - ind->lagYRaw);
+}
+
+// The state record `raw`'s alag() was last read with, or NULL
+static inline double *lagStateOf(rx_solving_options_ind *ind, int raw) {
+  int j = lagStatePlace(ind, raw);
+  if (j >= ind->lagYN || ind->lagYRaw[j] != raw) return NULL;
+  const rx_solving_options *op = ind->op ? ind->op : &op_global;
+  double *y = ind->lagY + (size_t)j * op->neq;
+  return ISNAN(y[0]) ? NULL : y;
+}
+
+// The state the derivatives of the current record's alag() are read at: for one that reads a state, the states and
+// their sensitivities of the read that timed the record, else `y`
+static inline double *lagStateRead(rx_solving_options_ind *ind, double *y) {
+  double *kept = ind->idx >= 0 && ind->idx < ind->n_all_times ? lagStateOf(ind, ind->ix[ind->idx]) : NULL;
+  return kept != NULL ? kept : y;
+}
+
+// Room for one more kept state; false when there is none
+static inline bool lagStateRoom(rx_solving_options_ind *ind, int neq) {
+  if (ind->lagYN < ind->lagYCap) return true;
+  int cap = 2 * ind->lagYCap + 8;
+  int *r = (int*) rxMemRealloc(lagState, ind->lagYRaw, (size_t)cap * sizeof(int));
+  if (r == NULL) return false;
+  ind->lagYRaw = r;
+  double *b = (double*) rxMemRealloc(lagState, ind->lagY, (size_t)cap * neq * sizeof(double));
+  if (b == NULL) return false;
+  ind->lagY = b;
+  ind->lagYCap = cap;
+  return true;
+}
+
+// Keep as that state of the dose record `raw` the one of the record `from`, or `y` (from = -1; NULL: none).  Only
+// the event sensitivities read it: a plain solve keeps nothing.
+static inline void lagStateKeep(rx_solving_options_ind *ind, int raw, int from, const double *y) {
+  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  const rx_solving_options *op = ind->op ? ind->op : &op_global;
+  if (!(rx->needSort & needSortAlagState) || !_esOn() || raw < 0 || op->neq <= 0 || isObs(getEvid(ind, raw))) return;
+  int j = lagStatePlace(ind, raw);
+  const size_t neq = op->neq;
+  if (j == ind->lagYN || ind->lagYRaw[j] != raw) {
+    if (!lagStateRoom(ind, op->neq)) return;
+    std::copy_backward(ind->lagYRaw + j, ind->lagYRaw + ind->lagYN, ind->lagYRaw + ind->lagYN + 1);
+    std::copy_backward(ind->lagY + j * neq, ind->lagY + ind->lagYN * neq, ind->lagY + (ind->lagYN + 1) * neq);
+    ind->lagYRaw[j] = raw;
+    ind->lagYN++;
+  }
+  double *to = ind->lagY + j * neq;
+  const int n = rxEffNeq(ind, op);   // (a peer model's state is shorter)
+  if (from >= 0) y = lagStateOf(ind, from);   // (looked up here: the list may have moved)
+  if (y == NULL) {
+    to[0] = R_NaN;
+  } else if (to != y) {
+    std::copy(y, y + n, to);
+  }
+}
+
+// The solve has timed the record `raw` with the alag() it just read with the state `y` (from = -1)
 // or by the time of the record `from`
-static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from) {
+static inline void lagTimed(rx_solving_options_ind *ind, int raw, int from, const double *y) {
+  lagStateKeep(ind, raw, from, y);
   rxLagLog *log = ind->lagLog;
   if (log != NULL) log->call(log, ind, from < 0 ? RX_LAG_TIMED : RX_LAG_FOLLOWS, raw, from);
 }
@@ -381,7 +443,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   if (dur > 0) {
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
-    lagTimed(ind, idx + 1, started ? idx : -1);
+    lagTimed(ind, idx + 1, started ? idx : -1, NULL);
   } else {
     updateDurNonPositive(idx, ind, dur, laggedStart);
   }
@@ -464,7 +526,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
-    lagTimed(ind, idx + 1, started ? idx : -1);
+    lagTimed(ind, idx + 1, started ? idx : -1, NULL);
   } else {
     updateRateNonPositive(idx, ind, laggedStart);
   }
