@@ -436,6 +436,8 @@ rxode2 <- # nolint
     ## compiled-DLL cache.  "fd" -> "" -> md5 unchanged.
     .rxState$eventSensCacheKey <- if (.eventSensActiveReq) .eventSensMode else ""
     on.exit(.rxState$eventSensCacheKey <- "", add = TRUE)
+    .rxState$eventSensFd <- identical(.eventSensMode, "fd")
+    on.exit(.rxState$eventSensFd <- FALSE, add = TRUE)
     ## Set BEFORE the parse: `.rxState$linCmtSens` is folded into the parsed md5, so
     ## assigning it afterwards hashed this build with the previous call's value.
     ## The default is the whole choice vector, which `match.arg()` resolves to
@@ -1036,9 +1038,10 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      # third order has no exact jump at a moving switch: keep the smoothed step
+      # third order has no exact jump at a moving switch: its derivative is 0
       # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
+      .rxSEstate$clockSmooth <- isTRUE(.rxState$eventSensFd)
       .s <- tryCatch(
         .rxLoadPrune(
           .ret,
@@ -1049,6 +1052,7 @@ rxGetModel <- function(
         ),
         finally = {
           .rxSEstate$mtimeSmooth <- FALSE
+          .rxSEstate$clockSmooth <- FALSE
         }
       )
       .s$..stateInfo <- .stateInfo
@@ -1074,6 +1078,13 @@ rxGetModel <- function(
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .rxDoseClockSwitchCheck(
+        .s,
+        rxStateOde(.s),
+        unique(c(calcSens, calcSens2, calcSens3)),
+        second = !is.null(calcSens2),
+        served = is.null(calcSens3) && !isTRUE(.rxState$eventSensFd)
+      )
       .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
@@ -1655,6 +1666,19 @@ rxStripModelSrc <- function(mod) {
 
 .md5Rx <- NULL
 
+#' Is this string the name of a model file, and not model text?
+#'
+#' `file.exists()` of a string of exactly `PATH_MAX` bytes (1024 on macOS, 4096
+#' on linux) warns and can answer `TRUE` when a warning handler runs before it
+#' returns (#3161); model text with more than one line is never a file name.
+#'
+#' @param x length one character: model text or a file name
+#' @return logical scalar
+#' @noRd
+.rxIsModelFile <- function(x) {
+  !grepl("\n", x, fixed = TRUE, useBytes = TRUE) && suppressWarnings(file.exists(x))
+}
+
 #' Return the md5 of an rxode2 object or file
 #'
 #' This md5 is based on the model and possibly the extra c code
@@ -1688,7 +1712,7 @@ rxMd5 <- function(
     return(rxode2.md5)
   } else if (is(model, "character")) {
     if (length(model) == 1) {
-      if (file.exists(model)) {
+      if (.rxIsModelFile(model)) {
         .ret <- readLines(model, warn = FALSE)
       } else {
         .ret <- model
@@ -1862,7 +1886,7 @@ rxTrans.default <- function(
 #' computation: it also leaves the parsed model in the C parser's state, which
 #' the code generator reads.  A caller that needs that state (rather than the
 #' returned model variables) has to translate for real, so it calls this
-#' directly -- see the `force` argument of [.rxModelVarsCharacter()].
+#' directly -- see the `force` argument of \code{.rxModelVarsCharacter()}.
 #'
 #' @inheritParams rxTrans
 #' @return a named vector of translated model properties, or the model
@@ -1890,7 +1914,7 @@ rxTrans.default <- function(
   if (!is.null(.pde)) {
     model <- .pde
   }
-  if (file.exists(model)) {
+  if (.rxIsModelFile(model)) {
     .isStr <- 0L
   } else {
     .isStr <- 1L
@@ -2255,7 +2279,7 @@ rxLastCompile <- function(what = c("msg", "stderr", "stdout", "c")) {
 #' @param stderr Character vector (or single string) of the compiler's
 #'   standard error.
 #'
-#' @param errLines Compiler diagnostics from [.rxCompileErrLines()].
+#' @param errLines Compiler diagnostics from \code{.rxCompileErrLines()}.
 #'
 #' @return `TRUE` when the failure points at the user's compiler setup
 #'   (nothing was compiled, a tool was missing, a library was not found)
@@ -2442,7 +2466,7 @@ rxNumLoaded <- function() {
 #' compiler flags and the library are the same.  `NULL` (use `R CMD SHLIB`)
 #' on Windows, with a `Makevars.site`, a multi-arch `R_ARCH`, a platform
 #' specific user Makevars, a relative `MAKE` or `R_MAKEVARS_USER` (resolved in
-#' the build directory, not here), when [.rxShlibSameAsR()] is `FALSE`, or with
+#' the build directory, not here), when \code{.rxShlibSameAsR()} is `FALSE`, or with
 #' `options(rxode2.compile.direct = FALSE)`.  An empty `R_MAKEVARS_USER` means no
 #' user Makevars, as in `R CMD SHLIB`.
 #'
@@ -3283,17 +3307,8 @@ rxNorm <- function(obj, condition = NULL, removeInis, removeJac, removeSens) {
   .oldEventSensKey <- .rxState$eventSensCacheKey
   on.exit(.rxState$eventSensCacheKey <- .oldEventSensKey, add = TRUE)
   if (length(obj) == 1) {
-    .exists <- try(file.exists(obj), silent = TRUE)
-    if (inherits(.exists, "try-error")) {
-      .exists <- FALSE
-    } else {
-      .exists <- TRUE
-    }
-    if (.exists) {
-      .parseModel <- obj
-    } else {
-      .parseModel <- paste(obj, collapse = "\n")
-    }
+    .exists <- .rxIsModelFile(obj)
+    .parseModel <- obj
     ## The prefix has to be unique per model, and it used to be made unique per
     ## CALL with `tempfile("parseModel4")`.  Deriving it from the model keeps
     ## it unique per model -- all it has to be, since for a model given as text
