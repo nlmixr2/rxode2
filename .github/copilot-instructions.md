@@ -31,7 +31,7 @@ loads it into R. The repository contains R, C, C++, and Fortran code.
 - `R/ui.R`, `R/rxUiGet.R`, `R/asRxui.R`: model parsing and `rxUi` object access.
 - `R/piping*.R`: piping helpers that copy and modify `rxUi` objects through `.copyUi()`.
 - `R/et.R`, `src/et.cpp`, `src/etTran.cpp`: event table construction and translation.
-- `R/linCmt.R`, `src/linCmt.cpp`: analytical linear compartment models and gradients.
+- `R/linCmt.R`, `R/linCmtDiag.R`, `R/linCmtDepends.R`, `src/rxode2lincmtLink.cpp`: linCmt() support; the analytical kernels and gradients live in rxode2lincmt.
 - `src/rxode2_df.cpp`, `src/rxData.cpp`: solved output data-frame handling.
 - `tests/testthat/`: testthat edition 3 tests, usually wrapped in `rxTest({...})`, which requires `NOT_CRAN=true`.
 

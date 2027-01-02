@@ -204,7 +204,8 @@ devtools::document()
   specific evids documented
   https://nlmixr2.github.io/rxode2/articles/rxode2-events-classic.html
 
-**Linear Compartment Models** (rxode2lincmt, `src/rxode2lincmtLink.cpp`, `R/linCmt.R`):
+**Linear Compartment Models** (rxode2lincmt, `src/rxode2lincmtLink.cpp`, `R/linCmt.R`,
+`R/linCmtDiag.R`, `R/linCmtDepends.R`):
 - Analytical solutions for 1-3 compartment PK models
 - Gradients computed via Stan math auto-differentiation (for FOCEi in nlmixr2)
 - Can be mixed with ODEs in the same model
