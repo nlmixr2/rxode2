@@ -11776,7 +11776,7 @@ static void dopDenseSolout(long int nr, double xold, double x, double *y,
       dc->obs_next++;
       continue;
     }
-    if (t_obs >= xold - eps) {              // in [xold, x]: interpolate
+    if (t_obs >= xold || isSameTimeDop(t_obs, xold)) {  // in [xold, x]: interpolate
       _growSolveIfNeeded(ind, op, idx, (idx + 1 != ind->n_all_times));
       double *slot = getSolve(idx);
       if (xold == x) {
