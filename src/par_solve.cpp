@@ -6468,6 +6468,30 @@ static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
   return 1.0;
 }
 
+// The dose index of the lagged steady-state record ssIxds's own modeled start
+// (evid on, ii = 0, its amount) among co-timed twins, found through the
+// rxDoseRow link (#2619), or -1
+static inline int ssLagModeledStart(rx_solving_options_ind *ind, int ssIxds, int on) {
+  double amt = getDoseNumber(ind, ssIxds);
+  return ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
+    return getEvid(ind, ind->idose[j]) == on &&
+      getDoseNumber(ind, j) == amt && getIiNumber(ind, j) == 0.0;
+  });
+}
+
+// The dose index of the modeled-duration stop of the lagged steady-state record
+// at dose index ss, or -1: the record right after its own start (#2635, #2718)
+static inline int ssLagModeledStopIxds(rx_solving_options_ind *ind, int ss) {
+  if (ss < 0 || ss >= ind->ndoses) return -1;
+  int ssEvid = getEvid(ind, ind->idose[ss]);
+  int on = ssEvid - _rxRawFlg(ssEvid) + EVID0_REGULAR;
+  int start = ssLagModeledStart(ind, ss, on);
+  if (start == -1) return -1;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(on, &wh, &cmt, &wh100, &whI, &wh0);
+  return getModeledInfusionStop(ind, ind->idose[start], cmt, whI);
+}
+
 extern "C" const int *rxSsHoldMask(void);
 
 // Enters dose ixds into the right-hand side's dose history at xout without
@@ -7029,12 +7053,13 @@ void handleSS(int *neq,
   bool isFixedDur = ind->whI == EVIDF_INF_DUR;
   int adjustEvidBolusLag = 0;
   // the modeled duration's stop record follows its start in idose (with an ss
-  // lag the start follows the ss record); read it by dose index, not record
-  // index (#1602)
-  int offIxds = isSsLag ? ind->ixds + 1 : ind->ixds;
+  // lag, the stop after the record's own start among co-timed twins, #2718);
+  // read it by dose index, not record index (#1602)
+  int offIxds = !isSsLag ? ind->ixds :
+    (ind->whI == EVIDF_MODEL_DUR_ON ? ssLagModeledStopIxds(ind, ind->ixds - 1) : -1);
   if (isModeled &&
       ind->whI == EVIDF_MODEL_DUR_ON &&
-      offIxds < ind->ndoses &&
+      offIxds >= 0 && offIxds < ind->ndoses &&
       getDoseNumber(ind, offIxds) == 0.0 && !_esZeroWin(getDoseNumber(ind, offIxds))
       ) {
     // This is a modeled duration dose with duration = 0 (not one with f() = 0).
@@ -7209,16 +7234,12 @@ void handleSS(int *neq,
         //    0 60201 100  0
         ignoreDoses[nIgnoredDoses++] = infBixds;
         int bEvid = getEvid(ind, ind->idose[infBixds]);
-        double bDose = getDoseNumber(ind,ind->ixds);
         int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
         // this record's own start among co-timed twins (#2619)
         int ssIxds = infBixds;
         infEixds = -1;
-        int curRec = ssLagFindCompanion(ind, ssIxds, false, [&](int j) {
-          return getEvid(ind, ind->idose[j]) == evid1 &&
-            getDoseNumber(ind, j) == bDose && getIiNumber(ind, j) == 0.0;
-        });
+        int curRec = ssLagModeledStart(ind, ssIxds, evid1);
         if (curRec == -1) {
           infBixds = infBixds2 = -1;
         } else {
@@ -7815,7 +7836,8 @@ void handleSS(int *neq,
           ind->solveLast[k] = yp[k];
         }
         if (adjustEvidBolusLag != 0) {
-          pushIgnoredDose(ind->ixds+1, ind);
+          // this regimen's zero-duration stop (#2635)
+          pushIgnoredDose(offIxds, ind);
         }
         ind->ixds--; // This dose stays in place
         // REprintf("ixds-- #3\n");
