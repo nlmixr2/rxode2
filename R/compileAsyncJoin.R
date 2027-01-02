@@ -132,7 +132,14 @@
     add = TRUE
   )
   .rxCompileAsyncPump()
-  .rd <- function(f) if (file.exists(f)) paste(readLines(f, warn = FALSE), collapse = "\n") else ""
+  # the captured output is only diagnostic: a file Windows still holds locked
+  # (#2706) reads as empty rather than failing the join
+  .rd <- function(f) {
+    if (!file.exists(f)) {
+      return("")
+    }
+    tryCatch(paste(readLines(f, warn = FALSE), collapse = "\n"), error = function(e) "", warning = function(w) "")
+  }
   .stdout <- .rd(paste0(.p$tmp, ".out"))
   .stderr <- .rd(paste0(.p$tmp, ".err"))
   .rxCompileEnv$lst <- list()

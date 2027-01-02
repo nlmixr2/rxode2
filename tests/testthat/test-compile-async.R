@@ -132,6 +132,28 @@ rxTest({
     })
   })
 
+  test_that("a recompile joins its pending build when an existing path is spelled differently (#2706)", {
+    # as Windows' shortPathName(): only a path that exists is rewritten
+    .norm <- .rxi(".normalizePath")
+    testthat::local_mocked_bindings(
+      .normalizePath = function(path, ...) {
+        .o <- .norm(path, ...)
+        ifelse(dir.exists(path) & grepl("[.]rxd$", .o), paste0(dirname(.o), "/./", basename(.o)), .o)
+      }
+    )
+    withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L, rxode2.buildLockTimeout = 2), {
+      .tok <- .rxi(".rxCompileAsyncBegin")()
+      on.exit(suppressMessages(try(.rxi(".rxCompileAsyncEnd")(.tok), silent = TRUE)), add = TRUE)
+      .txt <- sprintf("a = 0.4138; d/dt(x) = -a*x + 0*%s", .nonce())
+      .m1 <- rxode2(.txt)
+      expect_false(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m1)]]))
+      expect_no_message(.m1b <- rxode2(.txt), message = "waiting for lock")
+      expect_identical(rxDll(.m1b), rxDll(.m1))
+      expect_true(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m1)]]))
+      .rxi(".rxCompileAsyncEnd")(.tok)
+    })
+  })
+
   test_that("compiles are synchronous outside a scope or when off", {
     expect_false(.rxi(".rxCompileAsyncOn")())
     withr::with_options(list(rxode2.compile.async = FALSE), {
