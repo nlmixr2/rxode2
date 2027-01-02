@@ -721,6 +721,13 @@ struct rx_solving_options_ind_s {
   rxApplied *applied;
   // The list this solve writes its reads of alag() to.  NULL: nobody reads one
   rxLagLog *lagLog;
+  // handleSS(): the extra doses [ssMdlX0, ssMdlX1) it pushed as the stops of
+  // the earlier infusions a steady-state modeled infusion longer than ii,
+  // started by raw record ssMdlOn, leaves running; updateModeledRates() re-reads
+  // them with it (rxode2#2629).  None when ssMdlX1 <= ssMdlX0.
+  int     ssMdlOn;
+  int     ssMdlX0;
+  int     ssMdlX1;
   // an alag() that reads a state, with event sensitivities: the state each dose record's lag was last read with
   // (op->neq doubles for each of the lagYN records in the ascending lagYRaw, NaN: none), which the derivatives of
   // that alag() read again at the arrival (rxEsLag()).  Freed in rxFreeInd().
