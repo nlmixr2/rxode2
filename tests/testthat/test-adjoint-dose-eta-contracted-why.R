@@ -114,13 +114,23 @@ rxTest({
     )
   })
 
-  test_that("an eta in a modeled rate, or in a duration with a nonlinear Jacobian, says why (second order)", {
+  test_that("an eta in a modeled rate or duration with a nonlinear Jacobian, or reading a covariate, says why (second order)", {
     .w2 <- .wn("eta.r")
     .why <- function(base, covs = character(0)) {
       .rxAdjointDoseTangents(base, "eta.r", .tan, "infusion", contracted = .sg, weight = .w2, covs = covs)$why
     }
     .lin <- "d/dt(cent) <- -exp(tcl - tv) * cent"
-    expect_match(.why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)")), "modeled rate.*squared amount")
+    expect_null(.why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)")))
+    expect_match(
+      .why(paste0("d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\nrate(cent) <- exp(tr + eta.r)")),
+      "modeled rate.*Jacobian moves with the states"
+    )
+    expect_match(.why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r) * WT / 70"), "WT"), "modeled rate.*covariate")
+    # both declared: the record picks which one runs, the copies are written for one
+    expect_match(
+      .why(paste0(.lin, "\nrate(cent) <- exp(tr + eta.r)\ndur(cent) <- exp(td)")),
+      "both rate\\(\\) and dur\\(\\)"
+    )
     expect_null(.why(paste0(.lin, "\ndur(cent) <- exp(tr + eta.r)")))
     .mm <- "d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)\ndur(cent) <- exp(tr + eta.r)"
     expect_match(.why(.mm), "Jacobian moves with the states")

@@ -161,7 +161,18 @@ rxTest({
     .pd <- c(.p, tdur = 0.4, eta.dur = 0.15, eta.cl = 0.1)
     .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
     .ev <- et(amt = 100, cmt = "depot", rate = -2) |> et(amt = 50, time = 6, cmt = "depot", rate = -2) |> et(.t)
-    .check(.base, c("eta.dur", "eta.ka"), .ev, .pd, c("tka", "tcl", "tdur", "eta.dur", "eta.ka"), .t, kind = "infusion")
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .base,
+        c("eta.dur", "eta.ka"),
+        .ev,
+        .pd,
+        c("tka", "tcl", "tdur", "eta.dur", "eta.ka"),
+        .t,
+        method = .m,
+        kind = "infusion"
+      )
+    }
     # into the central compartment of a one-compartment model, with a modeled f() without an eta, repeated doses
     .base <- "
       cl <- exp(tcl + eta.cl); v <- exp(tv)
@@ -192,5 +203,90 @@ rxTest({
       .t,
       kind = "infusion"
     )
+    # a steady-state dose has no contracted copy: an error, not a wrong sigma
+    .ss <- et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1) |> et(c(1, 2, 4))
+    expect_error(rxSolve(rxode2(.z$txt), .pd, .ss), "steady-state modeled-rate or modeled-duration")
+  })
+
+  test_that("an eta in a modeled rate: sigma gets the window's rate change and the stop's term quadratic in the amount", {
+    .base <- paste0(.oral, "\nrate(depot) <- exp(trate + eta.rate)")
+    .pr <- c(.p, trate = 3.5, eta.rate = 0.15, eta.cl = 0.1)
+    .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
+    # two amounts: a stop term linear in the amount would be wrong for one of them
+    .ev <- et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1) |> et(.t)
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .base,
+        c("eta.rate", "eta.ka"),
+        .ev,
+        .pr,
+        c("tka", "tcl", "trate", "eta.rate", "eta.ka"),
+        .t,
+        method = .m,
+        kind = "infusion"
+      )
+    }
+    # into the central compartment, with a modeled f() without an eta (it stretches the window), repeated doses
+    .base <- "
+      cl <- exp(tcl + eta.cl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- expit(tF)
+      rate(cent) <- exp(trate + eta.rate + 0.5 * eta.cl * eta.rate)
+    "
+    .ev <- et(amt = 100, cmt = "cent", rate = -1, ii = 6, addl = 1) |>
+      et(amt = 40, time = 15, cmt = "cent", rate = -1) |>
+      et(c(.t, 15.5, 17))
+    .z <- .ctModel(.base, c("eta.rate", "eta.cl"), "infusion")
+    expect_true(any(grepl("rx_lw_1_2_", .z$h$lines, fixed = TRUE)))
+    .check(
+      .base,
+      c("eta.rate", "eta.cl"),
+      .ev,
+      .pr,
+      c("tcl", "tv", "tF", "trate", "eta.rate", "eta.cl"),
+      c(.t, 15.5, 17),
+      kind = "infusion"
+    )
+    # the rk4s sweep squares the amount of the stop's copy too
+    .check(
+      .base,
+      c("eta.rate", "eta.cl"),
+      .ev,
+      .pr,
+      c("tcl", "tv", "tF", "trate", "eta.rate", "eta.cl"),
+      c(.t, 15.5, 17),
+      method = "rk4s",
+      kind = "infusion"
+    )
+    # cvodesadj has no dual for the squared stop: the subject is refused, not a wrong gradient
+    .e1 <- .ev
+    .e1$id <- 1L
+    .nst <- length(rxModelVars(rxode2(.z$txt))$state)
+    .pw <- c(.pr, rx_lw_1_1_ = 0.5, rx_lw_1_2_ = 0.3, rx_lw_2_2_ = 0.7)
+    .seed <- function(m) {
+      rxSolveAdjointSeeded(.z$txt, .e1, .pw, c("tcl", "trate"), list(list(matrix(1, 12L, .nst))), method = m)
+    }
+    # (the same call solves under liblsodaadj: the refusal is cvodesadj's, its reason printed to stderr)
+    expect_equal(.seed("liblsodaadj")$ok, 1L)
+    expect_error(suppressWarnings(.seed("cvodesadj")), "could not solve")
+    # a rate linear in the eta: R_kl = 0, the copies declare f() only (the squared mark without the rate bit)
+    .lin <- sub("exp(trate + eta.rate + 0.5 * eta.cl * eta.rate)", "30 + 10 * eta.rate", .base, fixed = TRUE)
+    .zl <- .ctModel(.lin, c("eta.rate", "eta.cl"), "infusion")
+    expect_false(any(grepl("^rate\\(rx_sg_", .zl$h$lines)))
+    for (.m in c("liblsodaadj", "rk4s")) {
+      .check(
+        .lin,
+        c("eta.rate", "eta.cl"),
+        .ev,
+        .pr,
+        c("tcl", "tv", "tF", "eta.rate", "eta.cl"),
+        c(.t, 15.5, 17),
+        method = .m,
+        kind = "infusion"
+      )
+    }
+    # a steady-state dose has no contracted copy: an error, not a wrong sigma
+    .ss <- et(amt = 100, cmt = "cent", rate = -1, ii = 12, ss = 1) |> et(c(1, 2, 4))
+    expect_error(rxSolve(rxode2(.z$txt), .pr, .ss), "steady-state modeled-rate or modeled-duration")
   })
 })
