@@ -28,8 +28,9 @@ void rxOdepackHold(void) {
 }
 
 void rxOdepackRelease(int print) {
-	if (rxOdepackHeld && print && rxOdepackMsg[0]) Rprintf("%s", rxOdepackMsg);
-	rxOdepackHeld = 0;
+	const int held = rxOdepackHeld;
+	rxOdepackHeld = 0;  /* first: Rprintf() can leave by an R error */
+	if (held && print && rxOdepackMsg[0]) Rprintf("%s", rxOdepackMsg);
 }
 
 void rxOdepackPrintf(const char *fmt, ...) {

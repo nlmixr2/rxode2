@@ -136,11 +136,19 @@ rxTest({
     }
     m <- rxode2("d/dt(a) = fails(a, t) + x; a(0) = 1")
     later <- rxode2("d/dt(a) = 1 - 1e4 * a; d/dt(b) = a * sin(50 * t)")
+    # solved in the generic record loop
+    cross <- rxode2("d/dt(a) = 1 - 1e4 * a; d/dt(b) = a * sin(50 * t); ct = crossTime(b - 1)")
     d <- data.frame(time = c(0, 1, 2, 3, 60), evid = 0, x = c(1, 1, 2, 2, 5))
     for (mt in c("lsoda", "bdf")) {
       expect_error(rxSolve(m, NULL, d, covsInterpolation = "linear", method = mt), info = mt)
       expect_match(
         solverLines(later, NULL, d[c("time", "evid")], method = mt, maxsteps = 50),
+        "At current T",
+        info = mt
+      )
+      expect_error(rxSolve(m, NULL, d, covsInterpolation = "linear", method = mt), info = mt)
+      expect_match(
+        solverLines(cross, NULL, d[c("time", "evid")], method = mt, maxsteps = 5),
         "At current T",
         info = mt
       )

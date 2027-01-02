@@ -550,9 +550,11 @@ struct lsAdjProbe {
   double atolD = 0.0;
   struct lsoda_context_t ctx = {}; struct lsoda_opt_t opt = {};
   lsAdjProbe() {}
-  // the next segment of the first forward starts at t (to rounding), on the way to record i
+  // the next segment of the first forward starts at t (to rounding, also of a long last step: rxLsodaStop::stuck()), on
+  // the way to record i
   bool opens(double t, int i) const {
-    return seg < t0.size() && rec[seg] == i && fabs(t0[seg] - t) <= 1e-12 * (1.0 + fabs(t));
+    return seg < t0.size() && rec[seg] == i &&
+      fabs(t0[seg] - t) <= 1e-12 * (1.0 + fabs(t)) + 100.0 * DBL_EPSILON * fabs(t - t0[0]);
   }
   // the segment that an event on the way to record i opens: by record, as an mtime() that reads a state has not quite
   // the same time in both forwards.  When no segment that is left runs to i, only this forward starts there: it stays in
