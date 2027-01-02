@@ -9,6 +9,7 @@ rxTest({
       ## cospi(t/12) reloads as cos(0.26*t), and M_PI changes the order of a product
       "cl <- exp(tcl + eta.cl)*(1 + 0.1*cos(2*pi*t/24))",
       "cl <- pi*exp(tcl + eta.cl)",
+      "cl <- pi^2*exp(tcl + eta.cl)",
       ## rxOptExpr() moves the condition to its own line
       "if (SEX == 1) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
       "if ((SEX == 1)*(RACE == 1)) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
@@ -70,6 +71,7 @@ rxTest({
     .v <- .rxSensExprValue
     expect_identical(.v("-a*cospi(0.0833333333333333*t)"), .v("-cos(0.261799387799149*t)*a"))
     expect_identical(.v("M_PI*b*a"), .v("a*3.14159265358979*b"))
+    expect_identical(.v("Rx_pow_di(pi,2)*a"), .v("9.86960440108936*a"))
     expect_identical(.v("ifelse(((SEX==1)!=0), a, b)"), .v("ifelse((SEX==1), a, b)"))
     expect_identical(.v("max(a, b)"), .v("max(b, a)"))
     expect_identical(.v("log1p(x)"), .v("log(1+x)"))

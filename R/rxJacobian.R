@@ -931,6 +931,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
     force(.n)
     function(...) .rxSensMix(.n, list(...))
   })
+  ## the build writes a power of pi with the name symengine has for it
+  .e <- eval(call("substitute", .e, list(pi = quote(M_PI))))
   .vars <- all.vars(.e)
   .isCnt <- .vars %in% names(.rxSEcnt)
   .cnt <- lapply(.rxSEcnt[.vars[.isCnt]], function(.c) eval(str2lang(.c), list(E = exp(1)), baseenv()))
