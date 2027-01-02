@@ -3228,14 +3228,19 @@ rxSolve.function <- function(
 #'
 #' @param df event table as a `data.frame`, or `NULL`
 #' @param name lower-case column name
-#' @return the first matching column, or `NULL` when there is none
+#' @param default value for a missing column, repeated to one per row; `NULL`
+#'   returns `NULL`
+#' @return the first matching column, or `default`
 #' @noRd
-.rxEvCol <- function(df, name) {
+.rxEvCol <- function(df, name, default = NULL) {
   if (is.null(df)) {
     return(NULL)
   }
   .w <- which(tolower(names(df)) == name)
-  if (length(.w) == 0L) NULL else df[[.w[1]]]
+  if (length(.w) > 0L) {
+    return(df[[.w[1]]])
+  }
+  if (is.null(default)) NULL else rep(default, nrow(df))
 }
 
 #' The parameter names a `params` carries, whatever shape it is
@@ -4272,6 +4277,26 @@ rxSolveCacheEnv$.order <- character()
   length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 11, 12, 13, 19, 20, 40), na.rm = TRUE)
 }
 
+# The event table the adjoint steady-state refusals read, as a data.frame, or
+# NULL.  One given as params is swapped into events later, and all = TRUE keeps
+# the ss column an imported event table hides.  The solve ignores an ss on a
+# record of evid 2 or 3, or of evid 0 without an amount (with one it can be a
+# dose), so it is cleared.
+.rxAdjSsEvents <- function(params, events) {
+  .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
+  .ev <- tryCatch(
+    if (is.rxEt(.ev)) as.data.frame(.ev, all = TRUE) else as.data.frame(.ev),
+    error = function(e) NULL
+  )
+  .ss <- which(tolower(names(.ev)) == "ss")[1]
+  if (!is.na(.ss)) {
+    .evid <- .rxEvCol(.ev, "evid", 1L)
+    .amt <- .rxEvCol(.ev, "amt", 0)
+    .ev[[.ss]][.evid %in% c(2, 3) | (.evid %in% 0 & .amt %in% c(0, NA))] <- 0
+  }
+  .ev
+}
+
 # Stops a solve whose event table has no rows, with the error the event
 # translation gives, before the memory estimate (the max() of no subjects) and
 # the nesting expansion (a model with no levels for an occasion) read it.
@@ -4638,12 +4663,12 @@ rxSolve.default <- function(
   }
   # The ss solve of a delay() model records the steady-state history that
   # delay() reads after the dose; no adjoint driver carries its sensitivity
-  # (#2386).  An event table given as params is swapped into events later.
+  # (#2386).
   if (
     .ctl$method >= 200L &&
       isTRUE(.mvSolve$flags[["hasDelay"]] == 1L) &&
       any(.mvSolve$lhs == "rx__adjFX_0_0__") &&
-      .rxEventsHaveSs(if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events)
+      .rxEventsHaveSs(.rxAdjSsEvents(params, events))
   ) {
     stop(
       "adjoint sensitivities do not yet support a steady-state (ss) dose ",
@@ -4666,8 +4691,9 @@ rxSolve.default <- function(
     .ctl$method >= 200L &&
       (any(.mvSolve$lhs == "rx__adjFX_0_0__") || any(startsWith(.mvSolve$lhs, "rx__adjVjp_")))
   ) {
-    .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
-    if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
+    .evDf <- .rxAdjSsEvents(params, events)
+    .ssv <- .rxEvCol(.evDf, "ss")
+    if (!is.null(.ssv) && any(.ssv != 0, na.rm = TRUE)) {
       # The ss IC term is the derivative of the converged steady state, not of
       # the state after exactly minSS = maxSS doses.
       if (.ctl$minSS == .ctl$maxSS) {
@@ -4683,17 +4709,16 @@ rxSolve.default <- function(
       # The engines of the discrete adjoint reverse one interval of any regimen, an ss = 3 dose (ss = 1 from the current
       # state) and a constant infusion included; ss = 2 needs an interval.  The abs / cvodesadj drivers have no
       # steady-state term
-      .evDf$ss[which(.evDf$ss == 3)] <- 1
-      .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
-      .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
-      .supported <- !(.ctl$method %in% c(208L, 221L)) & (.evDf$ss == 1 | (.evDf$ss == 2 & (.r == 0 | .iiv > 0)))
-      .idCol <- which(tolower(names(.evDf)) == "id")[1]
-      .ssId <- if (is.na(.idCol)) rep(1L, nrow(.evDf)) else .evDf[[.idCol]]
+      .ssv[which(.ssv == 3)] <- 1
+      .r <- .rxEvCol(.evDf, "rate", 0)
+      .iiv <- .rxEvCol(.evDf, "ii", 0)
+      .supported <- !(.ctl$method %in% c(208L, 221L)) & (.ssv == 1 | (.ssv == 2 & (.r == 0 | .iiv > 0)))
+      .ssId <- .rxEvCol(.evDf, "id", 1L)
       # a subject with every record at one time takes no step, so the backward
       # fill never reaches the steady state of its ss dose
-      .oneTime <- tapply(.evDf$time, .ssId, function(x) length(unique(x)) == 1L)
-      .ssOneTime <- any(.evDf$ss != 0 & .oneTime[as.character(.ssId)], na.rm = TRUE)
-      .badSs <- .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
+      .oneTime <- tapply(.rxEvCol(.evDf, "time", 0), .ssId, function(x) length(unique(x)) == 1L)
+      .ssOneTime <- any(.ssv != 0 & .oneTime[as.character(.ssId)], na.rm = TRUE)
+      .badSs <- .ssOneTime || any(.ssv != 0 & !.supported, na.rm = TRUE)
       if (.badSs) {
         stop(
           "adjoint sensitivities do not yet support this steady-state (ss) ",

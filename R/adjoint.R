@@ -75,6 +75,12 @@ rxSolveAdjoint <- function(
   if (is.function(object)) rxode2::as.rxUi(object) else object
 }
 
+## The event table as an rxEt: a data.frame (any column case) is converted, so
+## the event reads and the dense forward grid (`et(times)`) see its doses.
+.rxAdjointEvents <- function(events) {
+  if (.isRxEt(events)) events else rxode2::as.et(events)
+}
+
 ## Dose compartment of each event row as a state name, defaulting a missing,
 ## NA or "(default)" cmt to the first state and mapping a cmt number to its state.
 .rxAdjointEvCmt <- function(ev, state) {
@@ -162,8 +168,9 @@ rxSolveAdjoint <- function(
     vapply(calcSens, function(p) .nm(k, p), character(1))
   }))
 
-  ## dense forward checkpoint trajectory
+  ## dense forward checkpoint trajectory; et() of a data.frame drops the times
   .denseT <- sort(unique(c(seq(0, max(outTimes), by = denseBy), outTimes)))
+  events <- .rxAdjointEvents(events)
   .fev <- events |> rxode2::et(.denseT)
   .fwd <- as.data.frame(rxode2::rxSolve(
     rxode2::rxode2(.mText),
@@ -249,9 +256,11 @@ rxSolveAdjoint <- function(
   adjStates <- intersect(.st, adjStates)
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
 
+  events <- .rxAdjointEvents(events)
   ## event detection (identical to .rxAdjointGradBuild)
-  .ev <- as.data.frame(events)
+  .ev <- as.data.frame(events, all = TRUE)
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
+  .rxAdjRefuseClassic(.ev, .model, rxode2::rxModelVars(object)$state, calcSens)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
   .rateCol[is.na(.rateCol)] <- 0
@@ -644,16 +653,21 @@ rxSolveAdjoint <- function(
 ) {
   .build <- .rxAdjointGradBuild(object, calcSens, pred, events, errModel)
   .evalFn <- if (useC) .rxAdjointGradEvalC else .rxAdjointGradEval
-  .covCols <- setdiff(names(data), c("id", "time", "dv"))
-  .ids <- unique(data$id)
+  ## id, time and dv in any column case; every other column is a covariate
+  .covCols <- names(data)[!(tolower(names(data)) %in% c("id", "time", "dv"))]
+  .idv <- .rxEvCol(data, "id", 1L) # no id column is one subject
+  .tv <- .rxEvCol(data, "time")
+  .dvv <- .rxEvCol(data, "dv")
+  .ids <- unique(.idv)
   .g <- stats::setNames(numeric(length(calcSens)), .rxSensNameSE(calcSens))
   for (.id in .ids) {
-    .d <- data[data$id == .id, , drop = FALSE]
+    .w <- .idv == .id
+    .d <- data[.w, , drop = FALSE]
     .p <- params
     for (.cc in .covCols) {
       .p[[.cc]] <- .d[[.cc]][1]
     } # per-subject covariates
-    .g <- .g + .evalFn(.build, .p, .d$time, .d$dv, denseBy = denseBy, atol = atol, rtol = rtol)
+    .g <- .g + .evalFn(.build, .p, .tv[.w], .dvv[.w], denseBy = denseBy, atol = atol, rtol = rtol)
   }
   .g
 }
@@ -709,9 +723,11 @@ rxSolveAdjoint <- function(
   })
   names(.dhdp) <- calcSens
 
+  events <- .rxAdjointEvents(events)
   ## event detection (needed before the backward model is built)
-  .ev <- as.data.frame(events)
+  .ev <- as.data.frame(events, all = TRUE)
   .ev$cmt <- .rxAdjointEvCmt(.ev, rxode2::rxModelVars(object)$state)
+  .rxAdjRefuseClassic(.ev, .model, rxode2::rxModelVars(object)$state, calcSens)
   .dr <- which(!is.na(.ev$evid) & .ev$evid == 1L & !is.na(.ev$amt) & .ev$amt != 0)
   .rateCol <- if ("rate" %in% names(.ev)) .ev$rate[.dr] else rep(0, length(.dr))
   .rateCol[is.na(.rateCol)] <- 0
@@ -984,9 +1000,57 @@ rxSolveAdjoint <- function(
 
 ## Stop for events a continuous-adjoint path cannot transpose
 .rxAdjRefuseEvents <- function(events, evids, msg) {
-  .ev <- as.data.frame(events)
-  if (!is.null(.ev$evid) && any(.ev$evid %in% evids, na.rm = TRUE)) {
+  .evid <- .rxEvCol(as.data.frame(events), "evid")
+  if (any(.evid %in% evids, na.rm = TRUE)) {
     stop(msg, call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+## Stop for classic (evid >= 100) records the builders would leave a term out
+## for: they read evid = 1 doses and evid = 5/6 replace/multiply records only
+.rxAdjRefuseClassic <- function(ev, model, state, calcSens) {
+  .e <- ev$evid[!is.na(ev$evid) & ev$evid >= 100]
+  if (length(.e) == 0L) {
+    return(invisible(NULL))
+  }
+  # as getWh() reads them: state number and infusion/special flag
+  .cmt <- state[(.e %/% 100000) * 100 + (.e %% 10000) %/% 100]
+  .whI <- (.e %/% 10000) %% 10
+  if (any(.whI %in% c(4, 5))) {
+    stop(
+      "the continuous adjoint does not support classic replace/multiply records; ",
+      "use evid = 5/6 records or rxSolveAdjointRk4()",
+      call. = FALSE
+    )
+  }
+  # f() and alag() act on every dose, rate() and dur() on a modeled start only.
+  # A plain dose (flag 01) without an amount has no term; a turn-off (30) or a
+  # constant infusion (40) has one
+  .w <- !(ev$amt[!is.na(ev$evid) & ev$evid >= 100] %in% c(0, NA) & .e %% 100 == 1)
+  .cmt <- .cmt[.w]
+  .whI <- .whI[.w]
+  .nm <- unique(c(
+    paste0("rx_f_", .cmt, "_"),
+    paste0("rx_lag_", .cmt, "_"),
+    paste0("rx_rate_", .cmt[.whI == 9], "_"),
+    paste0("rx_dur_", .cmt[.whI == 8], "_")
+  ))
+  for (.n in .nm) {
+    .mSE <- get0(.n, envir = model, inherits = FALSE)
+    if (!inherits(.mSE, "Basic")) {
+      next
+    }
+    for (.p in calcSens) {
+      .d <- symengine::D(.mSE, .rxSEres(.p))
+      if (rxode2::rxFromSE(.d) != "0") {
+        stop(
+          "the continuous adjoint does not support classic event records (evid >= 100) when their f(), alag(), ",
+          "rate() or dur() depends on a sensitivity parameter; use evid = 1 records or rxSolveAdjointRk4()",
+          call. = FALSE
+        )
+      }
+    }
   }
   invisible(NULL)
 }
