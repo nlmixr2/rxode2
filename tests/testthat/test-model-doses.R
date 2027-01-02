@@ -40,6 +40,8 @@ rxTest({
       "if (t > 5 & t < 6) bolus(center, center)",
       "if (t > 5 & t < 6) replace(30, center)",
       "if (t > 5 & t < 6) reset()",
+      "if (t > 5 & t < 6) evid_(t, 1, 0, -center)",
+      "if (t > 5 & t < 6) evid_(t, 1, 0, \"-center\")",
       "splitBolus(depot, depot, center)\n if (t > 5 & t < 6) bolus(20, depot)"
     )) {
       .ui <- .mk(.dose)

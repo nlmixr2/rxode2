@@ -381,7 +381,7 @@ rxTest({
     expect_equal(rxFromSE("rxMod(a,b)"), "(a%%b)")
     expect_equal(rxToSE("a%%b"), "rxMod(a,b)")
     expect_equal(rxFromSE("Derivative(rxMod(a,b), a)"), "1")
-    expect_equal(rxFromSE("Derivative(rxMod(a,b), b)"), "0")
+    expect_equal(rxFromSE("Derivative(rxMod(a,b), b)"), "(-trunc((a)/(b)))")
   })
 
   test_that("ifelse() has an exact derivative (#2002)", {
@@ -425,80 +425,27 @@ rxTest({
     expect_equal(rxToSE("(a||b)"), "(rxOr(a,b))")
     expect_equal(rxToSE("!(a||b)"), "rxNot((rxOr(a,b)))")
 
-    expect_equal(
-      rxFromSE("Derivative(rxEq(a,b), a)"),
-      "(-20*tanh(10*(a-b))+20*tanh(10*(a-b))^3)"
-    )
-    expect_equal(
-      rxFromSE("Derivative(rxEq(a,b), b)"),
-      "(20*tanh(10*(a-b))-20*tanh(10*(a-b))^3)"
-    )
-
-    ## Inequality derivatives are the nascent-delta bump +/-(k/2)*sech^2(k*(a-b))
-    ## centered on the boundary a==b (no atanh(2*tol-1) shift); see R/d.R.
-    expect_equal(
-      rxFromSE("Derivative(rxGeq(a,b), a)"),
-      "(5-5*tanh(10*(a-b))^2)"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxGeq(a,b), b)"),
-      "(-5+5*tanh(10*(a-b))^2)"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxLeq(a,b), a)"),
-      "(-5+5*tanh(10*(a-b))^2)"
-    )
-    expect_equal(
-      rxFromSE("Derivative(rxLeq(a,b), b)"),
-      "(5-5*tanh(10*(a-b))^2)"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxLt(a,b), a)"),
-      "(-5+5*tanh(10*(a-b))^2)"
-    )
-    expect_equal(
-      rxFromSE("Derivative(rxLt(a,b), b)"),
-      "(5-5*tanh(10*(a-b))^2)"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxGt(a,b), a)"),
-      "(5-5*tanh(10*(a-b))^2)"
-    )
-    expect_equal(
-      rxFromSE("Derivative(rxGt(a,b), b)"),
-      "(-5+5*tanh(10*(a-b))^2)"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxOr(a,b), a)"),
-      "(1-(b))"
-    )
-    expect_equal(
-      rxFromSE("Derivative(rxOr(a,b), b)"),
-      "(1-(a))"
-    )
-
-    expect_equal(
-      rxFromSE("Derivative(rxNot(a), a)"),
-      "(-1)"
-    )
+    # locally constant: every derivative is 0
+    for (.f in c("rxEq", "rxNeq", "rxGeq", "rxLeq", "rxLt", "rxGt", "rxAnd", "rxOr")) {
+      for (.v in c("a", "b")) {
+        .d <- paste0("Derivative(", .f, "(a,b), ", .v, ")")
+        expect_equal(rxFromSE(.d), "0", info = .d)
+      }
+    }
+    expect_equal(rxFromSE("Derivative(rxNot(a), a)"), "0")
   })
 
-  test_that("abs/min/max derivatives use the centered relational bump", {
-    ## Composite operators expand through rxGt/rxLt, so their derivatives must
-    ## carry the centered bump.  (`get` is masked in a symengine env; capture
+  test_that("abs/min/max derivatives have no term at the switch", {
+    ## Composite operators expand through rxGt/rxLt, whose
+    ## derivatives are 0.  (`get` is masked in a symengine env; capture
     ## the Basic from assign()'s return value -- see CLAUDE.md.)
     .s <- rxS("rx_pred_ = max(a, b)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
-    expect_equal(rxFromSE(.d), "(a-b)*(5-5*tanh(10*(a-b))^2)+(a>b)")
+    expect_equal(rxFromSE(.d), "(a-b>0)")
 
     .s <- rxS("rx_pred_ = min(a, b)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
-    expect_equal(rxFromSE(.d), "(a-b)*(-5+5*tanh(10*(a-b))^2)+(a<b)")
+    expect_equal(rxFromSE(.d), "(a-b<0)")
 
     .s <- rxS("rx_pred_ = abs(a)")
     .d <- eval(parse(text = "assign(\".d\", with(.s, D(rx_pred_, a)), envir = .s)"))
@@ -717,14 +664,20 @@ rxTest({
     expect_equal(rxToSE("max(a)"), "(a)")
     expect_equal(rxToSE("max(a,0)"), "((a)*rxGt(a,0))")
     expect_equal(rxToSE("max(0,a)"), "((a)*rxGt(a,0))")
-    expect_equal(rxToSE("max(a,b)"), "(((a)-(b))*rxGt(a,b)+(b))")
-    expect_equal(rxToSE("max(a,b,c)"), "((((((a)-(b))*rxGt(a,b)+(b)))-(c))*rxGt((((a)-(b))*rxGt(a,b)+(b)),c)+(c))")
+    expect_equal(rxToSE("max(a,b)"), "(((a)-(b))*rxGt((a)-(b),0)+(b))")
+    expect_equal(
+      rxToSE("max(a,b,c)"),
+      "((((((a)-(b))*rxGt((a)-(b),0)+(b)))-(c))*rxGt(((((a)-(b))*rxGt((a)-(b),0)+(b)))-(c),0)+(c))"
+    )
     expect_equal(rxToSE("max()"), "")
     expect_equal(rxToSE("min(a)"), "(a)")
     expect_equal(rxToSE("min(a,0)"), "((a)*rxLt(a,0))")
     expect_equal(rxToSE("min(0,a)"), "((a)*rxLt(a,0))")
-    expect_equal(rxToSE("min(a,b)"), "(((a)-(b))*rxLt(a,b)+(b))")
-    expect_equal(rxToSE("min(a,b,c)"), "((((((a)-(b))*rxLt(a,b)+(b)))-(c))*rxLt((((a)-(b))*rxLt(a,b)+(b)),c)+(c))")
+    expect_equal(rxToSE("min(a,b)"), "(((a)-(b))*rxLt((a)-(b),0)+(b))")
+    expect_equal(
+      rxToSE("min(a,b,c)"),
+      "((((((a)-(b))*rxLt((a)-(b),0)+(b)))-(c))*rxLt(((((a)-(b))*rxLt((a)-(b),0)+(b)))-(c),0)+(c))"
+    )
     expect_equal(rxToSE("min()"), "")
   })
 
