@@ -185,15 +185,18 @@ static inline int handleCmtProperty(nodeInfo ni, char *name, int i, D_ParseNode 
     if (!cmtNameOk(v)) return 1;
     int hasLhs=isCmtLhsStatement(ni, name, v);
     int from = (isCmt || nodeHas(indLin_prop)) ? fromCMT : fromCMTprop;
+    int didxn = tb.didxn;
     if (new_de(v, from)){
       add_de(ni, name, v, hasLhs, from);
       aProp(tb.de.n);
-      handleCmtPropertyCmtOrder(ni, name, v);
     } else {
       new_or_ith(v);
       aProp(tb.ix);
       /* printf("de[%d]->%s[%d]\n",tb.id,v,tb.ix); */
     }
+    // a cmt() that numbers the compartment stays in the normalized model, also
+    // when splitBolus(), f() etc named it before
+    if (tb.didxn != didxn) handleCmtPropertyCmtOrder(ni, name, v);
     int tmp = handleCmtPropertyFbio(ni, name, v) ||
       handleCmtPropertyAlag(ni, name, v) ||
       handleCmtPropertyDur(ni, name, v) ||

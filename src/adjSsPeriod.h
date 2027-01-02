@@ -32,10 +32,10 @@ struct rxAdjSsPeriod {
   void mul(int k, double z, double *to) const {
     for (int i = 0; i < n; ++i) to[i] += z * M[(size_t)k * n + i];
   }
-  // to[0 .. m - 1] += w times the sums lo .. lo + m - 1 of every row (w[k] != 0 only where the row is made)
-  void sums(const double *w, int lo, int m, double *to) const {
-    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < m; ++p)
-      to[p] += w[k] * B[(size_t)k * nMu + lo + p];
+  // to += w times the sums of every row (w[k] != 0 only where the row is made)
+  void sums(const double *w, double *to) const {
+    for (int k = 0; k < n; ++k) if (w[k] != 0.0) for (int p = 0; p < nMu; ++p)
+      to[p] += w[k] * B[(size_t)k * nMu + p];
   }
   // the series w = sum_j (M^T)^j nu, its sums w B into mu; settled(nu) after each period: 1 the costate is gone, -1 it
   // stays or decays too slowly, 0 neither yet.  The last answer is returned (0: not within maxPer periods)
@@ -54,7 +54,7 @@ struct rxAdjSsPeriod {
       nu.swap(next);
       st = settled(nu);
     }
-    sums(w.data(), 0, nMu, mu.data());
+    sums(w.data(), mu.data());
     return st;
   }
 };
