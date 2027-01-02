@@ -2243,6 +2243,9 @@
   second time (#2551).
 
 ### Event tables
+- `ss = 3` and `ss = 1` records of one time keep their data (or `evid_()` push)
+  order, so the later one gives the steady state.  ODE compartments used to
+  solve the `ss = 1` dose last whatever the order (#3095).
 
 - `etTrans()` accepts its own output for a model with `mtime()`.  It adds a record per model time (`EVID` 10-99 with a
   missing `AMT`), and a plain data frame of its output was then refused with "'amt' value NA for dose event".  These
