@@ -108,3 +108,27 @@
   }
   NULL
 }
+
+#' Find a user function for the symengine translation
+#'
+#' Searched in the order the parser uses (`.getUdfInfo()`): the model's own
+#' functions, the caller, the current user function environment and last the
+#' weak scopes.
+#'
+#' @param fun function name
+#' @param parent environment the translation was called from, or NULL
+#' @return function or NULL
+#' @noRd
+#' @author Matthew L. Fidler
+.udfModelGet <- function(fun, parent = NULL) {
+  .envs <- list(.udfModelEnvFor(fun), parent, .udfEnv$envir, .udfModelEnvFor(fun, weak = TRUE))
+  for (.e in .envs) {
+    if (is.environment(.e)) {
+      .f <- get0(fun, envir = .e, mode = "function")
+      if (is.function(.f)) {
+        return(.f)
+      }
+    }
+  }
+  NULL
+}
