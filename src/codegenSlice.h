@@ -50,6 +50,8 @@ static cslModel _csl;
 // Lines the function being generated keeps; NULL keeps everything
 static int *_cslKeep = NULL;
 static int _cslLevel = 0;
+// cslWeightsSetup(): the dose functions run the dose weights of linCmtB()
+static int _cslWeights = 0;
 // The keep set of the function last sliced, reused by the prologue, the
 // subject-level fetch and the model loop of the same function
 static int _cslKeepFor = -1;
@@ -462,6 +464,52 @@ static inline int cslEmittedSpecial(int show_ode, int t) {
   return -1;
 }
 
+// past the n-th top-level comma of the call whose arguments start at q; NULL
+// when the call closes first
+static const char *linCmtSkipArgs(const char *q, int n) {
+  int depth = 1, arg = 0;
+  while (*q && depth > 0 && arg < n) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (*q == ',' && depth == 1) arg++;
+    q++;
+  }
+  return arg < n ? NULL : q;
+}
+
+// The linCmtB() calls of line i that give rxode2lincmt a derivative of a dose parameter along a direction, which1 = -37
+// and which2 < 0: 0 none, 1 with other linCmtA() or linCmtB() calls, 2 these alone
+static inline int cslWeightCalls(int i) {
+  const char *s = sbPmDt.line[i];
+  int some = 0, other = strstr(s, "linCmtA(") != NULL;
+  for (const char *a = strstr(s, "linCmtB("); a != NULL; a = strstr(a + 8, "linCmtB(")) {
+    const char *q = linCmtSkipArgs(a + 8, 6);
+    char *e = NULL;
+    if (q != NULL && strtol(q, &e, 10) == -37 && *e == ',' && strtol(e + 1, NULL, 10) < 0) some = 1;
+    else other = 1;
+  }
+  return some ? 2 - other : 0;
+}
+
+// Can the dose functions run every such call of the model?  They solve nothing, so not one beside a call that does:
+// then they run none, since rxode2lincmt takes what it is given there as all there is
+static inline void cslWeightsSetup(void) {
+  _cslWeights = 0;
+  if (sbPmDt.n != sbPm.n) return;
+  for (int i = 0; i < sbPm.n; ++i) {
+    const int w = cslWeightCalls(i);
+    if (w == 0) continue;
+    _cslWeights = w == 2 && sbPm.lType[i] == TLIN;
+    if (!_cslWeights) return;
+  }
+}
+
+// Does the dose function show_ode run line i for these derivatives?  They then are of the covariates the parameter
+// itself is read with, which can be others on the row where the dose acts (rxode2lincmt#86)
+static inline int cslDoseWeight(int show_ode, int i) {
+  return _cslWeights && cslIsDose(show_ode) && show_ode != ode_past && cslWeightCalls(i) == 2;
+}
+
 // Would codegen() emit line i into function show_ode?  Mirrors the switch in
 // codegen(); erring towards 1 only keeps more lines.
 static inline int cslEmitted(int show_ode, int i) {
@@ -472,7 +520,7 @@ static inline int cslEmitted(int show_ode, int i) {
   if (sp >= 0) return sp;
   int me = cslIsMe(show_ode);
   switch (t) {
-  case TLIN: return (tb.isMexp || !me) && !cslIsDose(show_ode);
+  case TLIN: return (tb.isMexp || !me) && (!cslIsDose(show_ode) || cslDoseWeight(show_ode, i));
   case TMTIME: return !me;
   case TASSIGN: return cslEmittedAssign(show_ode, i);
   case TINI: return cslEmittedIni(show_ode, i);
@@ -689,6 +737,7 @@ static inline void cslReset(void) {
   _cslKeepSaved = NULL;
   _cgUse = NULL;
   _cslLevel = 0;
+  _cslWeights = 0;
   _csl.ok = 0;
   _cslImpure.cap = 0;
   _cslImpure.n = 0;
@@ -730,6 +779,7 @@ static inline void cslSetup(void) {
   // built at every level: it also gives each function the variables it names
   cslBuild();
   if (_csl.ok && level >= 1) _cslLevel = level;
+  cslWeightsSetup();
 }
 
 // Does a line of generated C read the dose history: tad(), tafd(), tlast(),

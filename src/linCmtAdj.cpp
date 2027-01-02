@@ -50,6 +50,21 @@ static bool rxLcSkipped(rx_solving_options_ind *ind, int raw, double *f) {
   return !isStop && isIgnoredDoseRecord(ind, raw);
 }
 
+// f() of dosing record raw (kind whI, compartment cmt) as the solve read it, which handles it at time t with the
+// states yp.  The length of an infusion of a fixed rate, and the rate and length of a modeled one, have the f() of the
+// data record, whatever covariates a lag moves the infusion to (getAmtAtRecord()); every other dose reads it where it
+// lands, as does one of a modeled duration of 0, which is given as a bolus
+static double rxLcF(rx_solving_options_ind *ind, int raw, int whI, int cmt, double t, double *yp) {
+  const bool modeled = (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) && raw >= 0 &&
+    raw + 1 < ind->n_all_times && getDose(ind, raw + 1) != 0.0;
+  rxReadAt at(ind);
+  ind->ssTime = NA_REAL;  // asked during a linCmt() interval, whose covariates are those of its middle
+  if (whI != EVIDF_INF_RATE && !modeled) return getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp);
+  ind->idx = getDoseRecordIdx(ind, raw);
+  at.dose(raw);
+  return getAmtNoFlag(ind, ind->id, cmt, 1.0, getAllTimes(ind, raw), yp);
+}
+
 extern "C" {
 void rxode2LinCmtAdjArm(rxLcAdjCb_t fn, void *ctx) {
   adjFn = NULL;  // stays off when the entry is missing (R_GetCCallable() raises the error)
@@ -65,6 +80,20 @@ void rxode2LinCmtAdjArmThread(rxLcAdjCb_t fn, void *ctx) {
   myFn = fn;
 }
 
+// which record's rate() or dur() a running modeled infusion has after the record at sorted position i, and whether the
+// stop of a fixed rate is timed by its start (rxode2LinCmtAdj.h)
+int rxode2LinCmtReread(rx_solving_options_ind *ind, int i, int on) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  int dataRec = 0, cmt = -1, wh, wh100, whI, wh0;
+  getWh(getEvid(ind, on), &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI == EVIDF_INF_RATE) {
+    return (rx->needSort & needSortF) && isFixedRateRereadStart(rx, wh0) ? getSortedPosition(ind, on) : -1;
+  }
+  if (modeledRereadStart(rx, ind, i, &dataRec) == NULL || (!dataRec && ind->ix[i] != on) ||
+      !modeledRereadKind(rx, modeledInfusionKind(ind, on, &cmt))) return -1;
+  return rx->nonmem ? rereadNextRecord(ind, i) : i;
+}
+
 // what the solve did with the dosing record at sorted position at (rxode2LinCmtAdj.h)
 int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
@@ -72,14 +101,14 @@ int rxode2LinCmtDoseRec(rx_solving_options_ind *ind, int at, double *f) {
   const int raw = ind->ix[at], keep = ind->wh0;
   *f = NA_REAL;
   if (!armed()) {
-    // no tape was recorded (the forward sensitivities of rxode2lincmt ask here): f() as handle_evid() reads it, at
-    // the record's time and position in the solve
+    // no tape was recorded (the forward sensitivities of rxode2lincmt ask here): f() as the solve reads it, at the
+    // record's position in the solve
     const int idx = ind->idx;
-    int cmt0, x1, x2, x3, x4;
-    getWh(getEvid(ind, raw), &x1, &cmt0, &x2, &x3, &x4);
+    int cmt0, x1, x2, whI0, x4;
+    getWh(getEvid(ind, raw), &x1, &cmt0, &x2, &whI0, &x4);
     const double t = raw < 0 ? getAllTimes(ind, raw) : ind->timeThread[raw];
     ind->idx = at;
-    *f = getAmtNoFlag(ind, ind->id, cmt0, 1.0, t, getSolve(at));
+    *f = rxLcF(ind, raw, whI0, cmt0, t, getSolve(at));
     ind->idx = idx;
   }
   if (rxLcSkipped(ind, raw, f)) return -2;
@@ -124,7 +153,7 @@ void rxLcAdjAfter(rx_solving_options_ind *ind, double t, double *yp) {
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
   if (!rxLcHasF(ind, raw, whI)) return;
   const bool hasF = (ind->op ? ind->op : &op_global)->linCmtOriginMask != 0;
-  recs.back().f = hasF ? getAmtNoFlag(ind, ind->id, cmt, 1.0, t, yp) : 1.0;
+  recs.back().f = hasF ? rxLcF(ind, raw, whI, cmt, t, yp) : 1.0;
 }
 
 void rxLcAdjEnd(struct rx_solving_options_ind_s *ind, int id) {
