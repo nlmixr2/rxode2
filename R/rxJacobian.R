@@ -1026,6 +1026,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .d
 }
 
+# A dose-time slot name as the parser reads it (rxIsTlSlot() in src/tran.h):
+# rx__tls_<n>__ with no leading zero; use with perl = TRUE.
+.rxTlSlotRe <- "(?<![A-Za-z0-9_.])rx__tls_(0|[1-9][0-9]*)__(?![A-Za-z0-9_.])"
+
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
 # q (calcSens2 index, `np2` of them) the second-order one; with `s3` (a 0-based
 # third-order slot of `n3`) the third-order one.

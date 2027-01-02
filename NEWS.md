@@ -2498,6 +2498,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The parser now refuses the internal dose-time sensitivity name
+  `rx__tls_<n>__` outside an ODE sensitivity model (one with a
+  `d/dt(rx__sens_*)` state) and in any `matExp()` model, where it read slots
+  that were never set up; `indLin()` (and `method = "indLin"`) of a built
+  sensitivity model that reads them now stops with a clear message (#2623).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
