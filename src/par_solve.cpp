@@ -54,6 +54,7 @@ extern "C" {
 #include "rxode2_df.h"
 }
 #include "par_solve.h"
+#include "rprintf.h"
 #include "ode_nonautonomous.h"
 #include "tte.h"
 #include "cross.h"
@@ -8849,7 +8850,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y);
-extern "C" int  lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout);
+extern "C" int  lsAdjProbeTo(struct lsoda_context_t *ctx, double *y, double *t, double tout, int again);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -8894,35 +8895,42 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   return (tc > xout) ? tc : xout;
 }
 
+// The message of a failed lsoda() that is not reported
+static inline void rxLsodaClearError(struct lsoda_context_t *ctx) {
+  free(ctx->error);
+  ctx->error = NULL;
+}
+
 // lsoda() toward tout, stepping no further than tcrit (the next event), so
 // the solver stops at it and a delay() history never runs past one.  For a
 // delay() model, if a step fails on the history from before a delay
-// breakpoint (a kink in the solution), restart there once.
+// breakpoint (a kink in the solution), restart there once.  again: started anew
+// after a failed step (rxLsodaStop::solveFrom()), not at an event
 static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double tout, double tcrit, rx_solving_options_ind *ind,
-                              double hini, bool &jumped) {
+                              double hini, bool &jumped, bool again) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
-  // Restarted at a covariate jump: the step lsoda picks from the tolerances is
-  // too large there and the errors add up over many jumps.  It starts with a
-  // small part of its last step instead: of the one before it was cut to end at
-  // the jump, as a step cut short says nothing about the error.  Any other start
-  // takes the requested hini (0: lsoda picks)
+  if (ctx->state == 1) rxLsodaClearError(ctx);
+  // After a covariate jump lsoda picks its first step, but no more than a small
+  // part of the last one before it was cut to end there: the errors of its own
+  // pick add up over many jumps.  Any other start takes hini (0: lsoda picks)
   ctx->opt->h0 = hini;
   const double last = max2(fabs(ctx->common->hu), ctx->common->hfree);
   if (jumped && ctx->state == 1 && last > 0.0) {
-    ctx->opt->h0 = copysign(min2(0.03 * last, 0.5 * fabs(tout - *t)), tout - *t);
+    ctx->opt->h0 = 0.0;
+    ctx->opt->h0max = min2(0.03 * last, 0.5 * fabs(tout - *t));
   }
   if (ctx->state == 1) ctx->common->hfree = 0.0;
   jumped = false;
-  if (ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout)) return;
-  lsoda(ctx, yp, t, tout);
-  if (!ind->delayHistOn) return;
+  const bool probed = ctx->common->adjInit != NULL && lsAdjProbeTo(ctx, yp, t, tout, again);
+  if (!probed) lsoda(ctx, yp, t, tout);
+  // a steady-state or tte() solve calls lsoda() with these options too
+  ctx->opt->h0 = hini;
+  ctx->opt->h0max = 0.0;
+  if (probed || !ind->delayHistOn) return;
   if ((ctx->state == -4 || ctx->state == -5) && *t < tout) {
-    if (ctx->error) {
-      free(ctx->error);
-      ctx->error = NULL;
-    }
+    rxLsodaClearError(ctx);
     ctx->state = 1;
     lsoda(ctx, yp, t, tout);
   }
@@ -8940,8 +8948,10 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
 // steps at every record) it stops at every record.
 struct rxLsodaStop {
   int rec = -1, n = -1, pushed = -1;
+  bool odepack = false; // the Fortran DLSODA or DLSODE, which print their failures
   rxCovSteps cov;
   mutable bool jumped = false; // a covariate jump restarted the solver
+  mutable bool again = false;  // the solver starts anew after a failed step
 
   void restart(int *state) const {
     if (*state != 1) jumped = true;
@@ -8957,6 +8967,30 @@ struct rxLsodaStop {
       ++j;
     }
     return j;
+  }
+
+  // Whether a solve from the stop at `from` ended at t without leaving it.  The
+  // solver cuts its last step to a stop about 4 eps of that step short, and a
+  // failure reports that time; 100 eps of the solve so far is well above it
+  bool stuck(double from, double t) const {
+    return fabs(t - from) <= 100.0 * DBL_EPSILON * (fabs(from) + fabs(from - cov.times.front()));
+  }
+
+  // solve(to, stop) from the stop at xp.  Where the model also switches on time
+  // there, the history has nothing of the switch and the first step can fail at
+  // every size tried: it starts anew
+  template <class Solve>
+  void solveFrom(const double &xp, double to, double stop, int *state, Solve &solve) const {
+    const double from = xp;
+    const bool kept = *state != 1;
+    if (odepack && kept) rxOdepackHold();
+    solve(to, stop);
+    again = kept && (*state == -4 || *state == -5) && stuck(from, xp);
+    if (odepack) rxOdepackRelease(!again);
+    if (!again) return;
+    *state = 1;
+    solve(to, stop);
+    again = false;
   }
 
   // Calls solve(to, tcrit) from xp to xout.  Such a solver reads the right-hand
@@ -8981,7 +9015,7 @@ struct rxLsodaStop {
       if (rx->op->stiff < 200) {
         rxCovStretch(xp, stop, 0.5 * (xp + (next == times.end() ? stop : min2(*next, stop))));
       }
-      solve(to, stop);
+      solveFrom(xp, to, stop, state, solve);
       if (!before || *state < 0) break;
       // a kink (linear, spline) only has to be stepped to; a jump restarts
       if (cov.how[j] == 2) restart(state);
@@ -9454,7 +9488,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             lsStop.go(rx, ind, xp, ind->extraDoseNewXout, ind->extraDoseNewXout, &(ctx->state),
-                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped); });
+                      [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped, lsStop.again); });
             copyLinCmt(neq, ind, op, yp);
             postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
             if (*rc < 0) localBadSolve = 1;
@@ -9481,7 +9515,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           const double _stop = lsStop.at(ind, i, xp, xout, &(ctx->state));
           lsStop.go(rx, ind, xp, xout, ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) : _stop,
                     &(ctx->state),
-                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped); });
+                    [&](double to, double tc) { rxLsodaTo(ctx, yp, &xp, to, tc, ind, op->H0, lsStop.jumped, lsStop.again); });
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;
@@ -9544,10 +9578,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
-    if (ctx->error) {
-      free(ctx->error);
-      ctx->error = NULL;
-    }
+    rxLsodaClearError(ctx);
   } else {
     lsoda_free(ctx);
     free(ctx);
@@ -9939,6 +9970,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
                            t_dydt_lsoda_dum dydt_lsoda,
                            t_update_inis u_inis,
                            t_jdum_lsoda jdum){
+  rxOdepackRelease(0);  // an R error in d/dt() leaves go() with messages held
   double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;
@@ -9983,6 +10015,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // the subject's own tolerances (a failed solve may have loosened them)
   double rtolInd = rxIndTol(ind, op->RTOL), atolInd = rxIndTol(ind, op->ATOL);
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
+  lsStop.odepack = true;
   ind->solvedIdx = 0;
   for(i=0; i < ind->n_all_times; i++) {
     ind->idx=i;
@@ -10170,6 +10203,7 @@ extern "C" void par_lsoda(rx_solve *rx) {
 static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
                        int *neq, double *rwork, int lrw, int *iwork, int liw,
                        int mf) {
+  rxOdepackRelease(0);  // an R error in d/dt() leaves go() with messages held
   double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;
@@ -10206,6 +10240,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
   // the subject's own tolerances (a failed solve may have loosened them)
   double rtolInd = rxIndTol(ind, op->RTOL), atolInd = rxIndTol(ind, op->ATOL);
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
+  lsStop.odepack = true;
   ind->solvedIdx = 0;
   for (int i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
@@ -11005,6 +11040,7 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
                               int *neq, double xp) {
   if (op->stiff2 > 0) return NULL;
   if (rxFortranMethod(op)) {
+    rxOdepackRelease(0);  // an R error in d/dt() leaves rxLsodaStop::go() with messages held
     rwork_pool_t &p = __rworkPool[0];
     std::fill(p.rworkp, p.rworkp + p.rworki, 0.0);
     std::fill(p.iworkp, p.iworkp + p.iworki, 0);

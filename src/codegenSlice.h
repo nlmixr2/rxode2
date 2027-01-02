@@ -34,6 +34,7 @@ typedef struct cslModel {
   int *rd;
   int *slice;    // 1 when line i may be dropped (pure, understood)
   int *impure;   // 1 when line i calls something impure
+  int *draw;     // 1 when line i is only pinned by its random draws
   int *indField; // 1 when line i assigns a field of the individual
   int *out;      // 1 when line i assigns a d/dt() value, 2 a Jacobian element
   int *span;     // top-level if/else/while chain of line i, -1 when none
@@ -140,9 +141,15 @@ static inline void cslVecPush(cslVec *x, int val) {
 // Impure call names (from .rxFullOptInfo()); a line calling one is kept.  An R
 // user function is matched by the name quoted in its _udf("name", ...) call
 static cslHash _cslImpure;
+// Those of them that only draw a random number
+static cslHash _cslDraws;
 
 static inline int cslIsImpureCall(const char *s, int len) {
   return _cslImpure.cap > 0 && cslId(&_cslImpure, s, len, 0) >= 0;
+}
+
+static inline int cslIsDrawCall(const char *s, int len) {
+  return _cslDraws.cap > 0 && cslId(&_cslDraws, s, len, 0) >= 0;
 }
 
 // Model variables that are macros for fields of the individual
@@ -328,6 +335,22 @@ static inline int cslLineSlice(int i, int t, int pinned, int single) {
   return cslSliceType(t) && _csl.def[i] >= 0 && single;
 }
 
+static inline int cslIsLinCmtCall(const char *s, int len) {
+  return len >= 6 && strncmp(s, "linCmt", 6) == 0;
+}
+
+// does s call something impure other than what `other` names?
+static inline int cslImpureBesides(const char *s, int (*other)(const char *, int)) {
+  int pos = 0, len = 0, k;
+  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
+    int m = k + len;
+    while (s[m] == ' ' || s[m] == '\t') m++;
+    if (s[m] != '(' || other(s + k, len)) continue;
+    if (cslIsImpureCall(s + k, len) || cslIsImpureUdf(s, k, len, m)) return 1;
+  }
+  return 0;
+}
+
 // Record the reads of line i and whether it may be dropped
 static inline void cslBuildLine(int i, cslVec *rd) {
   const char *s = sbPmDt.line[i];
@@ -350,7 +373,10 @@ static inline void cslBuildLine(int i, cslVec *rd) {
   _csl.def[i] = (start >= 0) ? cslId(&_csl.h, s + start, len, 1) : -1;
   // a TDDT/TJAC line may also be an ordinary assignment that reads one
   _csl.out[i] = cslLineOut(s, start, len);
-  _csl.slice[i] = cslLineSlice(i, t, impure, nSemi <= 1 && nBrace == 0);
+  const int single = nSemi <= 1 && nBrace == 0;
+  _csl.slice[i] = cslLineSlice(i, t, impure, single);
+  _csl.draw[i] = impure && cslLineSlice(i, t, 0, single) && !cslImpureBesides(s, cslIsDrawCall) &&
+    (sbPm.line[i] == NULL || !cslImpureBesides(sbPm.line[i], cslIsDrawCall));
   // an individual-field write is read after the lhs() call only: dydt and
   // the Jacobian may drop it (they would read CMT for nothing)
   _csl.indField[i] = start >= 0 && cslIndField(s + start, len);
@@ -384,6 +410,7 @@ static inline void cslBuild(void) {
   _csl.def = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.slice = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.impure = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  _csl.draw = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.out = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.indField = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.rdStart = (int*)rxMemRalloc(fixed, n + 1, sizeof(int));
@@ -692,12 +719,26 @@ static inline void cslReset(void) {
   _csl.ok = 0;
   _cslImpure.cap = 0;
   _cslImpure.n = 0;
+  _cslDraws.cap = 0;
+  _cslDraws.n = 0;
 }
 
 SEXP getRxode2FullOpt(void);
 
+static inline void cslHashNames(cslHash *h, SEXP names) {
+  int n = Rf_length(names);
+  int cap = 64;
+  while (cap < 4 * (n + 1)) cap *= 2;
+  cslHashInit(h, cap);
+  for (int i = 0; i < n; ++i) {
+    const char *c = CHAR(STRING_ELT(names, i));
+    cslId(h, c, (int)strlen(c), 1);
+  }
+}
+
 // Read the impure call names into _cslImpure (left empty when they cannot be
-// read) and return the slicing level (0 when slicing is off)
+// read), with the random draws among them into _cslDraws, and return the slicing
+// level (0 when slicing is off)
 static inline int cslLoadInfo(void) {
   rxProtectGuard;
   SEXP info = rxP(getRxode2FullOpt());
@@ -711,13 +752,9 @@ static inline int cslLoadInfo(void) {
     rxUPAll();
     return 0;
   }
-  int ni = Rf_length(imp);
-  int cap = 64;
-  while (cap < 4 * (ni + 1)) cap *= 2;
-  cslHashInit(&_cslImpure, cap);
-  for (int i = 0; i < ni; ++i) {
-    const char *c = CHAR(STRING_ELT(imp, i));
-    cslId(&_cslImpure, c, (int)strlen(c), 1);
+  cslHashNames(&_cslImpure, imp);
+  if (Rf_length(info) > 2 && TYPEOF(VECTOR_ELT(info, 2)) == STRSXP) {
+    cslHashNames(&_cslDraws, VECTOR_ELT(info, 2));
   }
   rxUPAll();
   return (level == NA_INTEGER || level < 1) ? 0 : level;
@@ -940,18 +977,6 @@ static inline int cslLinCmtOneCall(void) {
   return 1;
 }
 
-// does s call something impure other than linCmt()?
-static inline int cslImpureBesidesLinCmt(const char *s) {
-  int pos = 0, len = 0, k;
-  while ((k = pkTimeNextId(s, &pos, &len)) >= 0) {
-    int m = k + len;
-    while (s[m] == ' ' || s[m] == '\t') m++;
-    if (s[m] != '(' || strncmp(s + k, "linCmt", 6) == 0) continue;
-    if (cslIsImpureCall(s + k, len) || cslIsImpureUdf(s, k, len, m)) return 1;
-  }
-  return 0;
-}
-
 // The variable line i assigns, also when its type is not sliced (def is -1
 // there, as for the lines calling linCmt()); -1 when it assigns none
 static inline int cslAssigned(int i) {
@@ -968,7 +993,7 @@ static inline int cslLinCmtArgsOnly(cslWork *w, int i) {
   const char *s = sbPm.line[i];
   int start = -1;
   int len0 = pkTimeLhs(sbPmDt.line[i], &start);
-  if (s == NULL || cslLineOut(sbPmDt.line[i], start, len0) || cslImpureBesidesLinCmt(s)) return 0;
+  if (s == NULL || cslLineOut(sbPmDt.line[i], start, len0) || cslImpureBesides(s, cslIsLinCmtCall)) return 0;
   const char *c = strstr(s, "linCmt");
   if (c == NULL) return 0;
   for (; c != NULL; c = strstr(cslCallEnd(c), "linCmt")) {
@@ -1011,7 +1036,9 @@ static inline int cslDdtWork(cslWork *w, int solveUses) {
   const int oneCall = solveUses && cslLinCmtOneCall();
   int *argsOnly = cslZeros(_csl.n);
   for (int i = 0; i < _csl.n; ++i) {
-    if (!w->emit[i] || (_csl.slice[i] && !cslRootLine(ode_dydt, i))) continue;
+    // a random draw that d/dt() does not read changes the generator, not the solve
+    const int drop = _csl.slice[i] || (solveUses && _csl.draw[i]);
+    if (!w->emit[i] || (drop && !cslRootLine(ode_dydt, i))) continue;
     if (oneCall && cslLinCmtArgsOnly(w, i)) argsOnly[i] = 1;
     else cslKeepLine(w, i);
   }

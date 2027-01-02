@@ -2,6 +2,24 @@
 
 ## Bug fixes
 
+- `liblsoda` (the default solver) and `liblsodaadj` solve a stiff model across a
+  covariate that jumps between records (#3282).  They started after the jump with
+  a fixed part of their last step, which after a long steady state is far too
+  long, and the solve stopped with `IDID=-5`.  They now pick that step from the
+  derivatives after the jump, up to the same part of the last one.  A
+  steady-state dose or a `tte()` event after the jump no longer starts with that
+  step either.
+
+- `liblsoda`, `lsoda`, `bdf` and `liblsodaadj` solve a model that switches on
+  time (`t > 100`) at a record where a `"linear"` or spline covariate turns
+  (#3282).  They stop there and go on with the history from before it, which has
+  nothing of the switch, and stopped with `IDID=-4` or `IDID=-5` when every size
+  of the first step failed.  They now restart there in that case.
+
+- A covariate that only a random draw of the output reads, as in the simulation
+  of a categorical or count endpoint (`y ~ c(p)`), no longer stops and restarts
+  the solver where it changes (#3282).
+
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
   (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
@@ -30,8 +48,8 @@
   infusion rate given as a covariate, a dialysis flag, a weight followed closely
   by another record) was missed or taken from the next record. These solvers now
   stop where a covariate changes course, and restart after a jump, as at a dose
-  (`liblsoda` then starts with 0.03 of its last step, so that the errors of many
-  restarts do not add up).
+  (`liblsoda` then starts with at most 0.03 of its last step, so that the errors
+  of many restarts do not add up).
   Solutions of models with such covariates change within the tolerances or, where
   a change was missed, by the size of that error. With a `"linear"` covariate
   that changes at every record a `liblsoda` solve takes about 35% more instructions.

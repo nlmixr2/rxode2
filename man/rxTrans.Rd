@@ -32,6 +32,7 @@ rxTrans(
   modVars = FALSE,
   eventSensKey = .rxState$eventSensCacheKey,
   fullOptKey = .rxFullOptKey(),
+  impureKey = .rxImpureEnv$names,
   ...
 )
 }
@@ -82,6 +83,10 @@ default-valued formals, so the cache distinguishes the modes.}
 
 \item{fullOptKey}{\code{rxode2.fullOpt} level key folded into the parsed md5
 ("" at "none"); a formal for the same memoise reason as \code{eventSensKey}.}
+
+\item{impureKey}{names registered with \code{\link[=rxImpureFun]{rxImpureFun()}}, folded into the
+parsed md5 when \code{fullOptKey} does not carry them; a formal for the same
+reason.}
 }
 \value{
 a named vector of translated model properties

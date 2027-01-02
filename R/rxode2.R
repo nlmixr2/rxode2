@@ -1816,6 +1816,10 @@ rxMd5 <- function(
 #' @param fullOptKey `rxode2.fullOpt` level key folded into the parsed md5
 #'     ("" at "none"); a formal for the same memoise reason as `eventSensKey`.
 #'
+#' @param impureKey names registered with [rxImpureFun()], folded into the
+#'     parsed md5 when `fullOptKey` does not carry them; a formal for the same
+#'     reason.
+#'
 #' @param eventSensKey event ("jump") sensitivity mode key folded into
 #'     the parsed md5 cache key so the same model text translated in
 #'     different modes (e.g. `"fd"` vs `"jump"`) compiles to distinct
@@ -1900,6 +1904,7 @@ rxTrans.default <- function(
   modVars = FALSE, # Return modVars
   eventSensKey = .rxState$eventSensCacheKey, # nolint
   fullOptKey = .rxFullOptKey(), # nolint
+  impureKey = .rxImpureEnv$names, # nolint
   ...
 ) {
   ## `eventSensKey` MUST be a formal (defaulting to the session global) rather
@@ -1972,15 +1977,16 @@ rxTrans.default <- function(
     if (!isTRUE(getOption("rxode2.subjConstCovKey", TRUE))) {
       .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConstCovKey=0"), serialize = TRUE, algo = "md5")
     }
-    ## a function registered with rxImpureFun() keeps its lines per call; the
-    ## rxode2.fullOpt key already carries the registration unless it is "none"
-    if (length(.rxImpureEnv$names) > 0L && identical(fullOptKey, "")) {
-      .parsedMd5 <- digest::digest(
-        c(.parsedMd5, paste0("subjConstImpure=", paste(sort(.rxImpureEnv$names), collapse = ","))),
-        serialize = TRUE,
-        algo = "md5"
-      )
-    }
+  }
+  ## a function registered with rxImpureFun() keeps its lines per call and the
+  ## covariates it reads in solveVars; the rxode2.fullOpt key already carries the
+  ## registration unless it is "none"
+  if (length(impureKey) > 0L && identical(fullOptKey, "")) {
+    .parsedMd5 <- digest::digest(
+      c(.parsedMd5, paste0("subjConstImpure=", paste(sort(impureKey), collapse = ","))),
+      serialize = TRUE,
+      algo = "md5"
+    )
   }
   ## the size of the pieces a very long function is cut into changes the C code
   ## (options(rxode2.chunk.bytes), see codegenChunk.h); an unset option leaves the md5 as it was

@@ -15,6 +15,7 @@ struct lsoda_opt_t {
 	int mxords;
 	double tcrit;
 	double h0;
+	double h0max; /* the largest step lsoda may pick to start with when h0 is 0 (0: no bound) */
 	double hmax;
 	double hmin;
 	double hmxi;

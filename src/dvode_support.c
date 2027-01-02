@@ -26,6 +26,7 @@
 #include <math.h>
 #include <float.h>
 #include <string.h>
+#include "rprintf.h"
 
 /* dvnorm_ removed: now provided by dlsode.f (DVNORM from ODEPACK opkda1). */
 
@@ -172,11 +173,14 @@ void F77_NAME(dlsode_errwd)(const char *msg, int *nmes, int *nerr,
   int n = *nmes;
   /* Print message (trim trailing spaces) */
   while (n > 0 && msg[n-1] == ' ') n--;
-  Rprintf("%.*s", n, msg);
-  if (*ni >= 1) Rprintf("  I1=%d", *i1);
-  if (*ni >= 2) Rprintf("  I2=%d", *i2);
-  if (*nr >= 1) Rprintf("  R1=%g", *r1);
-  if (*nr >= 2) Rprintf("  R2=%g", *r2);
-  Rprintf("\n");
-  if (*level >= 2) (Rf_error)("DLSODE fatal error (level=%d)", *level);
+  rxOdepackPrintf("%.*s", n, msg);
+  if (*ni >= 1) rxOdepackPrintf("  I1=%d", *i1);
+  if (*ni >= 2) rxOdepackPrintf("  I2=%d", *i2);
+  if (*nr >= 1) rxOdepackPrintf("  R1=%g", *r1);
+  if (*nr >= 2) rxOdepackPrintf("  R2=%g", *r2);
+  rxOdepackPrintf("\n");
+  if (*level >= 2) {
+    rxOdepackRelease(1);
+    (Rf_error)("DLSODE fatal error (level=%d)", *level);
+  }
 }

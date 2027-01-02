@@ -6,11 +6,52 @@
 #ifdef __STANDALONE__
 #include <stdio.h>
 #define Rprintf printf
+#define rxOdepackPrintf printf
 
 void xerrwd_(int *ix, int *fatal) {
 #else
 #include <R.h>
 #include <Rinternals.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "rprintf.h"
+
+/* DLSODA and DLSODE run on one thread */
+static int rxOdepackHeld = 0;
+/* room for what one attempt prints at ODEPACK's default of 10 warnings, which rxSolve() selects by mxhnil = 0 */
+static char rxOdepackMsg[4096];
+
+void rxOdepackHold(void) {
+	rxOdepackHeld = 1;
+	rxOdepackMsg[0] = 0;
+}
+
+void rxOdepackRelease(int print) {
+	const int held = rxOdepackHeld;
+	rxOdepackHeld = 0;  /* first: Rprintf() can leave by an R error */
+	if (held && print && rxOdepackMsg[0]) Rprintf("%s", rxOdepackMsg);
+}
+
+void rxOdepackPrintf(const char *fmt, ...) {
+	char msg[512];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+	if (!rxOdepackHeld) {
+		Rprintf("%s", msg);
+		return;
+	}
+	/* when full the oldest lines go: the failure is reported last */
+	while (strlen(rxOdepackMsg) + strlen(msg) >= sizeof(rxOdepackMsg)) {
+		const char *nl = strchr(rxOdepackMsg, '\n');
+		const char *from = nl == NULL ? rxOdepackMsg + strlen(rxOdepackMsg) : nl + 1;
+		memmove(rxOdepackMsg, from, strlen(from) + 1);
+	}
+	strcat(rxOdepackMsg, msg);
+}
+
 void F77_SUB(xerrwd)(int *ix, int *fatal) {
 #endif
 
@@ -71,7 +112,7 @@ char err[47][180] = {
 	else if (*ix < 300) offset = -163;
 	else if (*ix < 400) offset = -258;
 
-	Rprintf("%s\n", err[*ix+offset]);
+	rxOdepackPrintf("%s\n", err[*ix+offset]);
 }
 
 

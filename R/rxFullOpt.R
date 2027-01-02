@@ -81,32 +81,9 @@
   list(level = .lvl, impure = .imp)
 }
 
-## Calls (as spelled in the generated C) with side effects, or that read state
-## a skipped call would leave different.  A statement calling one is kept in
-## every function that emitted it before.  User R functions (`_udf("name",
-## ...)`) and other C functions are pure unless registered with rxImpureFun().
-.rxFullOptImpureBuiltin <- c(
-  "_rxDelay",
-  "linCmtA",
-  "linCmtB",
-  "simeps",
-  "simeta",
-  "simepsI",
-  "simetaI",
-  "_getIndSim",
+## Calls that draw a random number: their only side effect is on the generator
+.rxFullOptDrawBuiltin <- c(
   "_rxord",
-  "_mix",
-  "_obs",
-  "_rxTte",
-  "_rxCross",
-  "_rxCross1",
-  "_rxCross3",
-  "_rxCross4",
-  "_rxPushDose",
-  "Rprintf",
-  "REprintf",
-  "Rf_error",
-  "Rf_warning",
   "rxnorm",
   "rxbinom",
   "rxnbinom",
@@ -174,8 +151,45 @@
   "rxcauchy1"
 )
 
-## Level and impure call names, read by codegen (getRxode2FullOpt() in
-## src/qs.cpp)
+## Calls (as spelled in the generated C) with side effects, or that read state
+## a skipped call would leave different.  A statement calling one is kept in
+## every function that emitted it before.  User R functions (`_udf("name",
+## ...)`) and other C functions are pure unless registered with rxImpureFun().
+.rxFullOptImpureBuiltin <- c(
+  "_rxDelay",
+  "linCmtA",
+  "linCmtB",
+  "simeps",
+  "simeta",
+  "simepsI",
+  "simetaI",
+  "_getIndSim",
+  "_mix",
+  "_obs",
+  "_rxTte",
+  "_rxCross",
+  "_rxCross1",
+  "_rxCross3",
+  "_rxCross4",
+  "_rxPushDose",
+  "Rprintf",
+  "REprintf",
+  "Rf_error",
+  "Rf_warning",
+  .rxFullOptDrawBuiltin
+)
+
+## Is each random draw (as in the generated C) one of the functions `user`?  C has
+## rxnorm1() for rxnorm(x), _rxord() for rxord(), rxt_() for rxt() and rxbinom()
+## for rbinom()
+.rxDrawIsUser <- function(draws, user) {
+  .model <- sub("1$", "", gsub("^_|_$", "", draws))
+  .user <- c(user, sub("^r(?=n?binom)", "rx", user, perl = TRUE))
+  draws %in% .user | .model %in% .user
+}
+
+## Level, impure call names and the random draws among them, read by codegen
+## (getRxode2FullOpt() in src/qs.cpp)
 .rxFullOptInfo <- function() {
   .df <- rxode2parseGetTranslation()
   .rng <- character(0)
@@ -183,6 +197,8 @@
     ## random-number generators registered by rxode2 itself
     .rng <- .df$fun[grepl("^r[xi]", .df$fun) & .df$package == "rxode2"]
   }
+  .user <- .rxImpureFunNames(.rxFullOptState$impure)
+  .draws <- unique(c(.rxFullOptDrawBuiltin, .rng))
   list(
     level = if (is.null(.rxFullOptState$level)) {
       .rxFullOptLevel()
@@ -192,7 +208,8 @@
     impure = unique(c(
       .rxFullOptImpureBuiltin,
       .rng,
-      .rxImpureFunNames(.rxFullOptState$impure)
-    ))
+      .user
+    )),
+    draws = .draws[!.rxDrawIsUser(.draws, .user)]
   )
 }
