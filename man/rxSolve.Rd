@@ -2146,7 +2146,7 @@ errors with or without these columns: a modeled \code{alag()}, \code{rate()}, \c
 or \code{f()} that gives \code{NA}, a model \code{method = "vv"} cannot integrate, more
 than \code{maxExtra} \code{evid_()} pushes, and a duration given with a steady-state
 infusion. The per-subject reasons are printed before the warning or error,
-unless the most recent \code{rxode2()} compile ran under \code{\link[=suppressMessages]{suppressMessages()}}.
+unless the most recent \code{rxode2()} compile ran under \code{\link[base:suppressMessages]{base::suppressMessages()}}.
 There is no option to return \code{NA} rows for a lone subject; solve it together
 with a second subject (for example two rows of \code{params}) and keep its rows,
 or catch the error with \code{\link[=tryCatch]{tryCatch()}}. A package solving through rxode2's C
