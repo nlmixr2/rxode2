@@ -2849,6 +2849,13 @@
 - A model object parsed by an earlier rxode2 (saved or cached) has no record of
   whether it reads that history; its stored model text is now reparsed at solve
   setup, so it gets the same restarts without being rebuilt (#2819).
+
+- The states after an `evid = 3` record that restarts time are integrated from the
+  reset.  Every method ran on from there across the shift that keeps the subject's
+  records in order, so states not at rest at the reset (and their sensitivities)
+  were wrong without a warning.  A `linCmt()` mixed with ODEs was advanced over a
+  negative time there (#2821).
+
 - With `addlKeepsCov = TRUE`, a lagged dose row with a missing covariate now
   has its `alag()` (and `rate()`, `dur()`, `mtime()`) read with that covariate
   filled at the dose's data time when the lag is re-evaluated during the solve,
