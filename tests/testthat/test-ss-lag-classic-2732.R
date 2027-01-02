@@ -185,6 +185,27 @@ rxTest({
     .x <- etTrans(rbind(.h, .o[1, ]), .m)
     expect_equal(sum(attr(.x, "rxDoseRow")[c(FALSE, TRUE)] == 1L), 2L)
   })
+  # a stop closes no start later than itself: a stop written before a later
+  # plain start leaves it open, so two starts are open when the twins' stop
+  # comes and it is left unpaired.  Starts and stops are counted in data order
+  # (rxode2#2788)
+  test_that("hand-encoded lagged ss stop closes no start later than itself", {
+    .m <- suppressMessages(.mod("drate"))
+    .row <- function(time, evid, amt, ii = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", rate = 0)
+    }
+    .ss <- rbind(.row(0, 10109, 20, 24), .row(0, 10108, -20, 24))
+    .st <- .row(0, 10101, 20)
+    .plain <- .row(3, 10101, 20)
+    .early <- .row(1, 10101, -20)
+    .stop <- .row(5, 10101, -20)
+    .pair <- function(d) attr(etTrans(rbind(d, .row(0.5, 0, 0)), .m), "rxInfPair")
+    # the early stop does not close the later plain start: two starts are open
+    expect_null(.pair(rbind(.plain, .early, .ss, .st, .stop)))
+    expect_null(.pair(rbind(.ss, .plain, .early, .st, .stop)))
+    # with no start for the early stop to close, the twins' stop is paired
+    expect_false(is.null(.pair(rbind(.early, .ss, .st, .stop))))
+  })
   # twins with different ii whose companions follow both ss records, in the
   # other order: each start goes with the INFRM before it
   test_that("hand-encoded lagged ss start goes to the ss record of its INFRM", {
