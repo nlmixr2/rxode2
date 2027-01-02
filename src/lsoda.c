@@ -761,6 +761,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					tnext = _rxC(tn) + _rxC(h) * (1. + 4. * ETA);
 					if ((tnext - tcrit) * _rxC(h) <= 0.)
 						break;
+					_rxC(hfree) = fabs(_rxC(h));
 					_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
 					/* -1 (pending switch or state 3) already rescales the history for the new h */
 					if (ctx->state == 2 && jstart >= 0)
@@ -891,6 +892,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 						tnext = _rxC(tn) + _rxC(h) * (1. + 4. * ETA);
 						if ((tnext - tcrit) * _rxC(h) <= 0.)
 							continue;
+						_rxC(hfree) = fabs(_rxC(h));
 						_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
 						if (jstart >= 0) jstart = -2; /* keep a switch decided on this step */
 						continue;

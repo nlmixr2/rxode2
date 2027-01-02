@@ -41,6 +41,7 @@
 #include "rxomp.h"
 #include "rxode2lincmtLink.h"
 #include "rxDrawTape.h"
+#include "rxStepRec.h"
 #include "rxMemAvail.h"
 #include "solveWarn.h"
 #include "solveDiag.h"
@@ -1718,6 +1719,15 @@ struct rxEtTransStrCmpParamsGuard {
 };
 
 rx_globals _globals;
+uint64_t rxAdjDataStamp = 0;   // (rxStepRec.h)
+// (once per setup, not per solve: identical data set up again give the same stamp)
+static void rxStampData() {
+  const size_t n = (size_t)_globals.gall_times_n;
+  uint64_t h = rxHashDoubles(rxHashStart, _globals.gall_times, n);
+  h = rxHashDoubles(rxHashDoubles(h, _globals.gamt, n), _globals.gii, n);
+  for (size_t i = 0; i < n; ++i) h = (h ^ (uint64_t)_globals.gevid[i]) * 1099511628211ULL;
+  rxAdjDataStamp = h;
+}
 
 // The adjoint backward-work arena (src/rxAdjArena.h)
 #include "rxAdjArena.h"
@@ -2575,6 +2585,12 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   free(ind->esTlS);
   ind->esTlS = NULL;
   ind->esTlSCap = 0;
+  free(ind->lagY);
+  ind->lagY = NULL;
+  free(ind->lagYRaw);
+  ind->lagYRaw = NULL;
+  ind->lagYN = 0;
+  ind->lagYCap = 0;
   // linCmtB()'s rate / per-origin histories (kept after the solve like
   // delayHist above) and its per-individual carried state are allocated in
   // rxode2lincmt, so they are freed there too.
@@ -3788,6 +3804,8 @@ LogicalVector rxSolveFree(){
   rx_solving_options_ind *_inds = rxIndsGlobal(&_nInd);
   for (int _i = 0; _i < _nInd; _i++) {
     rxFreeInd(&_inds[_i]);
+    // the counters point into gsolve, which is freed below; a later solve sets them again
+    _inds[_i].slvr_counter = _inds[_i].dadt_counter = _inds[_i].jac_counter = NULL;
   }
   if (rx->splitBolus != NULL) free(rx->splitBolus);
   rx->splitBolus = NULL;
@@ -7987,6 +8005,28 @@ static int rxMvHistRec(const List &mv) {
   return as<int>(f(mv));
 }
 
+// By parameter: whether its change between records changes the solve (flags
+// attribute "solveVars"; model variables parsed before it are reparsed in R)
+static std::vector<char> rxSolvePar;
+extern "C" int rxParChangesSolve(int p) {
+  return p >= (int)rxSolvePar.size() || rxSolvePar[p];
+}
+
+static CharacterVector rxMvSolveVars(const List &mv) {
+  SEXP vars = Rf_getAttrib(mv[RxMv_flags], Rf_install("solveVars"));
+  if (TYPEOF(vars) == STRSXP) return vars;
+  Function f = getRxFn(".rxSolveVarsOld");
+  return f(mv);
+}
+
+static void rxSetSolvePar(const List &mv, const CharacterVector &vars) {
+  CharacterVector pars = mv[RxMv_params];
+  std::unordered_set<std::string> used;
+  for (int i = 0; i < vars.size(); ++i) used.insert(as<std::string>(vars[i]));
+  rxMemAssign(fixed, rxSolvePar, pars.size(), 0);
+  for (int i = 0; i < pars.size(); ++i) rxSolvePar[i] = used.count(as<std::string>(pars[i])) != 0;
+}
+
 // [[Rcpp::export]]
 SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
                               const RObject &solveState,
@@ -8007,6 +8047,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   // path uses: model vars first, then op.
   List mvRaw = rxModelVars_(obj);
   int histRec = rxMvHistRec(mvRaw);
+  CharacterVector solveVars = rxMvSolveVars(mvRaw);
 
   // Restore the pre-integration solve state from binary file.
   // rxRestoreStateRaw calls rxSolveFreeC() (which clears ODE function pointers),
@@ -8061,6 +8102,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       rxCrossSetN((TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_nCross) ?
                   INTEGER(_fl)[RxMvFlag_nCross] : 0);
       rxModelHistRec = histRec;
+      rxSetSolvePar(mvRaw, solveVars);
       if (mvRaw.size() > RxMv_state) rxCrossSetCopies(mvRaw[RxMv_state]);
       // nsub/nsim are restored with the solve (nSize only with a solve state)
       rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));
@@ -8258,6 +8300,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
   RObject dataModel = object;
   // can run the R parser, so before any solve setup
   int histRec = rxMvHistRec(rxSolveDat->mv);
+  CharacterVector solveVars = rxMvSolveVars(rxSolveDat->mv);
   if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
       (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
        rxImplicitMethod(asInt(rxControl[Rxc_stiff2], "stiff2")))) {
@@ -8411,6 +8454,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxLhsStoreReset(); // a caller turns the lhs store on per solve
     rxModelTimeSet(rxSolveDat->mv[RxMv_flags]);
     rxModelHistRec = histRec;
+    rxSetSolvePar(rxSolveDat->mv, solveVars);
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
@@ -9260,6 +9304,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSolve_normalizeParms(object, rxControl, specParams, extraArgs,
                            pars, ev1, inits, rxSolveDat);
     sortIds(rx, 1);
+    rxStampData();
     // write pre-integration state if serializeFile is set
 
     RObject _sf = rxControl[Rxc_serializeFile];
