@@ -15,7 +15,8 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE
+  stiffSp = FALSE,
+  contract = NULL
 )
 }
 \arguments{
@@ -60,6 +61,12 @@ explicit terms from output seeds}
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
 table as an lhs and no \code{df()/dy()} line.}
+
+\item{contract}{with \code{hvp} and \code{hess = TRUE}: \code{NULL}, or a list of base states: \code{sum}, the contracted
+second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
+that are parameters), \code{skip}, tangents without rows of second derivatives, and \code{over}, the model states.  The
+rows of \code{sum} are then over (\code{over}, \code{hvp}) alone, with its first derivatives over \code{hvp} beside them (\code{r} = the
+number of variables): the engine forms the rest from the rows of the tangents (\code{src/adjContract.h})}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
