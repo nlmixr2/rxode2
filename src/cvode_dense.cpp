@@ -149,10 +149,11 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
     }
   }
 
+  rxCovSteps covSteps;
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx  = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
+    if (ind->mainSorted == 0) { covSteps.reset(); rxResortMainTimeline(ind, i); }
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -209,8 +210,8 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               // an observation continues the solve; any other event re-starts it
               istate = rxCvodeDelayInterval(cvode_ctx, op, ind, neq, xp, xout, yp,
                                             &dense_initialized);
-              if (!rxPassObs(getEvid(ind, ind->ix[i]))) dense_initialized = false;
-            } else if (op->useDense && rxPassObs(getEvid(ind, ind->ix[i]))) {
+              if (!rxPassObs(rx, ind, i, covSteps)) dense_initialized = false;
+            } else if (op->useDense && rxPassObs(rx, ind, i, covSteps)) {
               if (!dense_initialized) {
                 cvode_ctx_dense_reinit(cvode_ctx, yp, xp);
                 dense_initialized = true;
