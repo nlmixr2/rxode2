@@ -307,9 +307,61 @@
     .rxState$lastIni <- .prev$ini
     .rxState$lastIniQ <- .prev$iniQ
     .rxState$lastIniToken <- .prev
-  } else if (length(callers) > 0L) {
-    .rxIniOnExit(callers, token)
+  } else {
+    # the caller returned normally: the stash belongs to the frames above it
+    token$callers <- callers
+    if (length(callers) > 0L) {
+      .rxIniOnExit(callers, token)
+    }
   }
+  invisible()
+}
+
+#' Is the stashed ini() orphaned: every frame that called it has exited?
+#'
+#' Needs no `on.exit()` handler, so it holds when user code replaced the
+#' handler or an earlier handler threw (#2786).  A top-level ini() has no
+#' caller frame and is never orphaned.
+#'
+#' @param token the token of a stashed ini()
+#' @return logical, `TRUE` when no caller frame of the ini() is still active
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniOrphaned <- function(token) {
+  if (isTRUE(token$dead)) {
+    return(TRUE)
+  }
+  .callers <- token$callers
+  if (length(.callers) == 0L) {
+    return(FALSE)
+  }
+  .frames <- sys.frames()
+  !any(vapply(
+    .callers,
+    function(.e) any(vapply(.frames, identical, logical(1), .e)),
+    logical(1)
+  ))
+}
+
+#' Drop orphaned stashes, restoring the newest live one it replaced
+#'
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOrphaned <- function() {
+  .tok <- .rxState$lastIniToken
+  if (is.null(.tok) || !.rxIniOrphaned(.tok)) {
+    return(invisible())
+  }
+  .tok$dead <- TRUE
+  .prev <- .tok$prev
+  while (!is.null(.prev) && .rxIniOrphaned(.prev)) {
+    .prev$dead <- TRUE
+    .prev <- .prev$prev
+  }
+  .rxState$lastIni <- .prev$ini
+  .rxState$lastIniQ <- .prev$iniQ
+  .rxState$lastIniToken <- .prev
   invisible()
 }
 
@@ -492,6 +544,9 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       # the frame below so the walk ends
       .p <- min(.parents[.p], .p - 1L)
     }
+    # model() also checks these frames, so a handler lost to the user's own
+    # on.exit() cannot leave a stash behind (#2786)
+    .token$callers <- .callers
     if (length(.callers) > 0L) {
       .rxIniOnExit(.callers, .token)
     }
@@ -591,6 +646,7 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
+    .rxIniDropOrphaned()
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
     if (is.null(.ini)) {
