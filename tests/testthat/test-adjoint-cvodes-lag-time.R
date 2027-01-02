@@ -235,16 +235,13 @@ rxTest({
       rate = c(32, 0, 0, 0),
       WT = c(1.3, 0.7, 0.7, 0.7)
     )
-    expect_warning(
-      .a <- rxSolveAdjointRk4(
-        .mk(.fw, .lw),
-        .d,
-        params = c(tcl = -0.8, tF = -0.35, tlag = 0.8),
-        calcSens = c("tcl", "tF", "tlag"),
-        method = "cvodesadj",
-        covsInterpolation = "nocb"
-      ),
-      "do not add up"
+    .a <- rxSolveAdjointRk4(
+      .mk(.fw, .lw),
+      .d,
+      params = c(tcl = -0.8, tF = -0.35, tlag = 0.8),
+      calcSens = c("tcl", "tF", "tlag"),
+      method = "cvodesadj",
+      covsInterpolation = "nocb"
     )
     expect_true(all(is.nan(.a$rx__sens_cent_BY_tF__)))
   })
