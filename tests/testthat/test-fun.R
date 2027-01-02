@@ -26,7 +26,7 @@ rxTest({
 
     expect_equal(
       rxFromSE("Derivative(fun(a,b,c),a)", unknownDerivatives = "central"),
-      "(fun(a-3.02772722619667e-06,b,c)-fun(a+3.02772722619667e-06,b,c))/6.05545445239334e-06"
+      "(fun(a+3.02772722619667e-06,b,c)-fun(a-3.02772722619667e-06,b,c))/6.05545445239334e-06"
     )
     expect_equal(
       rxFromSE("Derivative(fun(a,b,c),a)", unknownDerivatives = "forward"),
@@ -64,7 +64,7 @@ rxTest({
     expect_equal(rxFromSE("Derivative(fun(a1,b1,c1),a1)"), "2*a1+b1")
     expect_equal(
       rxFromSE("Derivative(fun(a,b,c),b)", unknownDerivatives = "central"),
-      "(fun(a,b-3.02772722619667e-06,c)-fun(a,b+3.02772722619667e-06,c))/6.05545445239334e-06"
+      "(fun(a,b+3.02772722619667e-06,c)-fun(a,b-3.02772722619667e-06,c))/6.05545445239334e-06"
     )
 
     expect_warning(rxD(
@@ -81,7 +81,7 @@ rxTest({
 
     expect_equal(
       rxFromSE("Derivative(fun(a,b,c),a)", unknownDerivatives = "central"),
-      "(fun(a-3.02772722619667e-06,b,c)-fun(a+3.02772722619667e-06,b,c))/6.05545445239334e-06"
+      "(fun(a+3.02772722619667e-06,b,c)-fun(a-3.02772722619667e-06,b,c))/6.05545445239334e-06"
     )
 
     expect_error(rxD("fun", "matt"))
@@ -100,7 +100,7 @@ rxTest({
     )
     expect_equal(
       rxFromSE("Derivative(fun(a,b,c),a)", unknownDerivatives = "central"),
-      "(fun(a-3.02772722619667e-06,b,c)-fun(a+3.02772722619667e-06,b,c))/6.05545445239334e-06"
+      "(fun(a+3.02772722619667e-06,b,c)-fun(a-3.02772722619667e-06,b,c))/6.05545445239334e-06"
     )
 
     expect_error(rxRmFun(list("a")))

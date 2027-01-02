@@ -758,10 +758,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   } else {
     doDose=doDose0;
   }
-  int di = 0;
-  double *dfp;
-  int *dfi;
-  int ii=0, jj = 0, ntimes;
+  int jj = 0;
   int nBadDose;
   int *BadDose;
   int *svar = rx->svar;
@@ -770,7 +767,6 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   int //dullEvid = 1,
     dullRate=1, dullDur=1,
     dullSS=1, dullIi=1;
-  int csub = 0, evid = 0;
   int nsub = (int)rx->nsub;
   IntegerVector rmState = rxStateIgnore(op->modNamePtr);
   int nPrnState =0;
