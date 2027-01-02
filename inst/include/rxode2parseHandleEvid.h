@@ -3644,6 +3644,15 @@ static inline void _esWin2FirstAll(int kind, int stop, double a, double af, doub
   }
 }
 
+// Where a window switch reads its tables (_esWin2Tables()): a modeled infusion's
+// stop at its start record, as at first order; the starts and stops handleSS()
+// pushed for a steady-state dose at that dose's record, whose rate()/dur() they run with
+static inline int _esWin2Pos(rx_solving_options_ind *ind, int kind, int stop) {
+  if (kind != _ES_WIN_MRATE && kind != _ES_WIN_MDUR) return _ES_NO_POS;
+  if (_esSSRec != INT_MIN) return getSortedPosition(ind, _esSSRec);
+  return stop ? _esOnIdx(ind) : _ES_NO_POS;
+}
+
 // (yR: the state the dosing tables are read at, when it is not the one _esWinY() finds)
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
@@ -3651,7 +3660,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
                               rx_solving_options_ind *ind, double *yR = NULL) {
   if (!_esWindow2On(cmt, neq, kind, R, af, pre)) return;
   // the stop of a modeled infusion reads its tables at the start record, as at first order
-  int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
+  // (or the armed steady-state dose's record, _esWin2Pos())
+  int onPos = _esWin2Pos(ind, kind, stop);
   double Q = _esWin2Q(ind, id, cmt, kind, R, a, af, tF, yp, onPos);
   if (kind == _ES_WIN_MDUR && Q == 0.0) return;
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
@@ -5286,7 +5296,7 @@ static inline int handle_evid(int evid, int neq,
       // a -0 stop (f() = 0 fixed duration) closes its window too
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
-      if (_esMine) _esSSStore();
+      if (_esMine) _esSSStore();  // after the window, which reads the armed dose's record
       ind->esFRec = 0;
       ind->esFIdx = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
