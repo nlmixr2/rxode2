@@ -2202,6 +2202,23 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
   }
 }
 
+// The earlier record (before row r) that a record for input row p links to:
+// the one in its own compartment when `cmt` is given, else the first record
+static inline int etTransRowLinkTarget(int r, int p, bool hasCmt, int cmtRow,
+                                       const std::unordered_map<int, int>& inputRow,
+                                       const std::map<std::pair<int, int>, int>& inputRowCmt) {
+  int to = -1;
+  if (hasCmt) {
+    auto ic = inputRowCmt.find(std::make_pair(p, cmtRow));
+    if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
+  }
+  if (to == -1) {
+    auto it = inputRow.find(p);
+    if (it != inputRow.end()) to = it->second;
+  }
+  return to;
+}
+
 // (record, linked) 1-based output-row pairs from `link`, the input row each
 // record is linked to (-1 for none), to the record standing in for that input
 // row, which carries its covariates: the records a dose row expands to
@@ -2237,15 +2254,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];
     if (p < 0) continue;
-    int to = -1;
-    if (hasCmt) {
-      auto ic = inputRowCmt.find(std::make_pair(p, cmt[outPre[r]]));
-      if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
-    }
-    if (to == -1) {
-      auto it = inputRow.find(p);
-      if (it != inputRow.end()) to = it->second;
-    }
+    int to = etTransRowLinkTarget(r, p, hasCmt, hasCmt ? cmt[outPre[r]] : 0,
+                                  inputRow, inputRowCmt);
     if (to == -1 || to >= r) continue;
     ret.push_back(r + 1);
     ret.push_back(to + 1);
