@@ -235,6 +235,22 @@ int rxDdtReadsHist(void) {
   return cslDdtReadsHist();
 }
 
+// The variables whose change between records changes the solve (flags
+// attribute "solveVars")
+SEXP rxSolveVars(void) {
+  rxProtectGuard;
+  int *use = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  cslSolveUses(use);
+  int n = 0;
+  for (int i = 0; i < NV; ++i) n += use[i] != 0;
+  SEXP ret = rxP(Rf_allocVector(STRSXP, n));
+  for (int i = 0, j = 0; i < NV; ++i) {
+    if (use[i]) SET_STRING_ELT(ret, j++, Rf_mkChar(tb.ss.line[i]));
+  }
+  rxUPAll();
+  return ret;
+}
+
 // Device units computed by rxg_pre() (#1901): the subject-level units of
 // subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
 // stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
@@ -646,8 +662,7 @@ static void writeUpdateParPtr(int show_ode) {
   case ode_rate:
   case ode_dur:
   case ode_mtime:
-  case ode_past:
-    // functional lag, rate, duration, mtime, past-history, event-sensitivity dLag/dF
+    // functional lag, rate, duration, mtime, event-sensitivity dLag/dF
     sAppendN(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n", 53);
     break;
   case ode_indLinVec:
