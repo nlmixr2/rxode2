@@ -2498,6 +2498,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With jump event sensitivities, a dose into the same compartment while a
+  modeled `rate()`/`dur()` infusion runs is now tested against central
+  differences for data, `evid_()` and steady-state starts; the stop reads its
+  own infusion's amount.  The net-zero stop a steady-state solve pushes for an
+  adjoint tangent copy now reads its kept amount wherever the stop reads one
+  (#2549).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
