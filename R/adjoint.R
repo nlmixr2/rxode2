@@ -282,7 +282,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.rSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -297,7 +297,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.dSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -329,7 +329,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.fSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -341,7 +341,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.lSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -686,6 +686,9 @@ rxSolveAdjoint <- function(
 #' @export
 #' @keywords internal
 .rxAdjointGradBuild <- function(object, calcSens, pred, events, errModel = NULL) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .rxAdjRefuseEvents(events, c(3L, 4L), .rxAdjResetMsg)
   object <- .rxAdjointObject(object)
   pred <- .rxSensNameSE(pred)
@@ -748,7 +751,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.rSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -763,7 +766,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.dSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -1090,12 +1093,16 @@ rxSolveAdjoint <- function(
   ## fround(d1, 1)` evaluates to NA and silently zeroes the dose duals it feeds.
   assign("ceil", function(x) ceiling(x), envir = .env)
   ## C's round() rounds a half away from zero; base R's rounds it to even
-  assign("round", function(x) trunc(x + sign(x) * 0.5), envir = .env)
+  assign("round", .rxCRound, envir = .env)
+  assign("%%", .rxCFmod, envir = .env)
   assign("fround", function(x, digits) round(x, digits), envir = .env)
   assign("fprec", function(x, digits) signif(x, digits), envir = .env)
   ## transfer of sign, where y == 0 counts as positive (sign(0) would give 0)
   assign("fsign", function(x, y) ifelse(y >= 0, abs(x), -abs(x)), envir = .env)
   assign("ftrunc", function(x) trunc(x), envir = .env)
+  ## the parameters are constants here
+  assign("first", function(x) x, envir = .env)
+  assign("last", function(x) x, envir = .env)
   tryCatch(eval(parse(text = txt), envir = .env), error = function(e) NA_real_)
 }
 

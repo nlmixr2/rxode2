@@ -44,10 +44,11 @@ extern "C" void ind_dop5_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   rxode2_system sys(c_dydt, neq, ind);
   double *yp;
   
+  rxCovSteps covSteps;
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
+    if (ind->mainSorted == 0) { covSteps.reset(); rxResortMainTimeline(ind, i); }
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -103,7 +104,7 @@ extern "C" void ind_dop5_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                                      c_dydt, xp, yp);
               if (xout < xp) dt = -dt;
               try {
-                  if (op->useDense && rxPassObs(getEvid(ind, ind->ix[i]))) {
+                  if (op->useDense && rxPassObs(rx, ind, i, covSteps)) {
                     keep.reset();
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
