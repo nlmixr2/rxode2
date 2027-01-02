@@ -2,6 +2,21 @@
 
 ## Bug fixes
 
+- A 2- or 3-compartment `linCmt()` model with more than one endpoint takes data that name the endpoints
+  (`cmt = "cp"`), with the model's endpoint numbers (`ui$predDf$cmt`).  It stopped with "'dvid'->'cmt' ...
+  undefined compartment", and data naming only the first of two endpoints were read as the second
+  (nlmixr2/rxode2#3288).  This also holds with another `cmt()` in the model.  A dose that names an endpoint is
+  still ignored with a warning.  `rxSparseRich()` names these endpoints instead of the peripheral compartments.
+
+- `lnorm()`: where the prediction is 0 or less (an observation ahead of the first dose) the transformed
+  prediction is the constant floor of `log()` as before, and its derivatives are now 0.  They were taken of `log()`
+  itself, which gave `-1` for a volume eta, so `nlmixr2est` `est = "laplace"` (and `fast = TRUE`) gave a wrong
+  objective and gradient (nlmixr2/nlmixr2est#2711).
+
+- `rxSolve()` of an `nlmixr2` fit whose `linCmt()` was solved as ODEs reads new data with numbered compartments
+  as the model was written, as `predict()` and `simulate()` do; it stopped with "'dvid'->'cmt' ... undefined
+  compartment".
+
 - A model with a condition such as `ifelse(sin(2*pi*(t - exp(tlag))/24) > 0, ...)` is no longer refused with "the
   model's pruned sensitivities were built for other modeled ...", which stopped an `nlmixr2` fit of it: the
   comparison of its expressions failed where the condition overflows at one of the numbers it tries.

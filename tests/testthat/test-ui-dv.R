@@ -26,7 +26,7 @@ rxTest({
 
     v <- .handleSingleErrTypeNormOrTFoceiBase(one.cmt, one.cmt$predDf[1, ])
 
-    expect_true(identical(v[[6]], quote(rx_pred_ ~ log(rx_pred_f_))))
+    expect_true(identical(v[[6]], bquote(rx_pred_ ~ .(.rxLogPredQuote))))
 
     expect_true(identical(v[[1]], quote(rx_yj_ ~ 3)))
 
