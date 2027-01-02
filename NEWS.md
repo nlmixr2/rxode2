@@ -2498,6 +2498,12 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoints (`rk4s`, `dop853s`, ...) read an infusion's
+  `dR/dtheta` and `dF/dtheta` with the record and dose history its start was
+  read with.  A modeled `rate()`, `dur()` or `f()` reading `dosenum()` (or
+  another dose-history function), or a covariate that changes at a record tied
+  with the dose, gave a wrong gradient with `rateAtDoseTime = TRUE` /
+  `durAtDoseTime = TRUE` (#2502).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
