@@ -2821,6 +2821,10 @@
 
 ### Solving
 
+- At an `evid = 3` reset the output lhs kept the last dose time in `tlast()`
+  (and so `tad()`), where the right-hand side reset it to `NA`; the lhs now
+  clears its dose history at a reset too (#2618).
+
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as
   for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe
