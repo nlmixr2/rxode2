@@ -2458,6 +2458,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The third-order event sensitivities of an `f()`, `rate()` or `dur()` that
+  reads a state are now right; a repeated parameter (`tka, tka, tl`) counted a
+  first-order term twice (#2778).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,

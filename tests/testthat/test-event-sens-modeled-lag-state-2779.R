@@ -14,6 +14,7 @@ rxTest({
   # max difference of the event sensitivities of order `ord` from central
   # differences of the order below, relative to the column's size
   .err <- function(line, rate, ord, rhs = "", lag = "exp(tl)", push = FALSE, ...) {
+    .p <- .p[c(TRUE, TRUE, grepl("tl", lag, fixed = TRUE))]
     .m <- rxode2(
       paste0(
         "ka <- exp(tka)\n",
@@ -27,6 +28,7 @@ rxTest({
       ),
       calcSens = names(.p),
       calcSens2 = if (ord > 1) names(.p),
+      calcSens3 = if (ord > 2) names(.p),
       ...
     )
     # central is not empty at either start, and the infusions overlap
@@ -44,7 +46,10 @@ rxTest({
     }
     .s <- .sv(.p)
     h <- 3e-5
-    .low <- if (ord > 1) as.list(names(.p)) else list(character(0))
+    .low <- list(character(0))
+    for (.i in seq_len(ord - 1)) {
+      .low <- unlist(lapply(.low, function(w) lapply(names(.p), function(v) c(w, v))), recursive = FALSE)
+    }
     max(vapply(
       names(.p),
       function(q) {
@@ -80,6 +85,7 @@ rxTest({
     test_that(paste("a lag moves a modeled infusion reading a state:", .c[[1]]), {
       expect_lt(.err(.c[[1]], .c[[2]], 1), 1e-6)
       expect_lt(.err(.c[[1]], .c[[2]], 2), 1e-6)
+      expect_lt(.err(.c[[1]], .c[[2]], 3), 1e-6)
     })
   }
 
@@ -99,5 +105,10 @@ rxTest({
     .line <- "rate(depot) <- 10 + b*ka*(central + depot)"
     expect_lt(.err(.line, -1, 2, push = TRUE), 1e-6)
     expect_lt(.err(.line, -1, 2, indLin = TRUE), 1e-6)
+  })
+
+  test_that("third order of a modeled infusion reading a state, without a parameter in the lag (#2778)", {
+    expect_lt(.err("rate(depot) <- 10 + b*ka*central", -1, 3, lag = "0.5"), 1e-6)
+    expect_lt(.err("dur(depot) <- 2 + b*ka\nf(depot) <- 1 + b*central/100", -2, 3, lag = "0.5"), 1e-6)
   })
 })
