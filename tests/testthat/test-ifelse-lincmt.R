@@ -160,3 +160,25 @@ test_that("linCmt() in a branch below an ODE that reads its amount above an argu
   expect_equal(.b$y, .a$y)
   expect_equal(.b$eff, .a$eff)
 })
+
+test_that("a covariate around a linCmt() call that d/dt() does not use does not restart the solver", {
+  skip_on_cran()
+  .d <- .lcData()
+  .p <- c(tka = 0.4, tcl = 1, tv = 3.4)
+  .pre <- "ka=exp(tka);v=exp(tv);cl=exp(tcl);\n"
+  .vars <- function(.m) {
+    attr(rxModelVars(rxode2(paste0(.pre, .m)))$flags, "solveVars")
+  }
+  .ode <- "d/dt(eff) <- -0.3*eff + 0.1*central;\n"
+  expect_false("CMT" %in% .vars(paste0(.ode, "y <- 0; if (CMT==4) { y <- 5*linCmt() }")))
+  expect_false("CMT" %in% .vars(paste0(.ode, "y <- ifelse(CMT==4, 5*linCmt(), 0)")))
+  # here d/dt() reads what the branch assigns
+  expect_true("CMT" %in% .vars(paste0("y <- 0; if (CMT==4) { y <- 5*linCmt() }\nd/dt(eff) <- -0.3*eff + y;")))
+  # here the line that calls linCmt() is itself a d/dt()
+  expect_true("CMT" %in% .vars("d/dt(eff) <- -0.3*eff + (CMT==4)*linCmt();"))
+  # here the branches make different calls, so CMT changes the amounts
+  .lc <- function(.cl) paste0("linCmtA(rx__PTR__,t,2,1,1,-1,1,", .cl, ",v,0,0,0,0,ka)")
+  expect_true(
+    "CMT" %in% .vars(paste0("cl2=2*cl;\ny=0;\nif(CMT==4){y=5*", .lc("cl"), "}else{y=", .lc("cl2"), "}\n", .ode))
+  )
+})
