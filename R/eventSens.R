@@ -1886,7 +1886,10 @@
       if (!exists(.n, envir = model, inherits = FALSE)) {
         return(FALSE)
       }
-      !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
+      .e <- get(.n, envir = model)
+      # tad0()/tafd0() stay calls, which free_symbols() does not list
+      !any(.rxEventSensFreeSyms(.e) %in% .t) &&
+        !grepl("\\b(tad|tafd|tad0|tafd0)\\(", paste(.e))
     },
     logical(1)
   ))
@@ -1996,7 +1999,8 @@
       }
     }
   }
-  # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block)
+  # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block);
+  # a right-hand side that reads the time takes them by differences instead
   .diag <- !is.na(.c0) && .c2e(.c0, .c0)[1] >= 0L
   .move <- .ok && (!auto || !is.na(.c1) || .diag)
   .hc <- unlist(lapply(.sp, function(.a) {
@@ -2237,11 +2241,10 @@
 #' @param e symengine total derivative over the stand-ins.
 #' @param tz `.rxEventSensTlZ()` result.
 #' @param q2 calcSens2 parameters, in the order of the second-order slots.
-#' @param slot3 Third-order slot (`list(p, q, r, s)`, `s` 0-based of `n3`), or `NULL`.
-#' @param n3 Number of third-order slots.
+#' @param slot3 Third-order parameters (`list(p, q, r)`), or `NULL`.
 #' @return `e` with the slots and the calls substituted.
 #' @noRd
-.rxEventSensTlBack <- function(e, tz, q2 = character(0), slot3 = NULL, n3 = 0L) {
+.rxEventSensTlBack <- function(e, tz, q2 = character(0), slot3 = NULL) {
   .tl <- tz$tl
   ## in a steady-state bolus its own tlast() moves by the lag instead, and its tad0() does not (.rxEventSensFHist())
   .on <- function(j) if (j %in% tz$own) 1 - symengine::S("rxEsSsRec") else 1
@@ -2250,10 +2253,11 @@
     .c <- .tl$calls[[.j]]
     if (!is.null(slot3)) {
       .s <- paste0("rx__sens_", tz$z[.j], "_BY_", slot3$p, "_BY_", slot3$q, "_BY_", slot3$r, "__")
+      .i3 <- match(c(slot3$p, slot3$q, slot3$r), .tl$params) - 1L
       e <- symengine::subs(
         e,
         symengine::Symbol(.s),
-        .on(.j) * .c$sgn * .rxTlSym(.tl, .c, 0L, np2 = .np2, s3 = slot3$s, n3 = n3)
+        .on(.j) * .c$sgn * .rxTlSlot3(.tl, .c$k, .i3[1], .i3[2], .i3[3], .np2)
       )
     }
     for (.p in seq_along(.tl$params)) {
@@ -2420,7 +2424,7 @@
     if (is.null(.d)) {
       return("0")
     }
-    .d <- .rxEventSensTlBack(.d, tz, .q2All, list(p = .p, q = .q, r = .r, s = s - 1L), nrow(.slots3))
+    .d <- .rxEventSensTlBack(.d, tz, .q2All, list(p = .p, q = .q, r = .r))
     .rxEventSensFromSE(.d)
   }
   .build <- function(cmts, kind) {
