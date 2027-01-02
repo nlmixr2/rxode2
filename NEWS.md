@@ -2786,6 +2786,14 @@
 
 ### Solving
 
+- A `d/dt()` that reads `lag()`, `diff()`, `lead()`, `first()`, `last()` (or
+  their `0` forms) of a variable, covariate or time steps at every record, so
+  `liblsoda`, `lsoda`, `lsode`, `bdf`, `cvode` and the `dense = TRUE` solvers
+  now stop and restart there.  They stepped past observation records, giving a
+  wrong solve that was not smooth in the parameters (#2792).
+- A model swapped into another model's solve (`ind_solve_peer()`, as nlmixr2est
+  does) now restarts at every record when its own `d/dt()` reads `lag()`,
+  `diff()`, ...; it followed the model the solve was set up with (#2818).
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as
   for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe

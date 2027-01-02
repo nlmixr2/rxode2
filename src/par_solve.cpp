@@ -1120,6 +1120,8 @@ thread_local double *rxPeerLhsTls = NULL;
 static thread_local bool rxPeerSplitOn = false;
 static thread_local const int *rxPeerSplit = NULL;
 static thread_local int rxPeerSplitN = 0;
+// flags["histRec"] of the peer an ind_solve() swap installed on this thread; -1: the installed model's
+static thread_local int rxPeerHistRec = -1;
 #define RX_SPLIT_BOLUS(rx) (rxPeerSplitOn ? rxPeerSplit : (rx)->splitBolus)
 #define RX_SPLIT_BOLUS_N(rx) (rxPeerSplitOn ? rxPeerSplitN : (rx)->splitBolusN)
 
@@ -1140,6 +1142,7 @@ static void rxDydtSwapReset(void) {
   rxPeerFnsTls = NULL;
   rxPeerLhsTls = NULL;
   rxDydtFullHint = NULL;
+  rxPeerHistRec = -1;
   rxInisSwap = NULL; // also set by a solve of the installed model, which has no depth
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
@@ -2394,6 +2397,37 @@ static void rxBandSwapSet(t_dydt d) {
   rxBandSwapN = n;
 }
 
+// The loaded models whose d/dt() reads lag()/diff()/... (flags["histRec"]), by
+// dydt entry points: each registers itself when its dll loads and leaves when it
+// unloads (generated _rxHistRecReg()), so a peer needs no field in rx_peer_fns.
+// Written between solves only.
+static std::vector<DL_FUNC> rxHistRecModels;
+
+extern "C" void _rxHistRecRegister(int on, DL_FUNC dydtF) {
+  auto it = std::find(rxHistRecModels.begin(), rxHistRecModels.end(), dydtF);
+  if (on && it == rxHistRecModels.end()) rxHistRecModels.push_back(dydtF);
+  if (!on && it != rxHistRecModels.end()) rxHistRecModels.erase(it);
+}
+
+static bool rxHistRecFind(DL_FUNC d) {
+  return std::find(rxHistRecModels.begin(), rxHistRecModels.end(), d) != rxHistRecModels.end();
+}
+
+extern "C" int rxModelHistRec;
+// Does the d/dt() of the model this thread solves read lag()/diff()/..., which
+// steps at every record?
+extern "C" int rxHistRec(void) {
+  return rxPeerHistRec >= 0 ? rxPeerHistRec : rxModelHistRec;
+}
+
+// The flag of an ind_solve() swap, each callback on its own (NULL: the installed
+// model's); restarting is the safe side, so any lagged one sets it
+static int rxHistRecSwap(t_dydt d, t_dydt_lsoda_dum l, t_dydt_liblsoda lls) {
+  if (d == NULL && l == NULL && lls == NULL) return -1;
+  if (rxModelHistRec && (d == NULL || l == NULL || lls == NULL)) return 1;
+  return rxHistRecFind((DL_FUNC) d) || rxHistRecFind((DL_FUNC) l) || rxHistRecFind((DL_FUNC) lls);
+}
+
 static void rxBandModelRemove(int i) {
   rxBandModels[i] = rxBandModels[rxBandModelsN - 1];
   rxBandModels[rxBandModelsN - 1] = rxBandModelEntry();
@@ -2907,7 +2941,6 @@ static thread_local int _rxEvidRequeueId  = -1;
 static thread_local int _rxEvidRequeueIdx = -1;
 // the model has a push statement (rxData.cpp; flags["evid_"])
 extern "C" int rxModelEvidPush;
-extern "C" int rxModelHistRec;
 void rxCovJumpTimes(rx_solve *rx, rx_solving_options_ind *ind, std::vector<int> &has, std::vector<double> &rec,
                     std::vector<double> &times, std::vector<double> &jumps, std::vector<char> &how);
 void rxCovStretch(double t0, double t1, double tm);
@@ -2937,7 +2970,7 @@ struct rxCovSteps {
 // record when d/dt() reads lag()/diff()/....  Such a step also reads past the
 // record, so none is passed when a covariate changes anywhere in the timeline
 static inline bool rxPassObs(rx_solve *rx, rx_solving_options_ind *ind, int i, rxCovSteps &cov) {
-  return !rxModelHistRec && isPassObsEs(getEvid(ind, ind->ix[i])) &&
+  return !rxHistRec() && isPassObsEs(getEvid(ind, ind->ix[i])) &&
     !cov.any(rx, ind);
 }
 
@@ -8882,7 +8915,7 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   double tc = ind->timeThread[ind->ix[ind->n_all_times - 1]];
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    if (rxModelHistRec || !isPassObsEs(getEvid(ind, raw))) {
+    if (rxHistRec() || !isPassObsEs(getEvid(ind, raw))) {
       tc = ind->timeThread[raw];
       break;
     }
@@ -8993,7 +9026,7 @@ struct rxLsodaStop {
     // already stepped to: lsoda refuses that tcrit, and what it computed past it
     // lacks the dose.  It starts again from here
     if (pushed >= 0 && pushed != ind->nPushedExtra) *state = 1;
-    if (rxModelHistRec) return xout;
+    if (rxHistRec()) return xout;
     if (rec < i || n != ind->n_all_times || pushed != ind->nPushedExtra) {
       n = ind->n_all_times;
       pushed = ind->nPushedExtra;
@@ -9530,7 +9563,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       // (a modeled rate()/dur() start only: a dose record, not an observation or a reset)
       if (op->adjoint && getEvid(ind, _lsRaw) != 3 && !isObs(getEvid(ind, _lsRaw))) lsAdjPostEvent(_lsRaw, yp);
       // lag()/diff()/... in d/dt() step here
-      if (rxModelHistRec) ctx->state = 1;
+      if (rxHistRec()) ctx->state = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
@@ -10077,7 +10110,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         istate = 1;
       }
       // lag()/diff()/... in d/dt() step here
-      if (rxModelHistRec) istate = 1;
+      if (rxHistRec()) istate = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Copy to next solve so when assigned to
       // yp=ind->solve[neq[0]*i]; it will be the prior values
@@ -10304,7 +10337,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         istate = 1;
       }
       // lag()/diff()/... in d/dt() step here
-      if (rxModelHistRec) istate = 1;
+      if (rxHistRec()) istate = 1;
       int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
@@ -11998,9 +12031,9 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       if (!isSameTimeDop(xout, xp)) {
         dc.obs_next    = last_key_i + 1;
         dc.segment_end = i - 1;
-        // the observation before the reset may have closed the segment itself:
-        // with delay() run the (empty) one anyway, it records the history up to
-        // the reset
+        // the observation before the reset may have closed the segment itself
+        // (a histRec model closes every obs): with delay() run the (empty) one
+        // anyway, it records the history up to the reset
         if (dc.obs_next <= dc.segment_end || ind->delayHistOn) {
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
@@ -12033,7 +12066,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           if (!isSameTimeDop(ind->extraDoseNewXout, xp)) {
             // Dense dop853 from xp to extraDoseNewXout, filling obs in this range.
             dc.obs_next    = last_key_i + 1;
-            dc.segment_end = (need_seg && !rxModelHistRec) ? i : i - 1;
+            dc.segment_end = (need_seg && !rxHistRec()) ? i : i - 1;
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
             idid = denseSegmentSolve(rx, op, ind, neq, c_dydt, xp,
@@ -12067,7 +12100,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
           // when d/dt() reads lag()/diff()/..., every obs closes its own
           // segment and is left to updateSolve() below: a calc_lhs() in the
           // callback too would move the lag on twice
-          dc.segment_end = (need_seg && !rxModelHistRec) ? i : i - 1;
+          dc.segment_end = (need_seg && !rxHistRec()) ? i : i - 1;
 
           preSolve(op, ind, xp, xout, yp);
           neq[0] = eff - op->numLin - op->numLinSens - op->numLinCarry;
@@ -13196,6 +13229,8 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   // a peer uses its own registered band (rxSetModelBand())
   rxBandSwapSet(swapD ? c_dydt : NULL);
+  const int prevHistRec = rxPeerHistRec;
+  rxPeerHistRec = rxHistRecSwap(swapD ? c_dydt : NULL, swapL ? dydt_lsoda : NULL, rxDydtLlsSwap);
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
     rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;
@@ -13217,6 +13252,7 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   rxBandSwapMl = prevBand[0];
   rxBandSwapMu = prevBand[1];
   rxBandSwapN = prevBand[2];
+  rxPeerHistRec = prevHistRec;
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
