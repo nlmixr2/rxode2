@@ -51,13 +51,16 @@ that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
 reverse stages of \verb{W_a' H W_b}, with \code{H} the \verb{(y, hvp)} Hessian of the
 stage costate times the right-hand side and \code{W_d} the tangent along \code{d};
 with \code{passes}, given \code{outSeed} (per subject \verb{nObs x nOut}), also
-\code{pairOut}.  With \code{liblsodaadj} the pair
+\code{pairOut}.  With \code{liblsodaadj}, and the one-step methods when \code{all} and \code{allBase} are \code{TRUE}, the pair
 terms of doses, dosing modifiers and steady states are included; the caller
 must dose the tangent states as well (a tangent state that should jump and
-does not gives wrong pair rows).  Records and engines without these terms
-give \code{NaN}.  \code{hess = TRUE} takes
+does not gives wrong pair rows).  Rows that cannot be formed are \code{NaN},
+with a warning that says why.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
-Hessian (one call per stage).}
+Hessian (one call per stage).  \code{contract} (\code{"liblsodaadj"}, with \code{all} and \code{jac$blk}, whose last block is the
+state of \code{.rxAdjointExpand(contract = )}): the rows of a contracted second-order set; per subject (a column) the
+q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+The sets are then those of \code{src/adjContract.h}; the ones after the contracted one have no rows (\code{NA}).}
 
 \item{passes}{optional K-set route: a list of backward passes over ONE
 forward solve, each a list of cover sets (each as \code{cover});
@@ -86,7 +89,8 @@ with h J_cc below -100) cannot be verified: it comes back with \code{NA} gradien
 warning that says how many subjects could not be verified.  \code{check = FALSE} returns those unverified values,
 with info flag 2.  Subjects without such steps are never affected.}
 
-\item{allBase}{\code{TRUE}: \code{object} is a plain model solved by \code{"liblsodaadj"} with every state (its sensitivity
+\item{allBase}{\code{TRUE}: \code{object} is a plain model solved by \code{"liblsodaadj"} or a one-step method with
+every state (its sensitivity
 states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
 rows whose tangents are the model's own sensitivity states; \code{np} is then 0 and a cover has one column per state.}
 }
@@ -96,10 +100,10 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and \code{nObs}
 (observations the engine passed to the seed callback, \code{-1} if none);
 with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
-\code{pairs} also \code{pair} and, as available, \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
-row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
-over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
-verified, 2 when \code{check = FALSE} returned its unverified values.
+\code{pairs} also \code{pair} and, as available, \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix
+with one row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most
+negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was
+flagged or could not be verified, 2 when \code{check = FALSE} returned its unverified values.
 }
 \description{
 Entry of the seeded adjoint: solves an adjoint-expanded model (built by

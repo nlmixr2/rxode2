@@ -93,17 +93,22 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
       ndoses = unlist(.ndoses, use.names = FALSE)
     ))
   }
-  .dt <- data.table::as.data.table(dat)
-  .idCol <- grep("^id$", names(.dt), ignore.case = TRUE, value = TRUE)[1]
-
+  # only the id column and evid are summarized, so take those two rather than
+  # copying every column of the data into a data.table
+  .idCol <- grep("^id$", names(dat), ignore.case = TRUE, value = TRUE)[1]
+  .evid <- dat[["evid"]]
   if (is.na(.idCol)) {
     .ret <- rxMemSummary(
-      nobs = sum(.dt[["evid"]] == 0L, na.rm = TRUE),
-      ndoses = sum(.dt[["evid"]] != 0L, na.rm = TRUE)
+      nobs = sum(.evid == 0L, na.rm = TRUE),
+      ndoses = sum(.evid != 0L, na.rm = TRUE)
     )
   } else {
-    .agg <- .dt[, list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)), by = .idCol]
-    .ret <- rxMemSummary(id = .agg[[.idCol]], nobs = .agg$nobs, ndoses = .agg$ndoses)
+    .dt <- data.table::data.table(.rxMemSumId = dat[[.idCol]], evid = .evid)
+    .agg <- .dt[,
+      list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)),
+      by = ".rxMemSumId"
+    ]
+    .ret <- rxMemSummary(id = .agg[[".rxMemSumId"]], nobs = .agg$nobs, ndoses = .agg$ndoses)
   }
   .ret
 }
@@ -249,6 +254,20 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   }
   c(.nBase, as.integer(.nFp %/% .nBase))
 }
+#' Whether a solve keeps the states an alag() was read with
+#'
+#' Mirrors `lagStateKeep()` in `inst/include/rxode2parseGetTime.h`: a
+#' sensitivity model (with `rx__sens_` states, or the `rx_as_` ones of an
+#' adjoint) whose `alag()` reads a state (`needSortAlagState`).
+#'
+#' @param mv `rxModelVars()` of the model.
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.rxMemKeepsLagState <- function(mv) {
+  (length(mv[["sens"]]) > 0L || any(startsWith(mv[["state"]], "rx_as_"))) &&
+    isTRUE(bitwAnd(as.integer(mv[["needSort"]]), 32L) != 0L)
+}
+
 #' How many ODE states delay() looks back on
 #'
 #' Mirrors the `op->nDelayState` build in `src/rxData.cpp`: the states carrying
@@ -295,6 +314,91 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     if (.hasF) 2L else 1L
   }
 }
+#' Whether event data have a modeled `rate()`/`dur()` dose
+#'
+#' Mirrors `rxModeledDoseRecords()` in `src/rxData.cpp` for data not yet
+#' translated: a -1/-2 in `rate` or `dur`, or a classic evid with the modeled
+#' rate (9) or duration (8) flag.
+#'
+#' @param dat Event data with an `evid` column.
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.rxMemHasModeledDose <- function(dat) {
+  if (is.rxEt(dat)) {
+    # a large event table is an empty shell: its records are in the groups
+    for (.g in .etGetGroups(.rxEtEnv(dat))) {
+      if (.rxMemHasModeledDose(as.data.frame(.g$data))) {
+        return(TRUE)
+      }
+    }
+    return(FALSE)
+  }
+  for (.col in which(tolower(names(dat)) %in% c("rate", "dur"))) {
+    # unclass(): an rxRateDur or rxEvid column matches as text
+    .x <- unclass(dat[[.col]])
+    if (any(.x == -1 | .x == -2, na.rm = TRUE)) {
+      return(TRUE)
+    }
+  }
+  .evid <- unclass(dat[["evid"]])
+  if (!is.numeric(.evid)) {
+    return(FALSE)
+  }
+  # only a hand-encoded internal evid carries a modeled rate or duration, and
+  # ordinary data has none, so test for one before decoding: the decode builds
+  # a record-length temporary per operation and hashes one of them for %in%
+  if (!any(.evid >= 100, na.rm = TRUE)) {
+    return(FALSE)
+  }
+  .rateI <- (.evid[!is.na(.evid) & .evid >= 100] %/% 10000) %% 10
+  any(.rateI == 8 | .rateI == 9)
+}
+
+#' Whether a model splits a bolus into a modeled infusion
+#'
+#' @param model Model given to `rxMemoryEstimate()`, or `NULL`.
+#' @return `TRUE` with `splitInfusionBolus()` or `splitBolusInfusion()`
+#' @noRd
+.rxMemSplitsModeled <- function(model) {
+  if (is.null(model)) {
+    return(FALSE)
+  }
+  .mv <- rxModelVars(model)
+  any(c(.mv[["splitInfusionBolus"]], .mv[["splitBolusInfusion"]]) > 0)
+}
+
+#' Own dose and time records a solve allocates
+#'
+#' Mirrors `rxOwnRecordsAlloc()` in `src/rxData.cpp`: only data with a modeled
+#' `rate()`/`dur()` dose get them, one block per simulation after the first and
+#' one for the first when its subjects share records (`et(id=)` groups, or
+#' `nSub` copies).
+#'
+#' @param dat Data given to `rxMemoryEstimate()`.
+#' @param indOwnAlloc 1 when every individual has its own arrays anyway.
+#' @param nsim Number of simulations.
+#' @param nSubCopies Whether `rxControl(nSub=)` copies the subjects.
+#' @param blockN Records of one simulation plus a guard slot per subject.
+#' @param splitModeled Whether the model turns boluses into modeled infusions.
+#' @return Number of records; -1 when `dat` does not show the doses (an
+#'   `rxMemSummary()`), for `nsim - 1` blocks.
+#' @noRd
+#' @author Matthew L. Fidler
+.rxMemOwnRecords <- function(dat, indOwnAlloc, nsim, nSubCopies, blockN, splitModeled = FALSE) {
+  if (indOwnAlloc) {
+    return(0)
+  }
+  if (.isRxMemSummary(dat)) {
+    return(-1)
+  }
+  if (!splitModeled && !.rxMemHasModeledDose(dat)) {
+    return(0)
+  }
+  .grouped <- !is.null(attr(dat, "rxHomGroups", exact = TRUE)) ||
+    (is.rxEt(dat) && any(lengths(lapply(.etGroups(.rxEtEnv(dat)), `[[`, "ids")) > 1L))
+  (nsim - 1 + (.grouped || nSubCopies)) * blockN
+}
+
 #' Extract memory-relevant options from an rxControl object
 #'
 #' @param ctrl An \code{rxControl} object.
@@ -770,6 +874,18 @@ rxMemoryEstimate <- function(
 
   .meta <- c("sizeofInd", "rxLlikSaveSize")
   .sizes <- .raw[!names(.raw) %in% .meta]
+  .own <- .rxMemOwnRecords(
+    dat,
+    indOwnAlloc,
+    nsim,
+    !is.null(.ci) && .ci$nSub > 1L,
+    # the solve layout holds a group once: every subject's records, and those rxSolve() adds
+    .nallTotal + .nsubPerSim * (1 + max(0, .solveMaxAllTimes - max(0, .maxAllTimes))),
+    .rxMemSplitsModeled(model)
+  )
+  if (.own >= 0) {
+    .sizes[["gall_timesS"]] <- 2 * .own * 8
+  }
   # an adjoint expansion's backward-work arena, one slice per thread
   # (a companion-only expansion has no dense rx__adjFX_ lhs: its layout comes from the companion)
   # (method 0: the layout alone, whichever one-step method the solve then registers its companion for)
@@ -793,8 +909,32 @@ rxMemoryEstimate <- function(
   }
   # ros4's per-thread stepper scratch, as the method or a composite's stiff
   # secondary ("dop853+ros4")
-  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+  # ros4s (213) runs that stepper for its own steps, over the states and nBase
+  # more sensitivities, with the neq x neq Jacobian it copies them from
+  .method2 <- c(stiff, if (is.null(.ci)) NA_integer_ else .ci$stiff2)
+  if (any(.method2 == 213L, na.rm = TRUE)) {
+    .nb <- if (is.null(model)) {
+      0
+    } else if (.adjCo[2] > 0) {
+      .adjCo[1]
+    } else {
+      .mi$adjNbase
+    }
+    .sizes <- c(
+      .sizes,
+      rxMemoryRos4Components_(as.integer(neq + .nb), as.integer(cores)) +
+        max(1, cores) * 8 * (as.numeric(neq)^2 + 2 * as.numeric(neq + .nb))
+    )
+  } else if (any(.method2 == 13L, na.rm = TRUE)) {
     .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
+  }
+  # the block system of a forward-sensitivity model, for every implicit method
+  .nSens <- if (is.null(model)) 0L else length(rxModelVars(model)$sens)
+  if (.nSens > 0L && .nSens < neq && (rxIsImplicit(stiff) || (!is.null(.ci) && rxIsImplicit(.ci$stiff2)))) {
+    .sizes <- c(
+      .sizes,
+      rxMemorySensBlkComponents_(as.integer(neq), as.integer(neq - .nSens), as.integer(cores))
+    )
   }
   # spline/pchip covariate knot buffers (src/approx.cpp)
   .covInterp <- if (is.null(control)) NULL else control$covsInterpolation
@@ -839,6 +979,17 @@ rxMemoryEstimate <- function(
   .lhsStore <- rxMemoryLhsStoreComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
   if (.lhsStore[["lhsStore"]] > 0) {
     .sizes <- c(.sizes, .lhsStore)
+  }
+  # the states an alag() was read with, for its event sensitivities
+  if (!is.null(model) && .rxMemKeepsLagState(rxModelVars(model))) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryLagStateComponents_(
+        as.double(.nsubPerSim) * nsim,
+        as.double(.doseFrac * .solveNallTotal) * nsim,
+        as.integer(neq)
+      )
+    )
   }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
@@ -911,6 +1062,7 @@ rxMemoryEstimate <- function(
     "indLinExpCache",
     "indLinWork",
     "ros4Work",
+    "sensBlkWork",
     "extraDosing",
     "gpuHostWork",
     "gpuHostState",
@@ -919,15 +1071,18 @@ rxMemoryEstimate <- function(
     # per thread, not per subject
     "subjConst",
     "gInfusionRate",
+    "covStop",
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
-    "adjointKeep",
     "adjointSweep",
     # per solve
     "gomega",
     "gsigma"
   )
+  # bytes this process holds already (the kept adjoint records) are out of the
+  # free RAM: no part of a subject's cost, and not to be taken off it again
+  .heldNames <- "adjointKeep"
   # a chunk is cut by subject id and solves every study of its ids, so the
   # cost of one chunk subject is every study's copy of it
   .nStud <- if (is.null(control$nStud) || is.na(control$nStud)) 1L else max(1L, as.integer(control$nStud))
@@ -936,7 +1091,8 @@ rxMemoryEstimate <- function(
   # subjects that fit beside the fixed buffers of an estimate
   .fit <- function(.e) {
     .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
-    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1, .e$effectiveSubs / .nStud)
+    .held <- sum(vapply(.e[intersect(names(.e), .heldNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed - .held) / max(1, .e$effectiveSubs / .nStud)
     .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
     if (.memPerSub <= 0 || .avail <= 0) {
       return(0)
@@ -1027,11 +1183,13 @@ print.rxMemoryEstimate <- function(x, ...) {
     gsigma = "gsigma (sigma matrix)",
     gall_timesS = "gall_timesS (extra sim times)",
     ordId = "ordId (subject ordering)",
+    covStop = "covStop (times where covariates change, per thread)",
     gInfusionRate = "gInfusionRate (per-thread infusion)",
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
     indLinWork = "indLinWork (per-thread indLin scratch)",
     ros4Work = "ros4Work (per-thread ros4 stepper scratch)",
+    sensBlkWork = "sensBlkWork (per-thread block system of the implicit methods)",
     indOwnAlloc = "indOwnAlloc (per-individual event/solve arrays)",
     gSampleCov = "gSampleCov (resampled covariate index)",
     gEtaPre = "gEtaPre (pre-generated eta draws)",
@@ -1049,6 +1207,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     crossState = "crossState (per-subject crossTime() state)",
     tteRecords = "tteRecords (per-subject tte() record copies)",
     lhsStore = "lhsStore (per-record lhs rows, when on)",
+    lagState = "lagState (states read by alag(), bound)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",

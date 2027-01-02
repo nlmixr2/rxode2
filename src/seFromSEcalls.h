@@ -31,7 +31,7 @@
 enum {
   SE_K_NONE = 0,
   SE_K_LAG,          /* lag/lead/lag0/lead0 */
-  SE_K_DELAY,        /* delay/rxDelayD/rxDelayD2/rxDelayD3 */
+  SE_K_DELAY,        /* delay/rxDelayD/rxDelayD2/rxDelayD3, rxCovSlope(cov, n) */
   SE_K_POLYGAMMA,
   SE_K_SINGLE,       /* .SEsingle */
   SE_K_DOUBLE,       /* .SEdouble */
@@ -70,22 +70,23 @@ static const seFnInfo seFnTab[] = {
   {"rxDelayD",  SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD2", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"rxDelayD3", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"rxCovSlope", SE_K_DELAY, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"polygamma", SE_K_POLYGAMMA, 0, NULL, NULL, NULL, NULL},
   /* .SEsingle */
-  {"rxNot",     SE_K_SINGLE, 0, "(!(", "))", NULL, NULL},
+  {"rxNot",     SE_K_SINGLE, SE_F_ZEROD, "(!(", "))", NULL, NULL},
   {"loggamma",  SE_K_SINGLE, SE_F_1P, "lgamma(", ")", NULL, "lgamma1p"},
   {"abs0",      SE_K_SINGLE, 0, "abs(", ")", NULL, NULL},
   /* .SEdouble (the operator spellings cannot be a symengine call name) */
   {"lbeta",     SE_K_DOUBLE, 0, "lbeta(", ",", ")", NULL},
   {"rxMod",     SE_K_DOUBLE, 0, "(", "%%", ")", NULL},
-  {"rxEq",      SE_K_DOUBLE, 0, "(", "==", ")", NULL},
-  {"rxNeq",     SE_K_DOUBLE, 0, "(", "!=", ")", NULL},
-  {"rxGeq",     SE_K_DOUBLE, 0, "(", ">=", ")", NULL},
-  {"rxLeq",     SE_K_DOUBLE, 0, "(", "<=", ")", NULL},
-  {"rxGt",      SE_K_DOUBLE, 0, "(", ">", ")", NULL},
-  {"rxLt",      SE_K_DOUBLE, 0, "(", "<", ")", NULL},
-  {"rxAnd",     SE_K_DOUBLE, 0, "(", "&&", ")", NULL},
-  {"rxOr",      SE_K_DOUBLE, 0, "(", "||", ")", NULL},
+  {"rxEq",      SE_K_DOUBLE, SE_F_ZEROD, "(", "==", ")", NULL},
+  {"rxNeq",     SE_K_DOUBLE, SE_F_ZEROD, "(", "!=", ")", NULL},
+  {"rxGeq",     SE_K_DOUBLE, SE_F_ZEROD, "(", ">=", ")", NULL},
+  {"rxLeq",     SE_K_DOUBLE, SE_F_ZEROD, "(", "<=", ")", NULL},
+  {"rxGt",      SE_K_DOUBLE, SE_F_ZEROD, "(", ">", ")", NULL},
+  {"rxLt",      SE_K_DOUBLE, SE_F_ZEROD, "(", "<", ")", NULL},
+  {"rxAnd",     SE_K_DOUBLE, SE_F_ZEROD, "(", "&&", ")", NULL},
+  {"rxOr",      SE_K_DOUBLE, SE_F_ZEROD, "(", "||", ")", NULL},
   {"R_pow",     SE_K_DOUBLE, 0, "(", ")^(", ")", NULL},
   {"R_pow_di",  SE_K_DOUBLE, 0, "(", ")^(", ")", NULL},
   {"Rx_pow",    SE_K_DOUBLE, 0, "(", ")^(", ")", NULL},
@@ -660,8 +661,8 @@ static const char *seErrD(seCtx *ctx, const char *fn, const char **args,
     a1[with] = seCat(ctx, "(", args[with], ")+", d, NULL, NULL);
   } else {
     const char *h = seDblToStr(ctx, 0.5 * delta);
-    a1[with] = seCat(ctx, args[with], "-", h, NULL, NULL, NULL);
-    a2[with] = seCat(ctx, args[with], "+", h, NULL, NULL, NULL);
+    a1[with] = seCat(ctx, args[with], "+", h, NULL, NULL, NULL);
+    a2[with] = seCat(ctx, args[with], "-", h, NULL, NULL, NULL);
   }
   return seCat(ctx,
                seCat(ctx, "(", fn, "(", seJoin(ctx, a1, nargs, ","), ")-", fn),
@@ -951,6 +952,21 @@ static const char *seCallSingle(seCtx *ctx, const seCall *c) {
   return seCat(ctx, c->fi->a, a, c->fi->b, NULL, NULL, NULL);
 }
 
+/* .rxModOperand(): `%%` binds tighter than the arithmetic around its operands, so
+   anything but a number or a name is parenthesized */
+static inline const char *seModOperand(seCtx *ctx, const char *s) {
+  const char *p = s;
+  if (isdigit((unsigned char)*p) || *p == '.') {
+    /* a number, with an exponent and its sign (1e-04) */
+    char *end;
+    (void)strtod(p, &end);
+    if (end != p && *end == '\0') return s;
+  }
+  while (isalnum((unsigned char)*p) || *p == '_' || *p == '.') p++;
+  if (p != s && *p == '\0') return s;
+  return seCat(ctx, "(", s, ")", NULL, NULL, NULL);
+}
+
 /* 1. the branches .rxFromSE() takes on the name alone, before anything
    else; NULL when the name has none */
 static const char *seCallEarly(seCtx *ctx, const seCall *c) {
@@ -969,6 +985,10 @@ static const char *seCallEarly(seCtx *ctx, const seCall *c) {
   case SE_K_DOUBLE:
     if (c->nargs != 2) return seFailWhy(ctx, SE_WHY_ARITY);
     if (!seEmitAll(ctx, c->args, 2, 0, ab)) return "";
+    if (strcmp(c->fi->b, "%%") == 0) {
+      ab[0] = seModOperand(ctx, ab[0]);
+      ab[1] = seModOperand(ctx, ab[1]);
+    }
     return seCat(ctx, c->fi->a, ab[0], c->fi->b, ab[1], c->fi->c, NULL);
   default:
     return NULL;

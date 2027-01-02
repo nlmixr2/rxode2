@@ -41,7 +41,7 @@ rxode2parse <- function(
   if (!is.null(.pde)) {
     model <- .pde
   }
-  if (file.exists(model)) {
+  if (.rxIsModelFile(model)) {
     .isStr <- 0L
   } else {
     .isStr <- 1L

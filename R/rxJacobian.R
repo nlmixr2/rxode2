@@ -90,11 +90,18 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'
 #' @param model symengine environment
 #' @param vars Variables
+#' @param by for `vars = FALSE`: the states to differentiate by (all by default)
+#' @param sens names of the sensitivity states whose couplings keep a term with
+#'   a zero sensitivity at 0
 #' @return Jacobian information
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxJacobian <- function(model, vars = TRUE) {
+.rxJacobian <- function(model, vars = TRUE, by = NULL, sens = NULL) {
+  # the columns are parameters: their history moves with them (.rxSEparHistD())
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .rxInjectMatExpOdes(model)
   if (rxIs(vars, "logical")) {
     if (vars) {
@@ -110,9 +117,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
       )
     } else {
       .pars <- NULL
+      # `by`: only the columns of these states (the grid itself is states x states)
       .jac <- rxExpandGrid(
         rxStateOde(model),
-        rxStateOde(model),
+        if (is.null(by)) rxStateOde(model) else intersect(rxStateOde(model), by),
         1L
       )
     }
@@ -152,13 +160,22 @@ rxExpandGrid <- function(x, y, type = 0L) {
     NA
   )
   rxProgress(sum(.keep))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .se <- rep("0", nrow(.jac))
-  .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
-    .l <- eval(parse(text = x["line"]))
-    rxTick()
-    as.character(.l)
-  })
+  .guard <- vector("list", nrow(.jac)) # the terms of a coupling with a sensitivity factor, see .rxJacZeroTerms()
+  .se[.keep] <- vapply(
+    which(.keep),
+    function(.k) {
+      .l <- eval(parse(text = .jac[.k, "line"]))
+      rxTick()
+      if (.jac[.k, 1L] %in% sens) {
+        .g <- .rxJacZeroTerms(.l, sens, unique(.y))
+        if (!is.null(.g)) .guard[[.k]] <<- .g
+      }
+      as.character(.l)
+    },
+    ""
+  )
   ## a symengine zero (as D() gives), assigned after the kept rows so that, as
   ## when every row was evaluated in order, the last row of a name wins
   .zero <- !.keep & !duplicated(.jac[, "sym"], fromLast = TRUE)
@@ -167,11 +184,99 @@ rxExpandGrid <- function(x, y, type = 0L) {
     envir = model
   )
   .se[.keep] <- .rxFromSEvec(.se[.keep])
+  for (.k in which(lengths(.guard) > 0L)) {
+    .g <- .guard[[.k]]
+    .txt <- .rxFromSEvec(.g$term)
+    # one branch for the terms with the same condition
+    .sum <- vapply(split(paste0("(", .txt, ")"), .g$zero), paste, "", collapse = "+")
+    .w <- nzchar(names(.sum))
+    .sum[.w] <- paste0("ifelse(", names(.sum)[.w], ",0,", .sum[.w], ")")
+    .se[.k] <- paste(.sum, collapse = "+")
+  }
   .ret <- paste0(.jac[, "rx"], "=", .se)
   names(.ret) <- names(.se)
   assign("..jacobian", .ret, envir = model)
   rxProgressStop()
   return(.ret)
+}
+
+#' The additive terms of a coupling, those with a sensitivity factor marked
+#'
+#' The coupling `d(s')/dy` of a sensitivity equation is a sum of a derivative of
+#' the model's `f` times sensitivities.  Where the derivative is infinite and the
+#' sensitivity 0 (`x^1.5` at `x = 0`), the product has to be 0, not `0 * Inf`.
+#'
+#' @param e symengine expression
+#' @param sens names of the sensitivity states in `e`
+#' @param states names of the states of the model's own, as in `e`
+#' @return `NULL` when no term needs it; else a list with the `term`s (text) and
+#'   for each the condition `zero` under which it is 0 (`""`: none)
+#' @noRd
+.rxJacZeroTerms <- function(e, sens, states) {
+  .syms <- function(x) vapply(symengine::free_symbols(x), as.character, "")
+  if (!inherits(e, "Basic") || !any(.syms(e) %in% sens)) {
+    return(NULL)
+  }
+  .split <- function(x) {
+    .type <- symengine::get_type(x)
+    if (.type == "Add") {
+      return(unlist(lapply(as.list(symengine::get_args(x)), .split), recursive = FALSE))
+    }
+    if (.type == "Mul") {
+      .a <- as.list(symengine::get_args(x))
+      .w <- which(vapply(.a, function(a) symengine::get_type(a) == "Add" && any(.syms(a) %in% sens), NA))
+      if (length(.w) > 0L) {
+        .rest <- Reduce(`*`, .a[-.w[1L]])
+        return(unlist(
+          lapply(as.list(symengine::get_args(.a[[.w[1L]]])), function(a) .split(a * .rest)),
+          recursive = FALSE
+        ))
+      }
+    }
+    list(x)
+  }
+  # an infinite derivative of a finite f: a fractional or symbolic power, a log
+  .canBlow <- function(x) {
+    .type <- symengine::get_type(x)
+    if (.type %in% c("Symbol", "Integer", "Rational", "RealDouble", "Constant")) {
+      return(FALSE)
+    }
+    .a <- as.list(symengine::get_args(x))
+    # a whole exponent, also written -2.0 (Rx_pow_di()), is a pole of f itself
+    .pow <- if (.type == "Pow") suppressWarnings(as.numeric(as.character(.a[[2L]]))) else 0
+    if ((is.na(.pow) || .pow != round(.pow)) && any(.syms(.a[[1L]]) %in% states)) {
+      return(TRUE)
+    }
+    (.type == "Log" && any(.syms(x) %in% states)) || any(vapply(.a, .canBlow, NA))
+  }
+  .term <- .split(e)
+  .zero <- vapply(
+    .term,
+    function(x) {
+      .a <- if (symengine::get_type(x) == "Mul") as.list(symengine::get_args(x)) else list(x)
+      .isSens <- vapply(
+        .a,
+        function(a) {
+          if (symengine::get_type(a) == "Pow") {
+            a <- as.list(symengine::get_args(a))[[1L]]
+          }
+          as.character(a) %in% sens
+        },
+        NA
+      )
+      # other coefficients (rational in the states) are finite where dydt() is
+      if (!any(.isSens) || !any(vapply(.a[!.isSens], .canBlow, NA))) {
+        return("")
+      }
+      .s <- vapply(.a[.isSens], function(a) .syms(a)[1L], "")
+      paste0(.s, "==0", collapse = "||")
+    },
+    ""
+  )
+  if (!any(nzchar(.zero))) {
+    return(NULL)
+  }
+  list(term = vapply(.term, as.character, ""), zero = .zero)
 }
 
 #' Full-system Jacobian for a first-order forward-sensitivity model, reusing F_X
@@ -456,10 +561,91 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .zero
 }
 
+# An initial condition that reads another state (`b(0) <- 2*a`) reads what inis() has set by
+# then: put that in before differentiating.  A state inis() does not set (a numeric x(0) or
+# none) stays a symbol, since inits= or a steady-state dose can give it another value; `start`
+# puts in its default value at the start instead.
+# `asWritten`: the model solved is the text itself, where a variable keeps the value it was
+# given before a later x(0) line; otherwise it is the text with the variables put in.
+.rxSensIniSubs <- function(model, state, start = FALSE, asWritten = start) {
+  # in the model's order: an initial condition reads only those set before it
+  .norm <- sub(";\\s*$", "", strsplit(rxNorm(model$..mv), "\n", fixed = TRUE)[[1]])
+  .lines <- lapply(state, function(.s) which(startsWith(.norm, paste0(.s, "(0)="))))
+  .pos <- stats::setNames(vapply(.lines, function(.l) max(0L, .l), integer(1)), state)
+  .isNum <- vapply(.lines, function(.l) all(.rxIsNumText(sub("^[^=]*=", "", .norm[.l]))), logical(1))
+  .num <- state[.pos > 0L & .isNum]
+  .expr <- state[order(.pos)]
+  .expr <- .expr[.expr %in% state[!.isNum]]
+  .put <- function(ini, p, value) symengine::subs(ini, symengine::Symbol(.rxSEres(p)), value)
+  .set <- if (start) .num else character(0)
+  for (.s in .expr) {
+    .nm <- paste0("rx_", .s, "_ini_0__")
+    .ini <- get0(.nm, envir = model, inherits = FALSE)
+    if (inherits(.ini, "Basic")) {
+      .early <- if (asWritten) .rxSensIniEarly(.norm, .pos, .s, .expr) else character(0)
+      for (.p in setdiff(.set, .early)) {
+        .ini <- .put(.ini, .p, get(paste0("rx_", .p, "_ini_0__"), envir = model))
+      }
+      # the state itself and those set after it start at zero; the
+      # sensitivity lines, which come last, would read their final values
+      for (.p in union(.early, setdiff(if (start) state else .expr, .set))) {
+        .ini <- .put(.ini, .p, symengine::S("0"))
+      }
+      assign(.nm, .ini, envir = model)
+    }
+    .set <- c(.set, .s)
+  }
+}
+
+# The states of `expr` whose x(0) line (at `pos`) comes after the line at which the initial
+# condition of state `s` reads them, through the variables it is written with
+.rxSensIniEarly <- function(norm, pos, s, expr) {
+  .m <- regexpr("[=~]", norm)
+  .lhs <- ifelse(.m > 0L, substr(norm, 1L, .m - 1L), "")
+  .first <- stats::setNames(rep(Inf, length(expr)), expr)
+  .todo <- pos[[s]]
+  .seen <- integer(0)
+  while (length(.todo) > 0L) {
+    .at <- .todo[1L]
+    .todo <- .todo[-1L]
+    .seen <- c(.seen, .at)
+    .v <- tryCatch(all.vars(str2lang(substring(norm[.at], .m[.at] + 1L))), error = function(e) character(0))
+    .r <- intersect(.v, expr)
+    .first[.r] <- pmin(.first[.r], .at)
+    .def <- vapply(setdiff(.v, expr), function(.x) max(0L, which(.lhs[seq_len(.at - 1L)] == .x)), integer(1))
+    .todo <- union(.todo, setdiff(.def[.def > 0L], .seen))
+  }
+  expr[pos[expr] > .first]
+}
+
+# The states an initial condition still reads after .rxSensIniSubs()
+.rxSensIniReads <- function(ini, state) {
+  if (!inherits(ini, "Basic")) {
+    return(character(0))
+  }
+  state[.rxSEres(state) %in% .rxEventSensFreeSyms(ini)]
+}
+
+# The parameters of a row of the sensitivity grid (rxExpandSens_() order), given
+# its index in the full grid
+.rxSensRowVars <- function(i, ns, vars, vars2, vars3) {
+  .i <- (i - 1L) %/% ns
+  .ret <- vars[.i %% length(vars) + 1L]
+  .i <- .i %/% length(vars)
+  if (!is.null(vars2)) {
+    .ret <- c(.ret, vars2[.i %% length(vars2) + 1L])
+    .i <- .i %/% length(vars2)
+  }
+  if (!is.null(vars3)) {
+    .ret <- c(.ret, vars3[.i + 1L])
+  }
+  .ret
+}
+
 # Structural pattern of the first-order sensitivity states, from the model's
 # expression graph and without differentiating: a logical matrix, states x vars,
 # FALSE where d(state)/d(var) is zero for sure.  An entry is TRUE when the state's
-# initial value or right-hand side reads the variable, or the right-hand side reads
+# initial value or right-hand side reads the variable, or one of them reads
 # a state whose entry is TRUE (closure over the state dependencies).  A superset of
 # the non-zero states (a cancelled term stays TRUE; .rxSensPrune() removes those).
 # Needs only the symengine environment, so it can be computed once per fit.
@@ -478,7 +664,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .dep <- matrix(FALSE, length(state), length(state))
   for (.k in seq_along(state)) {
-    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k])
+    .dep[, .k] <- .reads(.fs, state[.k], .stSe[.k]) | .reads(.ic, state[.k], .stSe[.k])
   }
   repeat {
     .new <- .nz | ((.dep %*% .nz) > 0)
@@ -662,6 +848,55 @@ rxExpandGrid <- function(x, y, type = 0L) {
   acc
 }
 
+# The switch of `d` = a - b (a comparison `a op b`) on the dose clock: the time-free
+# root tlast(x) + g of an expression linear in tad(x) or t - tlast(x) (tfirst() too, and the
+# 0 forms).  A list with the root, g, the `clock` as the comparison reads it and the sign
+# of its factor; NULL when `d` is not of that shape.
+.rxClockRoot <- function(d) {
+  .c <- .rxTlCalls(d)
+  if (length(.c) != 1L) {
+    return(NULL)
+  }
+  .c <- .c[[1L]]
+  .fn <- symengine::get_name(.c)
+  .tad <- .fn %in% c("tad0", "tafd0")
+  .z <- symengine::Symbol("rx_tlZ_")
+  .d <- symengine::subs(d, .c, .z)
+  .t <- intersect(c("t", "time", "rx_time_pk"), .rxEventSensFreeSyms(.d))
+  if (length(.t) != !.tad) {
+    return(NULL)
+  }
+  .f <- symengine::D(.d, .z)
+  if (!.tad) {
+    .f <- -.f
+    if (paste(symengine::expand(symengine::D(.d, symengine::S(.t)) - .f)) != "0") {
+      return(NULL)
+    }
+  }
+  .m <- suppressWarnings(as.numeric(as.character(.f)))
+  if (is.na(.m) || .m == 0) {
+    return(NULL)
+  }
+  .clock <- if (.tad) .z else symengine::S(.t) - .z
+  .g <- symengine::expand(.clock - .d / .f)
+  ## tlast0()/tfirst0() are 0 before the first dose, where `t > tlast0() + g` switches at g; tad0() is 0 until then
+  .last <- symengine::Function(
+    if (!.tad) {
+      .fn
+    } else if (.fn == "tad0") {
+      "tlast"
+    } else {
+      "tfirst"
+    }
+  )
+  list(
+    root = .last(symengine::get_args(.c)[[1L]]) + .g,
+    g = .g,
+    clock = if (.tad) as.character(.c) else paste0("(", .t, "-", as.character(.c), ")"),
+    sign = sign(.m)
+  )
+}
+
 # The tlast()/tfirst() calls of the right-hand side whose dose time moves with
 # a calcSens parameter through a modeled alag().  Their sensitivities are the
 # dose-time slots `rx__tls_<i>__` the solver sets at each dose (_rxTlS() in
@@ -679,6 +914,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
         return(FALSE)
       }
       .hold <- .rxEventSensDelayHold(.l)
+      ## a state it reads moves with the parameters (its slot is 0 where it does not)
+      if (.rxEventSensReads(.hold$sym, state)) {
+        return(TRUE)
+      }
       any(vapply(
         params,
         function(.p) {
@@ -743,10 +982,31 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(calls = .ret, ns = .ns, params = params)
 }
 
-# d(expr)/d(call) for a tlast()/tfirst() call
+# The comparisons and logical functions in a symengine expression (the outermost ones)
+.rxTlCmp <- function(e) {
+  if (is.numeric(e)) {
+    return(list())
+  }
+  if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% .rxSEstepFun) {
+    return(list(e))
+  }
+  unlist(lapply(as.list(symengine::get_args(e)), .rxTlCmp))
+}
+
+# d(expr)/d(call) for a tlast()/tfirst() call.  A comparison is constant between its
+# switches (the jump there is a separate term, .rxEventSensMtime()), so its derivative is 0
 .rxTlD <- function(expr, call) {
   .z <- symengine::Symbol("rx_tlZ_")
-  symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  .cmp <- .rxTlCmp(expr)
+  .cz <- lapply(seq_along(.cmp), function(.i) symengine::Symbol(paste0("rx_tlC", .i, "_")))
+  for (.i in seq_along(.cmp)) {
+    expr <- symengine::subs(expr, .cmp[[.i]], .cz[[.i]])
+  }
+  .d <- symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  for (.i in seq_along(.cmp)) {
+    .d <- symengine::subs(.d, .cz[[.i]], .cmp[[.i]])
+  }
+  .d
 }
 
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
@@ -848,6 +1108,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
   prune = getOption("rxode2.sensPrune", FALSE),
   share = FALSE
 ) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -888,7 +1151,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .malert("calculate sensitivities")
     rxProgress(dim(.grd)[1])
-    on.exit(.rxProgressExit())
+    on.exit(.rxProgressExit(), add = TRUE)
     lapply(c(.grd$ddtS, .grd$ddS2), function(x) {
       assign(x, symengine::Symbol(x), envir = model)
     })
@@ -898,11 +1161,34 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
+    ## lag()/diff() of a calculated variable that moves with a parameter
+    .vars <- c(list(vars), if (!missing(vars2)) list(vars2), if (!missing(vars3)) list(vars3))
+    .hist <- .rxHistSensInfo(model, unique(unlist(.vars)))
+    if (!is.null(.hist) && length(.vars) > 2L) {
+      .rxHistStop(.hist$hist$var[1L], "in the third order (calcSens3)")
+    }
+    if (!is.null(.hist) && length(.vars) > 1L && isTRUE(model$..mv$flags[["hasDelay"]] == 1L)) {
+      .rxHistStop(.hist$hist$var[1L], "together with delay() beyond the first order")
+    }
     ## the shared text (not with a delay())
     .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
+    .rxSensIniSubs(model, .state)
+    .iniChain <- .state[vapply(
+      .state,
+      function(.s) length(.rxSensIniReads(get0(paste0("rx_", .s, "_ini_0__"), envir = model), .state)) > 0L,
+      logical(1)
+    )]
+    .chain <- character(0)
+    .full <- as.integer(rownames(.grd))
     ## a row the model's structure makes zero is never built (see .rxSensPattern())
     .skip <- rep(FALSE, nrow(.grd))
-    if (isTRUE(prune) && missing(vars2) && .rxSensCanPrune(model, .state) && !.rxSensHasEvents(model, .state)) {
+    if (
+      isTRUE(prune) &&
+        missing(vars2) &&
+        is.null(.hist) &&
+        .rxSensCanPrune(model, .state) &&
+        !.rxSensHasEvents(model, .state)
+    ) {
       .skip <- !as.vector(.rxSensPattern(model, .state, vars))
       for (.i in which(.skip)) {
         assign(.grd$ddtS[.i], symengine::S("0"), envir = model)
@@ -914,9 +1200,21 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
       if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
+        .s <- .state[(.full[.i] - 1L) %% length(.state) + 1L]
+        if (.s %in% .iniChain) {
+          ## it reads a state inis() does not set: chain through that state's sensitivities
+          .v <- .rxSensRowVars(.full[.i], length(.state), vars, .rxSensArgOrNull(vars2), .rxSensArgOrNull(vars3))
+          .l <- .rxIndLinChainD(get(.x[["s0"]], envir = model), .v, .state, .rxSEres(.state), .rxSEres(.v))
+          .l <- .rxSensSubZero(.l, model$..sensZero)
+          assign(paste0("rx_", .x[["ddS2"]], "_ini_0__"), .l, envir = model)
+          .chain <- c(.chain, .x[["ddS2"]])
+        }
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
       rxTick()
+    }
+    if (!is.null(.hist)) {
+      .se <- .rxHistSensAugment(model, .grd, .se, .hist, .state, .vars)
     }
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
@@ -947,6 +1245,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se
+    for (.i in which(.grd$ddS2 %in% .chain & !is.na(.s0se))) {
+      ## without the sensitivities just dropped, which are zero
+      .l <- .rxSensSubZero(get(paste0("rx_", .grd$ddS2[.i], "_ini_0__"), envir = model), .dr$zero)
+      .s0se[.i] <- if (paste(.l) == "0") NA_character_ else as.character(.l)
+    }
     ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
     .ret <- character(0)
     .defs <- character(0)
@@ -1072,7 +1375,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .malert("calculate adjoint sensitivities")
   rxProgress(length(states) * (length(.state) + length(vars)))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .ret <- character(0)
   for (.k in states) {
     ## costate block: for each state i, -sum_j (df_j/dy_i) * lambda_{k,j}
@@ -1126,10 +1429,28 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
 }
 
+#' The covariate-interpolation and dose-splitting directives of a model
+#'
+#' A model rebuilt from its symengine expressions has none of them, and then
+#' solves with the default interpolation and the unsplit doses.
+#'
+#' @param mv model variables
+#' @return character vector of the directive lines (`nocb(WT)`,
+#'     `splitBolus(depot, depot, central)`), without the closing semicolon
+#' @noRd
+.rxDirectiveLines <- function(mv) {
+  .re <- paste0(
+    "^(locf|linear|nocb|midpoint|spline|pchip|",
+    "splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]"
+  )
+  .norm <- strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]
+  sub(";[[:space:]]*$", "", grep(.re, .norm, value = TRUE))
+}
+
 #' Get the state information for the current model
 #'
 #' @param obj rxode2 model that can take rxModelVars
-#' @return character vector of initial preserved states (state),
+#' @return character vector of initial preserved states and directives (state),
 #'     extra states (statef) and dvid translation information
 #'     (dvid). This is used in generating the final rxode2 model.
 #' @author Matthew Fidler
@@ -1160,6 +1481,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     )
   } else {
     .dvidF <- ""
+  }
+  .directive <- .rxDirectiveLines(.mv0)
+  if (length(.directive) > 0) {
+    .state0 <- paste0(.state0, paste0(.directive, ";\n", collapse = ""))
   }
   return(c(state = .state0, statef = .statef, dvid = .dvidF))
 }
@@ -1206,7 +1531,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
   fullModel = FALSE,
   addProp = c("combined2", "combined1"),
   pkTime = FALSE,
-  timeSwitch = FALSE
+  timeSwitch = FALSE,
+  histName = NULL
 ) {
   addProp <- match.arg(addProp)
   ## if (fullModel) {
@@ -1217,6 +1543,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .pruned <- rxPrune(mod)
   .captures <- attr(.pruned, "capturedEvid")
   .newmod <- rxGetModel(.pruned)
+  .hist <- NULL
+  if (!is.null(histName)) {
+    .hist <- .rxHistName(.newmod, histName)
+    .newmod <- .hist$mv
+  }
   ## .msuccess("done")
   ## message("Loading into symengine environment...", appendLF=FALSE)
   ## if (fullModel) {
@@ -1224,7 +1555,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## } else {
   ##   .malert("loading into {.pkg symengine} environment...")
   ## }
-  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime, timeSwitch = timeSwitch)
+  .newmod <- rxS(
+    .newmod,
+    doConst,
+    promoteLinSens = promoteLinSens,
+    pkTime = pkTime,
+    timeSwitch = timeSwitch,
+    bindLagged = TRUE
+  )
+  .newmod$..hist <- .hist$hist
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)
@@ -1261,3 +1600,39 @@ rxExpandGrid <- function(x, y, type = 0L) {
 ## ## mu
 ## mu = 1 ## nonstiff; 10 moderately stiff; 1000 stiff
 ## ")
+
+#' The `..lhs` lines that must come before the ODE lines
+#'
+#' A variable that lag(), lead() or diff() reads stays a symbol in the
+#' differentiated expressions, so the d/dt(), f(), alag(), rate() and dur()
+#' lines read it by name.  Its definition (and every line before it) is then
+#' written ahead of them; written after them it is a parameter there and a
+#' redefinition at its definition, which rxode2 refuses for a lagged variable.
+#'
+#' @param s symengine environment of the model
+#' @param collapse is the model collapsed (the lhs lines are dropped)
+#' @return `..lhs` lines up to the last definition of a lagged variable
+#' @noRd
+.rxLhsLagCut <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .v <- s$..laggedVars
+  if (isTRUE(collapse) || length(.lhs) == 0L || length(.v) == 0L) {
+    return(0L)
+  }
+  .nm <- sub("=.*$", "", .lhs)
+  .w <- which(.nm %in% .v | startsWith(.nm, "rx_lagv"))
+  if (length(.w) == 0L) 0L else max(.w)
+}
+
+.rxLhsPre <- function(s, collapse) {
+  .lhs <- s$..lhs
+  .lhs[seq_len(.rxLhsLagCut(s, collapse))]
+}
+
+.rxLhsPost <- function(s, collapse) {
+  if (isTRUE(collapse)) {
+    return("")
+  }
+  .lhs <- s$..lhs
+  .lhs[seq_along(.lhs) > .rxLhsLagCut(s, collapse)]
+}

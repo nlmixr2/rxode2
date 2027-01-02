@@ -1,4 +1,3 @@
-#define R_NO_REMAP
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cmath>
@@ -84,6 +83,10 @@ void rxCrossWatch(int subj) {
   _rxCrossWatchSubj = subj;
 }
 
+int rxCrossWatched(void) {
+  return _rxCrossWatchSubj;
+}
+
 // A solver evaluation of g at t (in time order): the first crossing between
 // two of them is a candidate
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
@@ -152,4 +155,3 @@ void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
   }
   rxCrossEnsure(subj, p.n);
 }
-

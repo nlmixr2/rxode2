@@ -268,7 +268,9 @@
 
 
 .rxD$llikGeom <- list(
-  NULL,
+  function(x, p) {
+    "0"
+  },
   function(x, p) {
     paste0("llikGeomDprob(", paste(c(x, p), collapse = ", "), ")")
   }
@@ -276,7 +278,9 @@
 
 .rxD$llikXGeom <- list(
   NULL,
-  NULL,
+  function(i, x, p) {
+    "0"
+  },
   function(i, x, p) {
     paste0("llikXGeomDprob(", paste(c(i, x, p), collapse = ", "), ")")
   }
@@ -377,6 +381,109 @@
   }
 )
 
+## Log densities of the llik*() functions, up to terms free of the arguments
+## they are differentiated by.  The registered first derivative of llikExp() is a call
+## of llikExpDrate(), a compiled function: without a rule of its own its
+## derivative was a finite difference with a fixed absolute step (.errD() in
+## .rxFromSE()), wrong for a small parameter.  .rxDllik() writes those rules,
+## llikExpDrate() -> -1/rate^2, from the log density; what follows is an
+## ordinary expression that symengine differentiates to any order.
+##
+## The argument names are those of the registered derivatives (llik<F>D<arg>).
+.rxLlikDensity <- list(
+  Norm = list(c("mean", "sd"), quote(-log(sd) - 0.5 * (x - mean)^2 / sd^2)),
+  Pois = list("lambda", quote(x * log(lambda) - lambda)),
+  Binom = list("prob", quote(x * log(prob) + (size - x) * log(1 - prob))),
+  Nbinom = list(
+    "prob",
+    quote(lgamma(x + size) - lgamma(size) + size * log(prob) + x * log(1 - prob))
+  ),
+  NbinomMu = list(
+    "mu",
+    quote(
+      lgamma(x + size) - lgamma(size) + size * log(size) + x * log(mu) - (x + size) * log(size + mu)
+    )
+  ),
+  Beta = list(
+    c("shape1", "shape2"),
+    quote(
+      (shape1 - 1) * log(x) + (shape2 - 1) * log(1 - x) + lgamma(shape1 + shape2) - lgamma(shape1) - lgamma(shape2)
+    )
+  ),
+  T = list(
+    c("df", "mean", "sd"),
+    quote(
+      lgamma((df + 1) / 2) - lgamma(df / 2) + df / 2 * log(df) + df * log(sd) -
+        (df + 1) / 2 * log(df * sd^2 + (x - mean)^2)
+    )
+  ),
+  Chisq = list("df", quote((df / 2 - 1) * log(x) - x / 2 - df / 2 * log(2) - lgamma(df / 2))),
+  Exp = list("rate", quote(log(rate) - rate * x)),
+  F = list(
+    c("df1", "df2"),
+    quote(
+      lgamma((df1 + df2) / 2) - lgamma(df1 / 2) - lgamma(df2 / 2) + df1 / 2 * log(df1) + df2 / 2 * log(df2) +
+        (df1 / 2 - 1) * log(x) - (df1 + df2) / 2 * log(df2 + df1 * x)
+    )
+  ),
+  Geom = list("prob", quote(log(prob) + x * log(1 - prob))),
+  Unif = list(c("alpha", "beta"), quote(-log(beta - alpha))),
+  Weibull = list(
+    c("shape", "scale"),
+    quote(log(shape) - log(scale) + (shape - 1) * (log(x) - log(scale)) - (x / scale)^shape)
+  ),
+  Gamma = list(c("shape", "rate"), quote(shape * log(rate) - lgamma(shape) + (shape - 1) * log(x) - rate * x)),
+  Cauchy = list(c("location", "scale"), quote(log(scale) - log(scale^2 + (x - location)^2)))
+)
+
+## A derivative table entry returning `expr` with its arguments `args`
+## parenthesized: function(x, rate) paste0("(-(1/(", rate, ")^2))").  The
+## integer arguments `int` are truncated, as the compiled functions do.
+.rxDexpr <- function(expr, args, int = character(0)) {
+  .txt <- paste(trimws(deparse(expr, width.cutoff = 500L)), collapse = " ")
+  .at <- gregexpr(paste0("\\b(", paste(args, collapse = "|"), ")\\b"), .txt, perl = TRUE)
+  .piece <- regmatches(.txt, .at, invert = NA)[[1]]
+  .paste <- lapply(.piece, function(.p) {
+    if (.p %in% args) call("paste0", if (.p %in% int) "trunc(" else "(", as.name(.p), ")") else .p
+  })
+  .f <- function() NULL
+  formals(.f) <- stats::setNames(rep(alist(a = ), length(args)), args)
+  body(.f) <- as.call(c(quote(paste0), "(", .paste, ")"))
+  environment(.f) <- topenv()
+  .f
+}
+
+## Register the derivatives of llik<name>D<arg>() and llikX<name>D<arg>(), and
+## the first derivatives of llik<name>() that have no compiled function: the
+## observation of a continuous density and the size of the negative binomials
+.rxDllik <- function(name) {
+  .par <- .rxLlikDensity[[name]][[1]]
+  .ld <- .rxLlikDensity[[name]][[2]]
+  .discrete <- name %in% c("Pois", "Binom", "Nbinom", "NbinomMu", "Geom")
+  .size <- if (name %in% c("Binom", "Nbinom", "NbinomMu")) "size"
+  .args <- c("x", .size, .par)
+  # integer arguments: the observation of a count and the size of the binomial
+  .const <- c(if (.discrete) "x", if (name == "Binom") "size")
+  .rule <- function(.e, .v) if (.v %in% .const) 0 else stats::D(.e, .v)
+  .put <- function(.fun, .lst) {
+    .rxD[[paste0("llik", .fun)]] <- lapply(.lst, .rxDexpr, args = .args, int = .const)
+    .rxD[[paste0("llikX", .fun)]] <- c(list(NULL), lapply(.lst, .rxDexpr, args = c("i", .args), int = .const))
+  }
+  for (.p in .par) {
+    .put(paste0(name, "D", .p), lapply(.args, .rule, .e = stats::D(.ld, .p)))
+  }
+  for (.v in setdiff(c("x", .size), .const)) {
+    .w <- match(.v, .args)
+    .rxD[[paste0("llik", name)]][[.w]] <- .rxDexpr(stats::D(.ld, .v), .args, .const)
+    .rxD[[paste0("llikX", name)]][[.w + 1L]] <- .rxDexpr(stats::D(.ld, .v), c("i", .args), .const)
+  }
+}
+
+for (.n in names(.rxLlikDensity)) {
+  .rxDllik(.n)
+}
+rm(.n)
+
 # end likelihood piece
 
 .rxD$abs0 <- list(function(x) {
@@ -432,7 +539,6 @@
   }
 )
 
-.rxD$..k <- 10
 
 .rxD$rxMod <- list(
   # fmod(x, y) = x - y*trunc(x/y)
@@ -441,7 +547,7 @@
     paste0("1")
   },
   function(a, b) {
-    paste0("0")
+    paste0("(-trunc((", a, ")/(", b, ")))")
   }
 )
 
@@ -461,220 +567,21 @@
   }
 )
 
-## Approx a==b by
-## (1-tanh(k*(a-b))^2) -- a bump centered at a==b
-.rxD$rxEq <- list(
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      -2 * .rxD$..k,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")+",
-      2 * .rxD$..k,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^3)"
-    ))
-  },
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      2 * .rxD$..k,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")-",
-      2 * .rxD$..k,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^3)"
-    ))
-  }
-)
-
-## a!=b is 1-(a==b), so its derivative is minus that of rxEq
-.rxD$rxNeq <- list(
-  function(a, b) {
-    paste0("(-", .rxD$rxEq[[1]](a, b), ")")
-  },
-  function(a, b) {
-    paste0("(-", .rxD$rxEq[[2]](a, b), ")")
-  }
-)
-
-## Derivative of the inequality operators (>=, <=, <, >): the smooth step
-## 1/2 +/- 1/2*tanh(k*(a-b)) differentiates to the nascent-delta bump
-## +/- (k/2 - (k/2)*tanh(k*(a-b))^2), which peaks at the boundary a==b and
-## integrates to 1.  Do not shift the tanh (earlier versions added
-## atanh(2*tol-1), moving the bump to a-b ~ +/-0.46): the forward pass emits
-## the hard boolean, which jumps at a==b, so an off-center bump gives .rxSens
-## consumers a spurious derivative where the value is constant.  The
-## strict/non-strict distinction lives in the hard value, not the derivative.
-.rxD$rxGeq <- list(
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      .rxD$..k / 2,
-      "-",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  },
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      -.rxD$..k / 2,
-      "+",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  }
-)
-
-.rxD$rxLeq <- list(
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      -.rxD$..k / 2,
-      "+",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  },
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      .rxD$..k / 2,
-      "-",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  }
-)
-
-
-.rxD$rxLt <- list(
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      -.rxD$..k / 2,
-      "+",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  },
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      .rxD$..k / 2,
-      "-",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  }
-)
-
-
-.rxD$rxGt <- list(
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      .rxD$..k / 2,
-      "-",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  },
-  function(a, b) {
-    .ab <- paste0("(", a, "-", b, ")")
-    return(paste0(
-      "(",
-      -.rxD$..k / 2,
-      "+",
-      .rxD$..k / 2,
-      "*tanh(",
-      .rxD$..k,
-      "*",
-      .ab,
-      ")^2)"
-    ))
-  }
-)
-
-.rxD$rxAnd <- list(
-  function(a, b) {
-    ## a*b
-    return(b)
-  },
-  function(a, b) {
-    ## a*b
-    return(a)
-  }
-)
-
-.rxD$rxOr <- list(
-  function(a, b) {
-    ## Using DeMorgan's Theorem
-    ## a+b = 1-(1-a)*(1-b)
-    return(paste0("(1-(", b, "))"))
-  },
-  function(a, b) {
-    return(paste0("(1-(", a, "))"))
-  }
-)
-
-
-.rxD$rxNot <- list(
-  function(a) {
-    ## 1 - a
-    return("(-1)")
-  }
-)
+## The comparisons and logical functions are locally constant, so their
+## derivatives are 0 (at every order: .rxSEzeroD, R/symengine.R).  An estimated
+## threshold never gets here: .rxSEstepZero() writes its smooth step.
+.rxD$rxEq <- .rxD$rxNeq <- .rxD$rxGeq <- .rxD$rxLeq <- .rxD$rxLt <- .rxD$rxGt <-
+  .rxD$rxAnd <- .rxD$rxOr <- list(
+    function(a, b) {
+      "0"
+    },
+    function(a, b) {
+      "0"
+    }
+  )
+.rxD$rxNot <- list(function(a) {
+  "0"
+})
 
 .rxD$dose <- list(function(a) {
   return("0")
@@ -734,6 +641,46 @@
 .rxD$is.infinite <- list(function(a) {
   "0"
 })
+
+## lowergamma(a, z) = gamma(a)*gammap(a, z) and uppergamma(a, z) =
+## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z), in log space since z^(a-1)
+## alone can overflow
+.rxIncGammaDz <- function(a, z) {
+  paste0(
+    "ifelse((",
+    z,
+    ")>0, exp(((",
+    a,
+    ")-1)*log(",
+    z,
+    ")-(",
+    z,
+    ")), ",
+    "(",
+    z,
+    ")^((",
+    a,
+    ")-1)*exp(-(",
+    z,
+    ")))"
+  )
+}
+.rxD$lowergamma <- list(
+  function(a, z) {
+    paste0("(lowergamma(", a, ",", z, ")*digamma(", a, ")+gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    .rxIncGammaDz(a, z)
+  }
+)
+.rxD$uppergamma <- list(
+  function(a, z) {
+    paste0("(uppergamma(", a, ",", z, ")*digamma(", a, ")-gamma(", a, ")*gammapDera(", a, ",", z, "))")
+  },
+  function(a, z) {
+    paste0("(-", .rxIncGammaDz(a, z), ")")
+  }
+)
 
 .rxD$gammap <- list(
   ## d(P(a, z))/da has no elementary closed form; `gammapDera()` supplies
@@ -1148,7 +1095,7 @@
     )
   },
   function(eta, eps, delta) {
-    paste0("cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, "))")
+    paste0("(cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, ")))")
   },
   function(eta, eps, delta) {
     paste0("cosh((", delta, ")*asinh(", eta, ")-(", eps, "))*asinh(", eta, ")")
@@ -1684,10 +1631,20 @@
   .kind <- integer(0)
   .dNames <- ls(.rxD)
   .dLen <- integer(length(.dNames))
+  ## derivative names with a function that is not rxode2's own: it may capture the
+  ## caller's variables, so its answers are not caller independent
+  .dClosure <- logical(length(.dNames))
   for (.i in seq_along(.dNames)) {
     .nm <- .dNames[.i]
     .lst <- get(.nm, envir = .rxD)
     .dLen[.i] <- length(.lst)
+    .dClosure[.i] <- any(vapply(
+      .lst,
+      function(.f) {
+        is.function(.f) && !identical(environment(.f), asNamespace("rxode2")) && !is.primitive(.f)
+      },
+      logical(1)
+    ))
     for (.k in seq_along(.lst)) {
       .f <- .lst[[.k]]
       if (is.null(.f)) {
@@ -1748,7 +1705,7 @@
     baseFns = .base,
     ## functions whose translation cannot depend on the caller's environment
     ## (.rxSEcallerFree): R user functions are looked up there instead
-    known = unique(c(names(.eq), .dNames, .Call(`_rxode2_seFromSEfnTable`)$name))
+    known = unique(c(names(.eq), .dNames[!.dClosure], .Call(`_rxode2_seFromSEfnTable`)$name))
   )
   .rxSEstate$dTemplates <- .cached
   .cached

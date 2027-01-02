@@ -55,6 +55,7 @@ struct lsoda_common_t {
 	/* static variables for lsoda() */
 
 	double   h, hu, rc, tn;
+	double   hfree; /* the step before it was last cut to end at tcrit */
 	double   tsw, pdnorm;
 
 	/* no static variable for prja(), solsy() */
@@ -71,6 +72,7 @@ struct lsoda_common_t {
 
 	int      ialth, ipup, nslp;
 	int      icount, irflag;
+	int      stiff; /* the method switch has found this problem stiff (read by opt->stiffRestart) */
 	int      imxer;
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,

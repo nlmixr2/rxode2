@@ -53,10 +53,15 @@ rxSolveAdjoint <- function(
   ...
 ) {
   object <- .rxAdjointObject(object)
+  .rxState$readFirstGiven <- FALSE
   .primal <- as.data.frame(rxode2::rxSolve(object, params = params, events, returnType = "data.frame", ...))
+  .given <- isTRUE(.rxState$readFirstGiven)
   .obsTimes <- sort(unique(.primal$time))
   .build <- .rxAdjointSolveBuild(object, calcSens, events, adjStates = adjStates)
-  .sens <- .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol)
+  .sens <- .rxReadFirstQuiet(
+    .rxAdjointSolveEvalC(.build, params, .obsTimes, denseBy = denseBy, atol = atol, rtol = rtol),
+    .given # the solve above gave the warning
+  )
   .sensCols <- setdiff(names(.sens), "time")
   .idx <- match(.primal$time, .sens$time)
   for (.cn in .sensCols) {
@@ -135,6 +140,7 @@ rxSolveAdjoint <- function(
   object <- .rxAdjointObject(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -231,6 +237,7 @@ rxSolveAdjoint <- function(
   object <- .rxAdjointObject(object)
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -266,7 +273,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.rSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -281,7 +288,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.dSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -313,7 +320,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.fSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -325,7 +332,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.lSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -363,7 +370,8 @@ rxSolveAdjoint <- function(
       paste0("rx__df_", j, "_dy_", x, "__=", rxode2::rxFromSE(.d))
     })
   }))
-  .cfmod <- rxode2::rxode2(paste(c(.mText, .jacLines, .fLhs, .fRHSlhs), collapse = "\n"))
+  .lines <- c(.jacLines, .fLhs, .fRHSlhs)
+  .cfmod <- .rxReadFirstSet(rxode2::rxode2(paste(c(.mText, .lines), collapse = "\n")), object, .lines)
 
   list(
     st = .st,
@@ -664,6 +672,9 @@ rxSolveAdjoint <- function(
 #' @export
 #' @keywords internal
 .rxAdjointGradBuild <- function(object, calcSens, pred, events, errModel = NULL) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .rxAdjRefuseEvents(events, c(3L, 4L), .rxAdjResetMsg)
   object <- .rxAdjointObject(object)
   pred <- .rxSensNameSE(pred)
@@ -676,6 +687,7 @@ rxSolveAdjoint <- function(
   .errPars <- setdiff(.errPars, c(.mv$state, .mv$lhs, .mv$slhs))
   calcSens <- .rxSensVarNames(calcSens, c(.rxParams(object, TRUE), .errPars))
   .mText <- rxode2::rxNorm(rxode2::rxModelVars(object))
+  .rxHistRefuse(object, calcSens, "with adjoint sensitivities")
   .model <- rxode2::rxS(rxode2::rxGetModel(object), FALSE, promoteLinSens = FALSE)
   .st <- rxode2::rxStateOde(.model)
   if (length(.st) == 0L) {
@@ -723,7 +735,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.rSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -738,7 +750,7 @@ rxSolveAdjoint <- function(
         calcSens,
         function(p) {
           .d <- symengine::D(.dSE, .rxSEres(p))
-          rxode2::rxFromSE(.d)
+          .rxEventSensFromSE(.d)
         },
         character(1)
       )
@@ -872,20 +884,22 @@ rxSolveAdjoint <- function(
   }
 
   ## forward checkpoint model (predictions, dh/dy, dh/dtheta, dF/dtheta, RHS f_i)
-  .fmod <- rxode2::rxode2(paste(c(.mText,
+  .fwdLines <- c(
     paste0("rx__pred__=", .predC),
     vapply(.st, function(i) paste0("rx__dhdy_", i, "__=", .dhdy[[i]]), character(1)),
     vapply(calcSens, function(p) paste0("rx__dhdp_", p, "__=", .dhdp[[p]]), character(1)),
-    .fLhs, .fRHSlhs), collapse = "\n"))
+    .fLhs,
+    .fRHSlhs
+  )
+  .fwdModel <- function(lines) {
+    .rxReadFirstSet(rxode2::rxode2(paste(c(.mText, lines), collapse = "\n")), object, lines)
+  }
+  .fmod <- .fwdModel(.fwdLines)
 
   ## forward model that ALSO emits the Jacobian J (df_i/dy_j), forcing
   ## (df_i/dtheta_p), the dF/dtheta entries and the RHS f_i as outputs, so a
   ## single solve feeds the C++ sweep (incl. the dose-dual terms).
-  .cfmod <- rxode2::rxode2(paste(c(.mText, .jacLines,
-    paste0("rx__pred__=", .predC),
-    vapply(.st, function(i) paste0("rx__dhdy_", i, "__=", .dhdy[[i]]), character(1)),
-    vapply(calcSens, function(p) paste0("rx__dhdp_", p, "__=", .dhdp[[p]]), character(1)),
-    .fLhs, .fRHSlhs), collapse = "\n"))
+  .cfmod <- .fwdModel(c(.jacLines, .fwdLines))
 
   list(
     st = .st,
@@ -929,6 +943,7 @@ rxSolveAdjoint <- function(
 ## d(initial condition)/dtheta for each state whose initial condition depends
 ## on a calcSens parameter: named list (by state) of derivative strings.
 .rxAdjIniDerivs <- function(model, st, calcSens) {
+  .rxSensIniSubs(model, st, start = TRUE)
   .ret <- list()
   for (.s in st) {
     .iSE <- get0(paste0("rx_", .s, "_ini_0__"), envir = model, inherits = FALSE)
@@ -1014,12 +1029,16 @@ rxSolveAdjoint <- function(
   ## fround(d1, 1)` evaluates to NA and silently zeroes the dose duals it feeds.
   assign("ceil", function(x) ceiling(x), envir = .env)
   ## C's round() rounds a half away from zero; base R's rounds it to even
-  assign("round", function(x) trunc(x + sign(x) * 0.5), envir = .env)
+  assign("round", .rxCRound, envir = .env)
+  assign("%%", .rxCFmod, envir = .env)
   assign("fround", function(x, digits) round(x, digits), envir = .env)
   assign("fprec", function(x, digits) signif(x, digits), envir = .env)
   ## transfer of sign, where y == 0 counts as positive (sign(0) would give 0)
   assign("fsign", function(x, y) ifelse(y >= 0, abs(x), -abs(x)), envir = .env)
   assign("ftrunc", function(x) trunc(x), envir = .env)
+  ## the parameters are constants here
+  assign("first", function(x) x, envir = .env)
+  assign("last", function(x) x, envir = .env)
   tryCatch(eval(parse(text = txt), envir = .env), error = function(e) NA_real_)
 }
 

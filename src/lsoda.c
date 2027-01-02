@@ -524,6 +524,19 @@ void lsoda_free(struct lsoda_context_t * ctx) {
 
 		/* end ewset   */
 
+/* The method of a restart (istate = 1) at order 1: Adams.  A recorded solve (opt->stiffRestart) takes the method
+   with its own corrector: Adams with functional iteration, or BDF with chord iteration once the method switch has
+   found the problem stiff, so that no Adams step runs the chord iteration, which hides the stiffness and cannot be
+   reversed.  Not the method of the last step, which can alternate from one restart to the next and then keeps the
+   iterated steady state from settling. */
+static void restartMethod(struct lsoda_context_t * ctx) {
+	_rxC(meth) = 1;
+	if (ctx->opt->stiffRestart) {
+		_rxC(meth) = _rxC(stiff) ? 2 : 1;
+		_rxC(miter) = _rxC(stiff) ? (ctx->opt->band ? 5 : 2) : 0;
+	}
+}
+
 /**
  * integrate from t towards tout on context ctx.
  */
@@ -578,7 +591,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		const int itask = opt->itask;
 
 		/*
-		   If ctx->state = 1, _rxC(meth) is initialized to 1.
+		   If ctx->state = 1, _rxC(meth) is initialized by restartMethod().
 
 		 */
 		/*
@@ -597,7 +610,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		const double * rtol = opt->rtol - 1;
 		const double * atol = opt->atol - 1;
 		if (ctx->state == 1) {
-			_rxC(meth) = 1;
+			restartMethod(ctx);
 			_rxC(tn) = *t;
 			_rxC(nslast) = _rxC(nst); /* restart: maxsteps counts per call, as ODEPACK */
 			_rxC(tsw) = *t;
@@ -748,6 +761,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					tnext = _rxC(tn) + _rxC(h) * (1. + 4. * ETA);
 					if ((tnext - tcrit) * _rxC(h) <= 0.)
 						break;
+					_rxC(hfree) = fabs(_rxC(h));
 					_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
 					/* -1 (pending switch or state 3) already rescales the history for the new h */
 					if (ctx->state == 2 && jstart >= 0)
@@ -878,6 +892,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 						tnext = _rxC(tn) + _rxC(h) * (1. + 4. * ETA);
 						if ((tnext - tcrit) * _rxC(h) <= 0.)
 							continue;
+						_rxC(hfree) = fabs(_rxC(h));
 						_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
 						if (jstart >= 0) jstart = -2; /* keep a switch decided on this step */
 						continue;

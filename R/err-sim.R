@@ -151,38 +151,117 @@ rxGetDistributionSimulationLines <- function(line) {
   NULL
 }
 
+#' The lines of one endpoint of a model with several endpoints
+#'
+#' Lines carrying a value from record to record (`ar()` state, tte() previous
+#' record) have to run on every record: inside `if (CMT == ...)` they would be
+#' reset by the records of the other endpoints and by doses.  They stay outside
+#' the branch, at the place they have among the endpoint's lines.
+#'
+#' @param lines quoted error lines of the endpoint
+#' @param cmt the endpoint's compartment number
+#' @return list of quoted model lines
+#' @author Matthew L. Fidler
+#' @noRd
+.rxBranchErrLines <- function(lines, cmt) {
+  .branch <- function(.l) {
+    if (length(.l) == 0L) {
+      return(list())
+    }
+    list(as.call(list(
+      quote(`if`),
+      as.call(list(quote(`==`), quote(`CMT`), cmt)),
+      as.call(c(list(quote(`{`)), .l))
+    )))
+  }
+  # tte() carry lines read nothing from the branch: ahead of it
+  .tte <- vapply(lines, .rxTteIsCarryLine, logical(1), USE.NAMES = FALSE)
+  .first <- lines[.tte]
+  lines <- lines[!.tte]
+  # ar() simulation: the lines keeping the state of the previous record
+  .keep <- vapply(lines, .rxArIsKeepLine, logical(1), USE.NAMES = FALSE)
+  .first <- c(.first, lines[.keep])
+  lines <- lines[!.keep]
+  # ar() estimation: the state reads rx_pred_ of the branch and feeds it
+  .ar <- which(vapply(lines, .rxArIsStateLine, logical(1), USE.NAMES = FALSE))
+  if (length(.ar) == 0L) {
+    return(c(.first, .branch(lines)))
+  }
+  c(.first, .branch(lines[seq_len(.ar[1] - 1L)]), lines[.ar], .branch(lines[-seq_len(max(.ar))]))
+}
+
+#' Is this an `ar()` estimation state line (`rx_ar*_<var> <- `)?
+#'
+#' @param line quoted model line
+#' @return logical
+#' @noRd
+.rxArIsStateLine <- function(line) {
+  is.call(line) &&
+    length(line) == 3L &&
+    identical(line[[1]], quote(`<-`)) &&
+    is.name(line[[2]]) &&
+    grepl("^rx_ar[A-Z][A-Za-z]*_", as.character(line[[2]]))
+}
+
+#' Is this a line keeping an `ar()` simulation value (`x <- lag0(x, 1)`)?
+#'
+#' @param line quoted model line
+#' @return logical
+#' @noRd
+.rxArIsKeepLine <- function(line) {
+  is.call(line) &&
+    length(line) == 3L &&
+    is.name(line[[2]]) &&
+    grepl("^rx\\.ar", as.character(line[[2]])) &&
+    identical(line[[3]], bquote(lag0(.(line[[2]]), 1)))
+}
+
 #' Build the continuous-time AR(1) simulation lines for an endpoint
 #'
 #' Implements a stationary continuous-time AR(1) (Ornstein-Uhlenbeck)
 #' process on the residual: the innovation is the endpoint's usual unit
 #' draw, scaled so the marginal variance stays rx_r_ for any correlation.
-#' The lag-1 correlation decays as cor^(time difference).  State is carried
-#' across observation records with the same lag()/lag0() form the estimation
-#' likelihood uses: rx.arT.<var> carries the previous time, lag0() reads the
-#' previous residual for the self-referential recurrence, and
-#' `1 - is.na(lag(...))` is the NaN-safe first-record indicator (0 on the first
-#' record so phi=0 -> the marginal draw, 1 after).
+#' The lag-1 correlation decays as cor^(time difference).  The state (the
+#' previous time, residual and seen flag) advances on the endpoint's
+#' observation records only (`rx__isObs__`, as the estimation likelihood):
+#' a dose or `evid=2` record draws from it without becoming the previous
+#' record.  It is carried across the other records with `lag0()`, which reads
+#' the previous record's value even after the current assignment.
 #'
 #' @param cor quoted correlation (name or number)
 #' @param var endpoint variable suffix (e.g. "cp")
 #' @param innovation quoted unit residual draw (rxerr.<var> or an r*() call)
-#' @return list of quoted model lines; the final residual is left in
-#'   rx.arRes.<var> and the sim line back-transforms rx_pred_ + that residual
+#' @return list of quoted model lines; the record's residual is left in
+#'   rx.arNew.<var> and the sim line back-transforms rx_pred_ + that residual
 #' @author Matthew Fidler
 #' @noRd
 .rxArSimLines <- function(cor, var, innovation) {
   .res <- str2lang(paste0("rx.arRes.", var))
+  .new <- str2lang(paste0("rx.arNew.", var))
   .t <- str2lang(paste0("rx.arT.", var))
   .dt <- str2lang(paste0("rx.arDt.", var))
   .nf <- str2lang(paste0("rx.arNf.", var))
   .phi <- str2lang(paste0("rx.arPhi.", var))
-  list(
-    bquote(.(.t) <- time),
-    bquote(.(.dt) <- time - lag0(.(.t), 1)),
-    bquote(.(.nf) <- 1 - is.na(lag(.(.t), 1))),
-    bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
-    bquote(.(.res) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
-    bquote(sim <- rxTBSi(rx_pred_ + .(.res), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+  .seen <- str2lang(paste0("rx.arS.", var))
+  c(
+    # kept outside the branch of an endpoint (see .rxBranchErrLines())
+    lapply(list(.t, .res, .seen), function(.v) bquote(.(.v) <- lag0(.(.v), 1))),
+    list(
+      bquote(.(.nf) <- lag0(.(.seen), 1)),
+      # 0 before the first observation, so a negative time gives no 0 * Inf
+      bquote(.(.dt) <- .(.nf) * (time - lag0(.(.t), 1))),
+      bquote(.(.phi) <- .(.nf) * .(cor)^.(.dt)),
+      bquote(.(.new) <- .(.phi) * lag0(.(.res), 1) + sqrt(rx_r_ * (1 - .(.phi)^2)) * .(innovation)),
+      # not `rx__isObs__ * `: a non-finite residual of another record would stay
+      bquote(
+        if (rx__isObs__ == 1) {
+          .(.t) <- time
+          .(.seen) <- 1
+          .(.res) <- .(.new)
+        }
+      ),
+      bquote(sim <- rxTBSi(rx_pred_ + .(.new), rx_lambda_, rx_yj_, rx_low_, rx_hi_))
+    )
   )
 }
 
@@ -1020,20 +1099,11 @@ rxCombineErrorLines <- function(
         .aliasLinCmtLine <- NULL
       }
       if (.if) {
-        # tte() carry lines stay outside the branch: pruned into it they would
-        # reset on the other endpoints' records
-        .hoist <- vapply(.curErr, .rxTteIsCarryLine, logical(1), USE.NAMES = FALSE)
-        for (.j in which(.hoist)) {
-          .ret[[.k]] <- .curErr[[.j]]
+        .new <- .rxBranchErrLines(.curErr, as.numeric(.predDf$cmt[.curErrLine]))
+        for (.j in seq_along(.new)) {
+          .ret[[.k]] <- .new[[.j]]
           .k <- .k + 1
         }
-        .curErr <- .curErr[!.hoist]
-        .ret[[.k]] <- as.call(list(
-          quote(`if`),
-          as.call(list(quote(`==`), quote(`CMT`), as.numeric(.predDf$cmt[.curErrLine]))),
-          as.call(c(list(quote(`{`)), .curErr))
-        ))
-        .k <- .k + 1
       } else {
         for (.j in seq_along(.curErr)) {
           .ret[[.k]] <- .curErr[[.j]]

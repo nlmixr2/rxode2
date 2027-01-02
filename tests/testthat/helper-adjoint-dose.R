@@ -1,12 +1,16 @@
 # Shared by the adjoint dose-tangent tests (test-adjoint-dose-eta.R, -rest.R, -onestep.R): the tangent model z = (x, dx/deta)
 # of a model with an eta in a dose modifier, its check against central differences, and the infusion models they share.
 
+# (kind = "jump": the event sensitivities move the tangents, no dosed copies: the only way at a steady state)
 .adjDoseTan <- function(j, k) paste0("rx_as_", j, "_", k)
 .adjDoseZText <- function(base, dirs, kind = "bolus") {
   .mj <- rxode2(base, calcSens = dirs)
   .l <- strsplit(rxNorm(.mj), "\n", fixed = TRUE)[[1]]
   .l <- .l[startsWith(.l, "d/dt(rx__sens_")]
   .l <- gsub("rx__sens_(.+?)_BY_(.+?)__", "rx_as_\\1_\\2", .l, perl = TRUE)
+  if (kind == "jump") {
+    return(list(txt = paste(c(base, .l), collapse = "\n"), mj = .mj))
+  }
   .h <- .rxAdjointDoseTangents(base, dirs, .adjDoseTan, kind)
   expect_null(.h$why)
   list(txt = paste(c(.h$lines, base, .l), collapse = "\n"), mj = .mj)
@@ -24,8 +28,12 @@
   multi = FALSE,
   ftol = 1e-9,
   fwdTan = TRUE,
-  method = "liblsodaadj"
+  method = "liblsodaadj",
+  ...
 ) {
+  if (any(as.data.frame(ev)$ss %in% 1:3)) {
+    kind <- "jump"
+  }
   .z <- .adjDoseZText(base, dirs, kind)
   .st <- rxModelVars(rxode2(.z$txt))$state
   .sz <- as.data.frame(rxSolve(
@@ -36,7 +44,8 @@
     rtol = 1e-13,
     ssAtol = 1e-13,
     ssRtol = 1e-13,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   ))
   .sj <- as.data.frame(rxSolve(
     .z$mj,
@@ -46,7 +55,8 @@
     rtol = 1e-13,
     ssAtol = 1e-13,
     ssRtol = 1e-13,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   ))
   for (.k in if (fwdTan) dirs else character(0)) {
     for (.j in rxModelVars(.z$mj)$state[!startsWith(rxModelVars(.z$mj)$state, "rx__sens_")]) {
@@ -74,7 +84,8 @@
     rtol = 1e-11,
     ssAtol = 1e-11,
     ssRtol = 1e-11,
-    maxSS = 100000L
+    maxSS = 100000L,
+    ...
   )
   expect_equal(.r$ok, 1L)
   .x <- .rxAdjointExpand(.z$txt, cs, slots = FALSE)
@@ -89,7 +100,8 @@
       rtol = 1e-13,
       ssAtol = 1e-13,
       ssRtol = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     as.matrix(.s[.s$time %in% tobs, .st])
   }

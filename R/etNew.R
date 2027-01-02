@@ -616,6 +616,41 @@
   invisible(NULL)
 }
 
+#' Row numbers of every subject, found in one pass over the id column
+#'
+#' Selecting `df$id == id` once per subject reads the whole table each
+#' time, so memory and time grow with the square of the number of
+#' subjects.
+#'
+#' @param id id column of the table
+#'
+#' @param ids subjects wanted
+#'
+#' @return list parallel to `ids` with the row numbers of each subject
+#'
+#' @noRd
+.etRowsById <- function(id, ids) {
+  split(seq_along(id), factor(match(id, ids), levels = seq_along(ids)))
+}
+
+#' Split a table into an ID-indexed chunks list
+#'
+#' @param df data.frame with an id column
+#'
+#' @param ids subjects wanted
+#'
+#' @return list whose element `id` has the rows of that subject
+#'
+#' @noRd
+.etChunksById <- function(df, ids) {
+  .chunks <- list()
+  .idRows <- .etRowsById(df$id, ids)
+  for (.k in seq_along(ids)) {
+    .chunks[[ids[.k]]] <- df[.idRows[[.k]], , drop = FALSE]
+  }
+  .chunks
+}
+
 #' Merge a data.frame (with id column) into an ID-indexed chunks list
 #'
 #' Used by etSeq/etRbind when accumulating materialized data.frames.
@@ -632,8 +667,10 @@
     return(chunks)
   }
   .ids <- unique(as.integer(df$id))
-  for (.i in .ids) {
-    .rows <- .etDropUnitsForChunk(df[df$id == .i, , drop = FALSE])
+  .idRows <- .etRowsById(df$id, .ids)
+  for (.k in seq_along(.ids)) {
+    .i <- .ids[.k]
+    .rows <- .etDropUnitsForChunk(df[.idRows[[.k]], , drop = FALSE])
     if (.i <= length(chunks)) {
       .cur <- chunks[[.i]] # units already dropped
       chunks[[.i]] <- as.data.frame(data.table::rbindlist(list(.cur, .rows), fill = TRUE))
@@ -793,6 +830,13 @@
 # Canonical column order matching C++ etEmpty()
 .etColOrder <- c("id", "low", "time", "high", "cmt", "amt", "rate", "ii", "addl", "evid", "ss", "dur")
 
+# Whether every compartment name given is NA, a sentinel, or a number
+.etCmtNamesAreNumbers <- function(cmt) {
+  .isNA <- is.na(cmt)
+  .isSentinel <- !.isNA & (cmt == "(default)" | cmt == "(obs)")
+  all(.isNA | .isSentinel | suppressWarnings(!is.na(as.integer(cmt))))
+}
+
 #' Convert character cmt column to integer for C++ solver
 #'
 #' The C++ etTran code handles integer cmt as direct compartment indices,
@@ -813,6 +857,16 @@
 .etFixCmtForSolve <- function(df) {
   .cmt <- df[["cmt"]]
   if (is.null(.cmt) || !is.character(.cmt)) {
+    return(df)
+  }
+  # whether a name converts depends on the name alone, so one name that is not
+  # NA, a sentinel, or a number settles it.  A data set that names its compartments names one in
+  # its first records, so read a prefix before hashing the whole column, and
+  # the distinct names before converting every record.
+  if (length(.cmt) > 2048L && !.etCmtNamesAreNumbers(.cmt[seq_len(2048L)])) {
+    return(df)
+  }
+  if (!.etCmtNamesAreNumbers(unique(.cmt))) {
     return(df)
   }
   .isNA <- is.na(.cmt)

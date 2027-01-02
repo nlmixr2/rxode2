@@ -90,18 +90,6 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
   }
 
   # a refused subject: the solve stops, and the printed reason names the record the adjoint cannot reverse
-  .expectRefused <- function(expr, label = NULL) {
-    .out <- utils::capture.output(
-      .err <- tryCatch(suppressWarnings(expr), error = function(e) e)
-    )
-    expect_s3_class(.err, "error")
-    expect_match(conditionMessage(.err), "could not solve", label = label)
-    expect_true(
-      any(grepl("cannot reverse a record", .out, fixed = TRUE)),
-      label = label
-    )
-  }
-
   test_that("a compartment switched off and on again", {
     .c <- list(
       offPeriph = et(amt = 100, cmt = "central") |>
@@ -143,7 +131,7 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
   })
 
   test_that("an off record with a steady-state dose", {
-    # on again before the end: the period runs with the on flags the solve ends with
+    # (the period runs with the on flags it was solved with)
     .expectFo(
       .two,
       et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
@@ -153,30 +141,24 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
       .p2,
       meth = c("rk4s", "dop853s")
     )
-    # never on again: an error, not a wrong value
-    .expectRefused(
-      rxSolveAdjointRk4(
-        .two,
-        et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
-          .rec(3, "-periph") |>
-          et(.obs),
-        params = .p2,
-        calcSens = names(.p2),
-        method = "rk4s"
-      )
+    # never on again
+    .expectFo(
+      .two,
+      et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
+        .rec(3, "-periph") |>
+        et(.obs),
+      .p2,
+      meth = c("rk4s", "dop853s")
     )
     # switched off before the steady-state dose and never on again
-    .expectRefused(
-      rxSolveAdjointRk4(
-        .two,
-        et(amt = 50, cmt = "central") |>
-          .rec(1, "-periph") |>
-          et(time = 2, amt = 100, ii = 12, ss = 1, cmt = "central") |>
-          et(.obs),
-        params = .p2,
-        calcSens = names(.p2),
-        method = "rk4s"
-      )
+    .expectFo(
+      .two,
+      et(amt = 50, cmt = "central") |>
+        .rec(1, "-periph") |>
+        et(time = 2, amt = 100, ii = 12, ss = 1, cmt = "central") |>
+        et(.obs),
+      .p2,
+      meth = c("rk4s", "dop853s")
     )
   })
 
@@ -227,37 +209,21 @@ d/dt(cen) <- ka*depot - k*cen"
       et(.ot)
     .expectFo(.tx, .ev, .pT, meth = c("rk4s", "dop853s"))
   })
-  test_that("an off record with a modeled lag time is an error, not a wrong value", {
+  test_that("an off record with a modeled lag time", {
     .lg <- paste0(.two, "\nalag(central) <- exp(ll)")
     .ev <- et(amt = 100, cmt = "central") |>
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
-    .expectRefused(rxSolveAdjointRk4(
-      .lg,
-      .ev,
-      params = c(.p2, ll = -1),
-      calcSens = c(names(.p2), "ll"),
-      method = "dop853s",
-      atol = 1e-10,
-      rtol = 1e-10
-    ))
+    .expectFo(.lg, .ev, c(.p2, ll = -1), meth = c("dop853s", "ros4s", "radauiia5s", "liblsodaadj"))
   })
-  test_that("an off record into a compartment with a modeled rate infusion is an error, not a wrong value", {
+  test_that("an off record into a compartment with a modeled rate infusion", {
     .ir <- paste0(.two, "\nrate(central) <- exp(lr)")
     .ev <- et(amt = 100, rate = -1, cmt = "central") |>
       .rec(3, "-central") |>
       .rec(7, "central") |>
       et(.obs)
-    .expectRefused(rxSolveAdjointRk4(
-      .ir,
-      .ev,
-      params = c(.p2, lr = 3),
-      calcSens = c(names(.p2), "lr"),
-      method = "dop853s",
-      atol = 1e-10,
-      rtol = 1e-10
-    ))
+    .expectFo(.ir, .ev, c(.p2, lr = 3), meth = c("dop853s", "ros4s", "radauiia5s", "liblsodaadj"))
   })
 
   test_that("cvodesadj, abs and liblsodaadj serve a compartment-off record", {

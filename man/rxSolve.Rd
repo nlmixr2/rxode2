@@ -1441,7 +1441,8 @@ solved ODE (otherwise stopping can crash R)
 than its record's (an additional dosing item or a dose moved by
 \code{alag()}) takes the time-varying covariates imputed at its actual
 dosing time (\code{FALSE}) or keeps the covariates at the record of the
-dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
+dose (\code{TRUE}, as NONMEM does); the stop record of a repeated infusion
+has none, like the stop of a dose written as a row.  By default \code{FALSE}, or \code{TRUE} with
 \code{nonmem = TRUE}.  With \code{FALSE} under \code{nocb}, an \code{addl} repeat's
 \code{alag()} reads the dose record it repeats, which schedules the repeat
 (NONMEM's \code{ALAG1}), while its \code{f()}, \code{dur()} and \code{rate()} read the
@@ -2145,7 +2146,7 @@ errors with or without these columns: a modeled \code{alag()}, \code{rate()}, \c
 or \code{f()} that gives \code{NA}, a model \code{method = "vv"} cannot integrate, more
 than \code{maxExtra} \code{evid_()} pushes, and a duration given with a steady-state
 infusion. The per-subject reasons are printed before the warning or error,
-unless the most recent \code{rxode2()} compile ran under \code{\link[=suppressMessages]{suppressMessages()}}.
+unless the most recent \code{rxode2()} compile ran under \code{\link[base:suppressMessages]{base::suppressMessages()}}.
 There is no option to return \code{NA} rows for a lone subject; solve it together
 with a second subject (for example two rows of \code{params}) and keep its rows,
 or catch the error with \code{\link[=tryCatch]{tryCatch()}}. A package solving through rxode2's C

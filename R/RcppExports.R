@@ -817,6 +817,10 @@ rxSolveSetup <- function() {
     .Call(`_rxode2_rxSolveSetup`)
 }
 
+rxNTimeCopies_ <- function() {
+    .Call(`_rxode2_rxNTimeCopies_`)
+}
+
 rxSolveFromRaw_ <- function(obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits) {
     .Call(`_rxode2_rxSolveFromRaw_`, obj, rawObj, solveState, rxControl, specParams, extraArgs, params, events, inits)
 }
@@ -1280,6 +1284,22 @@ rxMemoryRos4Components_ <- function(neq, cores) {
     .Call(`_rxode2_rxMemoryRos4Components_`, neq, cores)
 }
 
+#' Report the byte size of the implicit methods' block system
+#'
+#' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+#' plain states' Jacobian, the couplings, the work vectors, and at most 8
+#' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+#' per thread: a steady state solves inside the record loop.
+#'
+#' @param neq Number of ODE states, sensitivities included.
+#' @param nPlain Number of ODE states without the sensitivities.
+#' @param cores Number of parallel OMP threads.
+#' @return Named numeric vector with \code{sensBlkWork} bytes.
+#' @noRd
+rxMemorySensBlkComponents_ <- function(neq, nPlain, cores) {
+    .Call(`_rxode2_rxMemorySensBlkComponents_`, neq, nPlain, cores)
+}
+
 #' Report the byte sizes of the spline/pchip covariate knot buffers
 #'
 #' The knot times, values and derivatives (doubles) and knot counts (ints)
@@ -1343,7 +1363,9 @@ rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
 #'
 #' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
 #' one row of \code{nlhs} doubles per record plus its header
-#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+#' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Asked with 2, a row
+#' is as wide as the widest model that stored one and 4 transform values follow.
+#' Zero while off.
 #'
 #' @param nsub Subjects of one simulation.
 #' @param nsim Simulations.
@@ -1352,6 +1374,22 @@ rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
 #' @noRd
 rxMemoryLhsStoreComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryLhsStoreComponents_`, nsub, nsim, nallTotal)
+}
+
+#' Report the bytes of the states an alag() was read with
+#'
+#' With event sensitivities each subject keeps, for an \code{alag()} that reads
+#' a state, \code{neq} doubles and a record number per dose record
+#' (\code{lagStateKeep()} in \code{inst/include/rxode2parseGetTime.h}); the
+#' list grows to \code{2 * n + 8} records, so this is a bound.
+#'
+#' @param nind Subjects of all simulations.
+#' @param ndosesTotal Dose records of all of them.
+#' @param neq Number of ODE states.
+#' @return Named numeric vector with \code{lagState} bytes.
+#' @noRd
+rxMemoryLagStateComponents_ <- function(nind, ndosesTotal, neq) {
+    .Call(`_rxode2_rxMemoryLagStateComponents_`, nind, ndosesTotal, neq)
 }
 
 #' Report the bytes of the subject-level values region of gsolve

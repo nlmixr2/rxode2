@@ -191,11 +191,11 @@ rxTest({
     .txt <- vapply(rxCombineErrorLines(rxode2(.f)), deparse1, character(1))
     .all <- paste(.txt, collapse = "\n")
     # the self-referential AR(1) residual recurrence via lag0(), mirroring the
-    # estimation likelihood (previous residual/time via lag0(), NaN-safe
-    # first-record indicator via 1 - is.na(lag(...)))
+    # estimation likelihood (previous residual/time via lag0(),
+    # seen-an-observation flag)
     expect_true(grepl("rx.arRes.cp", .all, fixed = TRUE))
     expect_true(grepl("lag0(rx.arRes.cp, 1)", .all, fixed = TRUE))
-    expect_true(grepl("is.na(lag(rx.arT.cp, 1))", .all, fixed = TRUE))
+    expect_true(grepl("lag0(rx.arS.cp, 1)", .all, fixed = TRUE))
   })
 
   test_that("ar() simulation reproduces the target autocorrelation and stationary variance", {
@@ -419,5 +419,144 @@ rxTest({
     expect_equal(.cp$rx_arEp_cp[-1], head(.resCp, -1))
     expect_equal(.ef$rx_arPhi_ef, c(0, 0.3^2))
     expect_equal(.ef$rx_arEp_ef[-1], head(.resEf, -1))
+  })
+
+  .arTwo <- function() {
+    ini({tcl <- log(1); tv <- log(10); add.sd <- 0.5; rho <- 0.8; eff.sd <- 0.7; rho2 <- 0.3})
+    model({
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+      eff <- 2 * cp
+      cp ~ add(add.sd) + ar(rho)
+      eff ~ add(eff.sd) + ar(rho2)
+    })
+  }
+  .arTwoPar <- c(tcl = 0, tv = log(10), add.sd = 0.5, rho = 0.8, eff.sd = 0.7, rho2 = 0.3)
+  # doses, evid = 2 records and the other endpoint between observations
+  .arTwoData <- function() {
+    .d <- rbind(
+      data.frame(time = c(0, 4.2), evid = 1, amt = 100, cmt = "central"),
+      data.frame(time = 6.3, evid = 2, amt = 0, cmt = "central"),
+      data.frame(time = c(1, 2, 3.5, 5, 8, 12), evid = 0, amt = 0, cmt = "cp"),
+      data.frame(time = c(1, 2.5, 4, 5.5, 8.5, 12.5), evid = 0, amt = 0, cmt = "eff")
+    )
+    .d <- .d[order(.d$time), ]
+    .d$dv <- ifelse(.d$evid == 0, 5 + sin(seq_len(nrow(.d))), 0)
+    .d
+  }
+
+  test_that("ar(): the estimation lines of each endpoint keep its previous observation", {
+    .ui <- rxode2(.arTwo)
+    .lines <- lapply(seq_along(.ui$predDf$cond), function(.i) {
+      lapply(.handleSingleErrTypeNormOrTFoceiBase(.ui, .ui$predDf[.i, ], .i), function(.l) {
+        # keep the per-record log-likelihood in the output
+        if (identical(.l[[2]], quote(rx_pred_))) {
+          .l[[1]] <- quote(`<-`)
+        }
+        .l
+      })
+    })
+    .m <- eval(rxCombineErrorLines(.ui, errLines = .lines))
+    .d <- .arTwoData()
+    .s <- rxSolve(.m, .arTwoPar, .d, returnType = "data.frame", addDosing = TRUE, atol = 1e-12, rtol = 1e-12)
+    for (.e in list(list("cp", "add.sd", "rho", 1), list("eff", "eff.sd", "rho2", 2))) {
+      .w <- which(.d$evid == 0 & .d$cmt == .e[[1]])
+      .o <- .s[.s$evid == 0 & .s$time %in% .d$time[.w] & .s$CMT == .ui$predDf$cmt[.e[[4]]], ]
+      .r <- .d$dv[.w] - .e[[4]] * .o$cp
+      .phi <- c(0, .arTwoPar[[.e[[3]]]]^diff(.d$time[.w]))
+      .ll <- dnorm(.r, .phi * c(0, head(.r, -1)), .arTwoPar[[.e[[2]]]] * sqrt(1 - .phi^2), log = TRUE)
+      expect_equal(.o$rx_pred_, .ll, tolerance = 1e-8, info = .e[[1]])
+    }
+  })
+
+  test_that("ar(): the simulated residual of each endpoint keeps its correlation", {
+    .d <- .arTwoData()
+    .d$dv <- NULL
+    .d <- do.call(rbind, lapply(1:3000, function(.i) cbind(id = .i, .d)))
+    rxWithSeed(42, {
+      .s <- suppressWarnings(rxSolve(rxode2(.arTwo), .d, returnType = "data.frame", addDosing = TRUE))
+    })
+    for (.e in list(list(1, "add.sd", "rho"), list(2, "eff.sd", "rho2"))) {
+      .o <- .s[.s$evid == 0 & .s$CMT == rxode2(.arTwo)$predDf$cmt[.e[[1]]], ]
+      .res <- .o$sim - .o$ipredSim
+      expect_equal(sd(.res), .arTwoPar[[.e[[2]]]], tolerance = 0.03)
+      # residuals standardized over the gap: the correlation is rho^dt
+      .prev <- ave(.res, .o$id, FUN = function(.x) c(NA, head(.x, -1)))
+      .phi <- .arTwoPar[[.e[[3]]]]^(.o$time - ave(.o$time, .o$id, FUN = function(.x) c(NA, head(.x, -1))))
+      .ok <- !is.na(.prev)
+      .z <- (.res - .phi * .prev)[.ok] / sqrt(1 - .phi[.ok]^2)
+      expect_equal(sd(.z), .arTwoPar[[.e[[2]]]], tolerance = 0.03)
+      expect_lt(abs(cor(.z, .prev[.ok])), 0.03)
+    }
+  })
+})
+
+rxTest({
+  .arOne <- function() {
+    ini({
+      add.sd <- 1
+      rho <- c(0, 0.7, 1)
+    })
+    model({
+      d/dt(depot) <- -depot
+      cp <- 10 + 0 * depot
+      cp ~ add(add.sd) + ar(rho)
+    })
+  }
+
+  test_that("ar(): a dose or evid=2 record does not become the previous observation (#3087)", {
+    .ui <- rxode2(.arOne)
+    .n <- 4000
+    for (.evid in 1:2) {
+      # a leading dose, and two records between the first two observations
+      .ev <- data.frame(
+        id = rep(seq_len(.n), each = 6),
+        time = rep(c(0, 1, 1.5, 1.5, 2, 3), .n),
+        evid = rep(c(1, 0, .evid, .evid, 0, 0), .n),
+        amt = rep(c(100, 0, rep(if (.evid == 1) 50 else 0, 2), 0, 0), .n)
+      )
+      .r <- rxWithSeed(42, suppressWarnings(rxSolve(.ui, .ev, returnType = "data.frame", addDosing = NULL)))
+      .r <- .r[.r$time %in% 1:3, ]
+      .w <- matrix(.r$sim - 10, ncol = 3, byrow = TRUE)
+      expect_equal(apply(.w, 2, sd), c(1, 1, 1), tolerance = 0.04, info = paste("evid", .evid))
+      expect_equal(
+        cor(.w)[cbind(c(1, 2, 1), c(2, 3, 3))],
+        c(0.7, 0.7, 0.49),
+        tolerance = 0.05,
+        info = paste("evid", .evid)
+      )
+    }
+  })
+
+  test_that("ar(): a non-finite residual of a dose or evid=2 record is not carried on", {
+    .f <- function() {
+      ini({prop.sd <- 0.1; rho <- 0.7})
+      model({
+        d/dt(depot) <- -depot
+        cp <- 10 * exp(1000 * W) + 0 * depot
+        cp ~ prop(prop.sd) + ar(rho)
+      })
+    }
+    .ui <- rxode2(.f)
+    for (.evid in 1:2) {
+      .ev <- data.frame(
+        id = 1,
+        time = c(0, 1, 2, 2.5, 3, 4),
+        evid = c(1, 0, 0, .evid, 0, 0),
+        amt = c(100, 0, 0, if (.evid == 1) 50 else 0, 0, 0),
+        W = c(0, 0, 0, 1, 0, 0)
+      )
+      .s <- rxWithSeed(1, rxSolve(.ui, .ev, returnType = "data.frame", addDosing = TRUE))
+      expect_false(is.finite(.s$sim[4]), info = paste("evid", .evid))
+      expect_true(all(is.finite(.s$sim[.s$evid == 0])), info = paste("evid", .evid))
+    }
+  })
+
+  test_that("ar(): a first observation at a negative time has a finite residual", {
+    .ev <- data.frame(id = 1, time = -3000 + 0:2, evid = 0, amt = 0)
+    .s <- rxWithSeed(1, suppressWarnings(rxSolve(rxode2(.arOne), .ev, returnType = "data.frame")))
+    expect_equal(.s$rx.arPhi.cp, c(0, 0.7, 0.7))
+    expect_true(all(is.finite(.s$sim)))
   })
 })

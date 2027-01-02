@@ -139,13 +139,22 @@ NumericVector rxMemoryComponents_(
   double b_gpars       = (double)npars * nsub * nsim * sizeof(double);
   double b_gomega      = (double)(2 * neta + neta * neta) * sizeof(double);
   double b_gsigma      = (double)(2 * neps + neps * neps) * sizeof(double);
-  double b_gall_timesS = (nsim > 1)
-                           ? 2.0 * (nsim - 1) * nallTotal * sizeof(double)
-                           : 0.0;
+  /* rxOwnRecordsAlloc() (src/rxData.cpp): a block of records and a guard slot
+     per subject for each simulation after the first; rxMemoryEstimate()
+     replaces this when the data show the doses */
+  double b_gall_timesS = indOwnAlloc ? 0.0 : 2.0 * (nsim - 1) * (nallTotal + nsub) * sizeof(double);
   /* rx->ordId is the solve ORDER over individuals, not over events:
      malloc(rx->nsub * rx->nsim * sizeof(int)) (src/rxData.cpp, where the local
      is confusingly named `nall`). */
   double b_ordId       = (double)nsub * nsim * sizeof(int);
+  /* where covariates change (rxCovSteps), per thread: has and rec for each of the
+     subject's records; times, also with a donor's records per resampled
+     covariate; jumps and how, up to two per time (a change and the middle of the
+     ramp after it).  Those that grow by push_back() hold up to twice that */
+  double nCovTimes     = maxAllTimes * (sample ? 1.0 + ncov : 1.0);
+  double b_covStop     = ncov == 0 ? 0.0 : (double)cores *
+    (maxAllTimes * (2.0 * sizeof(int) + sizeof(double)) +
+     2.0 * nCovTimes * (3.0 * sizeof(double) + 2.0 * sizeof(char)));
   /* the per-thread pointer table and its length array are allocated alongside
      the per-thread infusion buffers themselves */
   double b_gInfRate    = (double)cores * (neq + extraCmt) * sizeof(double) +
@@ -258,6 +267,7 @@ NumericVector rxMemoryComponents_(
     Named("gsigma")        = b_gsigma,
     Named("gall_timesS")   = b_gall_timesS,
     Named("ordId")         = b_ordId,
+    Named("covStop")       = b_covStop,
     Named("gInfusionRate") = b_gInfRate,
     Named("inds_global")   = b_inds,
     Named("indLinExpCache")= b_indLinCache,
@@ -315,6 +325,8 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
                                Named("adjointKeep") = (double)rxStepKeptBytes());
 }
 
+int rxAdjTimeRows(CharacterVector &lhs);   // src/rxData.cpp
+
 //' Report the layout of a companion-only adjoint expansion and its per-thread stand-in lhs
 //'
 //' The one-step engines (\code{dop853s}, \code{ros4s}, \code{radauiia5s}) on an expansion without the dense
@@ -330,13 +342,14 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 NumericVector rxMemoryAdjCompanion_(SEXP mv, int method) {
   int lay[RXADJ_LAY_N];
   NumericVector ret = NumericVector::create(0.0, 0.0, 0.0);
-  if (rxode2AdjLayout(mv, method, lay) != 0 || lay[0] != 2) return ret;
+  if (rxode2AdjLayout(mv, method, lay) != 0 || (lay[0] & 3) != 2) return ret;   // (the other bits: rxode2AdjLayout())
   const int nb = lay[1], np = lay[2];
   CharacterVector lhs = VECTOR_ELT(mv, RxMv_lhs);
-  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np), dJ/dtheta, dJ/dy
+  // the layout of rk4sSpOpen: nlhs, six blocks of nBase x max(nBase, np) (the third, drate: 2 np), dJ/dtheta, dJ/dy
   const int o6[6] = {lay[5], lay[11], lay[12], lay[15], lay[3], lay[4]};
   double mx = (double)lhs.size();
-  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, np));
+  for (int b = 0; b < 6; ++b) mx = std::max(mx, (double)o6[b] + (double)nb * std::max(nb, (b == 2 ? 2 : 1) * np));
+  if (lay[0] & 32) mx = std::max(mx, (double)lay[11] + (double)nb * np + rxAdjTimeRows(lhs));   // (after the dlag block)
   if (lay[6] >= 0) mx = std::max(mx, (double)lay[6] + (double)nb * nb * np);
   if (lay[7] >= 0) mx = std::max(mx, (double)lay[7] + (double)nb * nb * nb);
   ret[0] = nb; ret[1] = np; ret[2] = mx + 1.0;
@@ -366,6 +379,26 @@ NumericVector rxMemoryRos4Components_(int neq, int cores) {
     0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
+}
+
+//' Report the byte size of the implicit methods' block system
+//'
+//' Matches `rxSensBlk` (src/sensBlock.h) and the stage vectors beside it: the
+//' plain states' Jacobian, the couplings, the work vectors, and at most 8
+//' vectors of the plain states (4 stages, gathered and right-hand side).  Two
+//' per thread: a steady state solves inside the record loop.
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param nPlain Number of ODE states without the sensitivities.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{sensBlkWork} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySensBlkComponents_(int neq, int nPlain, int cores) {
+  const double N = (double) neq, n = (double) nPlain;
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("sensBlkWork") = nc * 2.0 * sizeof(double) *
+                               (N * n + 1.0 * N + 10.0 * n));
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers
@@ -442,13 +475,16 @@ NumericVector rxMemoryTteComponents_(int nsub, int nsim, double nallTotal) {
   return NumericVector::create(Named("tteRecords") = b);
 }
 
-extern "C" int rxLhsStoreNlhs(void);
+extern "C" int rxLhsStoreRecordDoubles(void);
+extern "C" int rxLhsStoreIndBytes(void);
 
 //' Report the bytes of the per-record lhs store
 //'
 //' With the store on (\code{rxLhsStoreSet()}, slot 147), each subject keeps
 //' one row of \code{nlhs} doubles per record plus its header
-//' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Zero while off.
+//' (\code{rxLhsStoreRow()} in \code{src/par_solve.cpp}).  Asked with 2, a row
+//' is as wide as the widest model that stored one and 4 transform values follow.
+//' Zero while off.
 //'
 //' @param nsub Subjects of one simulation.
 //' @param nsim Simulations.
@@ -458,13 +494,31 @@ extern "C" int rxLhsStoreNlhs(void);
 // [[Rcpp::export]]
 NumericVector rxMemoryLhsStoreComponents_(int nsub, int nsim, double nallTotal) {
   double ns = nsim > 0 ? nsim : 1;
-  int nlhs = rxLhsStoreNlhs();
+  int nlhs = rxLhsStoreRecordDoubles();
   double b = 0.0;
   if (nlhs > 0) {
     b = ns * (nallTotal * nlhs * sizeof(double) +
-              (double)nsub * (sizeof(std::vector<double>) + 2.0 * sizeof(int)));
+              (double)nsub * rxLhsStoreIndBytes());
   }
   return NumericVector::create(Named("lhsStore") = b);
+}
+
+//' Report the bytes of the states an alag() was read with
+//'
+//' With event sensitivities each subject keeps, for an \code{alag()} that reads
+//' a state, \code{neq} doubles and a record number per dose record
+//' (\code{lagStateKeep()} in \code{inst/include/rxode2parseGetTime.h}); the
+//' list grows to \code{2 * n + 8} records, so this is a bound.
+//'
+//' @param nind Subjects of all simulations.
+//' @param ndosesTotal Dose records of all of them.
+//' @param neq Number of ODE states.
+//' @return Named numeric vector with \code{lagState} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryLagStateComponents_(double nind, double ndosesTotal, int neq) {
+  return NumericVector::create(Named("lagState") =
+                               (2.0 * ndosesTotal + 8.0 * nind) * (neq * sizeof(double) + sizeof(int)));
 }
 
 //' Report the bytes of the subject-level values region of gsolve

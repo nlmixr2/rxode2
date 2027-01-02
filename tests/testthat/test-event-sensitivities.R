@@ -711,7 +711,7 @@ rxTest({
     )
     # zero-length and no-token inputs are unchanged
     expect_equal(.rxEventSensCExpr(character(0)), character(0))
-    expect_equal(.rxEventSensCExpr(c("1", "cl/v")), c("1", "cl/v"))
+    expect_equal(.rxEventSensCExpr(c("1", "cl/v")), c("1", "cl/_div0(v)"))
   })
 
   test_that("eventSens='jump' model with state-dependent F compiles and solves", {
@@ -898,9 +898,8 @@ rxTest({
   test_that("replacement event jump (dp_j -> 0) matches finite differences", {
     # Replace central with a constant (50) at t=5 via an evid=5 event.  The
     # replaced state's value no longer depends on eta_ka, so d(central)/d(eta_ka)
-    # must jump to 0 at the event and rebuild afterwards.  The analytic jump must
-    # match a central difference of the solution; the fd-mode sensitivity ODE
-    # (which never zeroes the sens compartment) must NOT.
+    # must jump to 0 at the event and rebuild afterwards.  The sensitivity of
+    # both "jump" and "fd" models must match a central difference of the solution.
     .mod <- "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl); v <- exp(tv)
@@ -925,15 +924,14 @@ rxTest({
     # observations at/after the replace must match FD (analytic jump correct)
     .post <- sj$time >= 5
     expect_equal(sj[["rx__sens_central_BY_eta_ka__"]][.post], fd[.post], tolerance = 1e-4)
-    # fd-mode sens ODE alone never zeroes the replaced state's sens -> differs
+    # "fd" mode resets the sensitivity compartments at this record too
     sfd <- .central(pars, "fd")[["rx__sens_central_BY_eta_ka__"]]
-    expect_gt(max(abs(sfd[.post] - fd[.post])), 1)
+    expect_equal(sfd[.post], fd[.post], tolerance = 1e-4)
   })
 
   test_that("multiplicative event jump (dp_j *= alpha) matches finite differences", {
     # Multiply central by alpha=0.5 at t=5 via an evid=6 event.  d(central)/deta
-    # must be scaled by the same 0.5 at the event.  Analytic jump matches FD; the
-    # fd-mode sens ODE (no scaling of the sens compartment) does not.
+    # must be scaled by the same 0.5 at the event, in "jump" and in "fd" mode.
     .mod <- "
       ka <- exp(tka + eta_ka)
       cl <- exp(tcl); v <- exp(tv)
@@ -957,8 +955,9 @@ rxTest({
     fd <- (.central(pp, "fd")$central - .central(pm, "fd")$central) / (2 * h)
     .post <- sj$time >= 5
     expect_equal(sj[["rx__sens_central_BY_eta_ka__"]][.post], fd[.post], tolerance = 1e-4)
+    # "fd" mode resets the sensitivity compartments at this record too
     sfd <- .central(pars, "fd")[["rx__sens_central_BY_eta_ka__"]]
-    expect_gt(max(abs(sfd[.post] - fd[.post])), 0.1)
+    expect_equal(sfd[.post], fd[.post], tolerance = 1e-4)
   })
 
   test_that("replace/multiply zero the 2nd-order (Hessian) compartment too", {
@@ -1575,18 +1574,183 @@ rxTest({
   })
 
   test_that("third-order sensitivities of a moving event are refused where the exact jump is unavailable", {
-    # a right-hand side reading the time: the moving-time rows need x_t from it
+    # matExp(): no moving third-order jump
     .m <- "
-      alag(depot) <- exp(tp)
-      d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
-      d/dt(central) =  0.7 * depot - 0.2 * central
+      alag(central) <- exp(tp)
+      d/dt(central) <- -0.2 * central
     "
     expect_error(
-      rxode2(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump"),
+      rxode2(rxSensMatExp(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp"), eventSens = "jump"),
       "calcSens3.*alag\\(\\)"
     )
-    # the same model without calcSens3 builds
-    expect_no_error(rxode2(.m, calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+  })
+
+  test_that("third-order jumps of a moved stop or lag with a right-hand side that reads the time (#3137)", {
+    # x_tt / x_tta / x_ttt carry the explicit time derivatives of the right-hand
+    # side; reference: Richardson differences of the second order
+    .ode <- "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central / (1 + central / 50)"
+    .cases <- list(
+      drate = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20)),
+      # a fast infusion: the points of the time derivatives stay at the state's scale
+      fast = list(m = "f(central) <- exp(tf)", p = c(tf = 0.2), e = list(rate = 20000)),
+      # an f() that reads the state, at a lagged start
+      statef = list(
+        m = "f(central) <- exp(tf) * (1 + 0.01 * central)\nalag(central) <- exp(tl)",
+        p = c(tf = -0.2, tl = -0.7),
+        e = list()
+      ),
+      ddur = list(
+        m = "f(central) <- exp(tf)\nalag(central) <- exp(tl)",
+        p = c(tf = -0.2, tl = -0.7),
+        e = list(dur = 2)
+      ),
+      bolus = list(m = "f(central) <- exp(tf)\nalag(central) <- exp(tl)", p = c(tf = -0.2, tl = -0.7), e = list()),
+      mrate = list(
+        m = "f(central) <- exp(tf)\nrate(central) <- exp(tr)",
+        p = c(tf = -0.2, tr = 3),
+        e = list(rate = -1)
+      ),
+      mdur = list(m = "f(central) <- exp(tf)\ndur(central) <- exp(td)", p = c(tf = -0.2, td = 0.6), e = list(rate = -2))
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .mod <- paste(.ode, .c$m, sep = "\n")
+      .pars <- c(tcl = -1, .c$p)
+      .s <- names(.pars)
+      m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+      m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .e <- do.call(et, c(list(amt = 48, cmt = "central", time = 5), .c$e)) |> et(c(5.2, 6.7, 9, 12, 14.3))
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      s3 <- .sol(m3, .pars)
+      for (.r in .s) {
+        .d <- function(h) {
+          pp <- .pars
+          pm <- .pars
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          list(.sol(m2, pp), .sol(m2, pm))
+        }
+        .h <- 2e-3
+        .A <- .d(.h)
+        .B <- .d(.h / 2)
+        for (.p in .s) {
+          for (.q in .s) {
+            c2 <- sprintf("rx__sens_central_BY_%s_BY_%s__", .p, .q)
+            c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+            expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+          }
+        }
+      }
+    }
+  })
+
+  test_that("third-order jumps with a switch in t just before or after a moving stop", {
+    # reference: differences of the closed form of the state
+    .s <- c("tcl", "tf")
+    .pars <- c(tcl = -1, tf = -0.2)
+    .t <- c(9, 12, 14.3)
+    .stop <- 5 + 48 * exp(-0.2) / 20
+    for (.sw in .stop + c(-0.006, 0.006)) {
+      .cent <- function(p) {
+        .end <- 5 + 48 * exp(p[["tf"]]) / 20
+        .br <- sort(unique(c(5, .sw, .end, max(.t))))
+        vapply(
+          .t,
+          function(t) {
+            x <- 0
+            for (i in seq_len(length(.br) - 1L)) {
+              d <- min(t, .br[i + 1L]) - .br[i]
+              if (d <= 0) {
+                next
+              }
+              k <- exp(p[["tcl"]]) * (1 + 0.5 * (.br[i] < .sw))
+              r <- if (.br[i] < .end) 20 else 0
+              x <- r / k + (x - r / k) * exp(-k * d)
+            }
+            x
+          },
+          numeric(1)
+        )
+      }
+      .mod <- sprintf(
+        "d/dt(central) <- -exp(tcl) * (1 + 0.5 * (t < %.17g)) * central\nf(central) <- exp(tf)",
+        .sw
+      )
+      .m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .e <- et(amt = 48, cmt = "central", time = 5, rate = 20) |> et(.t)
+      .s3 <- as.data.frame(rxSolve(.m3, .e, .pars, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      .h <- 1e-3 # 3 * h in tf moves the stop by less than 0.006
+      .g <- as.matrix(expand.grid(c(-1, 1), c(-1, 1), c(-1, 1)))
+      for (.p in .s) {
+        for (.q in .s) {
+          for (.r in .s) {
+            .fd <- 0
+            for (i in seq_len(nrow(.g))) {
+              pp <- .pars
+              for (j in 1:3) {
+                pp[[c(.p, .q, .r)[j]]] <- pp[[c(.p, .q, .r)[j]]] + .g[i, j] * .h
+              }
+              .fd <- .fd + prod(.g[i, ]) * .cent(pp) / (8 * .h^3)
+            }
+            .c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            expect_lt(max(abs(.s3[[.c3]] - .fd)) / max(1, abs(.fd)), 1e-4, label = paste(.sw, .c3))
+          }
+        }
+      }
+    }
+  })
+
+  test_that("third-order jumps close to time 0 and with alag() reading delay(), right-hand side reading t", {
+    .s <- c("tcl", "tl")
+    .cases <- list(
+      # t^3.5 is NaN before time 0; the dose arrives at 0.001
+      near0 = list(
+        m = paste(
+          "d/dt(central) <- -exp(tcl) * (1 + t^3.5 / (1 + t^3.5)) * central",
+          "alag(central) <- 0.001 * exp(tl)",
+          sep = "\n"
+        ),
+        p = c(tcl = -1, tl = 0),
+        e = et(amt = 48, time = 0) |> et(c(1, 2))
+      ),
+      delay = list(
+        m = paste(
+          "d/dt(central) <- -exp(tcl) * (1 + 0.3 * sin(t)) * central",
+          "alag(central) <- exp(tl) + 0.01 * delay(central, 1)",
+          sep = "\n"
+        ),
+        p = c(tcl = -1, tl = -0.7),
+        e = et(amt = 48, time = 0) |> et(amt = 48, time = 5) |> et(c(1, 4, 7, 9))
+      )
+    )
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      m2 <- rxode2(.c$m, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+      m3 <- rxode2(.c$m, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .c$e, p, atol = 1e-13, rtol = 1e-13, method = "dop853"))
+      s3 <- .sol(m3, .c$p)
+      for (.r in .s) {
+        .d <- function(h) {
+          pp <- .c$p
+          pm <- .c$p
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          list(.sol(m2, pp), .sol(m2, pm))
+        }
+        .h <- 2e-3
+        .A <- .d(.h)
+        .B <- .d(.h / 2)
+        for (.p in .s) {
+          for (.q in .s) {
+            c2 <- sprintf("rx__sens_central_BY_%s_BY_%s__", .p, .q)
+            c3 <- sprintf("rx__sens_central_BY_%s_BY_%s_BY_%s__", .p, .q, .r)
+            fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+            expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+          }
+        }
+      }
+    }
   })
 
   test_that("third-order jumps at moving alag / rate / dur events match differences of the second order (ev3)", {
@@ -2157,11 +2321,11 @@ rxTest({
   })
 
   test_that(".rxEventSensCExpr: signed exponents and dotted state names", {
-    expect_equal(.rxEventSensCPow("x^1e-3"), "Rx_pow(x, (1e-3))")
-    expect_equal(.rxEventSensCPow("1.5e-3^x"), "Rx_pow((1.5e-3), x)")
+    expect_equal(.rxEventSensCExpr("x^1e-3"), "Rx_pow(x,1e-3)")
+    expect_equal(.rxEventSensCExpr("1.5e-3^x"), "Rx_pow(1.5e-3,x)")
     expect_equal(
       .rxEventSensCExpr("tlast(axb) + tlast(a.b)", character(0), c(a.b = 1L, axb = 2L)),
-      "_tlast1(1) + _tlast1(0)"
+      "_tlast1(1)+_tlast1(0)"
     )
   })
 
@@ -3207,10 +3371,10 @@ rxTest({
     .sc <- c(a.b = 1L, axb = 2L, depot = 3L)
     expect_identical(
       .rxEventSensCExpr(
-        c("tlast(axb) + tad0( a.b ) - tafd()", "pk.tad() * tfirst0(depot) + podo(depot)"),
+        c("tlast(axb) + tad0( a.b ) - tafd()", "pk.tad * tfirst0(depot) + podo(depot)", "tadOn(a.b) + tafdOn()"),
         stateCmt = .sc
       ),
-      c("_tlast1(1) + _tad01(0) - _tafd0()", "pk_DoT_tad() * _tfirst01(2) + _podo1(2)")
+      c("_tlast1(1)+_tad01(0)-_tafd0()", "pk_DoT_tad*_tfirst01(2)+_podo1(2)", "_tadOn1(0)+_tafdOn0()")
     )
   })
 

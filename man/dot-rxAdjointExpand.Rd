@@ -15,7 +15,8 @@
   hess = FALSE,
   jac = TRUE,
   outputs1 = character(0),
-  stiffSp = FALSE
+  stiffSp = FALSE,
+  contract = NULL
 )
 }
 \arguments{
@@ -43,10 +44,6 @@ Hessian-vector products to the companion.}
 integer keeps only the leading \code{hess} base states and also returns
 \code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
 
-\item{outputs1}{further output expressions whose gradients alone (over the base states and \code{calcSens}) join
-the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
-explicit terms from output seeds}
-
 \item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with
 \code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
 needs a companion (\code{vjpText} or \code{jacComp}).  The returned \code{jac} says which was built.
@@ -55,11 +52,21 @@ block is an lhs: the dose and initial-condition blocks are rows of \code{jacComp
 entries only, rows \code{.rxAdjDoseRow} + block), and the one marker lhs is
 \verb{rx__adjVjp_<np>_<spMask>__} (\code{spMask}: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with \code{stiffSp}).}
 
+\item{outputs1}{further output expressions whose gradients alone (over the base states and \code{calcSens}) join
+the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
+explicit terms from output seeds}
+
 \item{stiffSp}{with \code{stiff}, \code{jac = FALSE}, \code{slots = FALSE} and no \code{vjp}: the one-step stiff methods
 (\code{"ros4s"}, \code{"radauiia5s"}, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
 table as an lhs and no \code{df()/dy()} line.}
+
+\item{contract}{with \code{hvp} and \code{hess = TRUE}: \code{NULL}, or a list of base states: \code{sum}, the contracted
+second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
+that are parameters), \code{skip}, tangents without rows of second derivatives, and \code{over}, the model states.  The
+rows of \code{sum} are then over (\code{over}, \code{hvp}) alone, with its first derivatives over \code{hvp} beside them (\code{r} = the
+number of variables): the engine forms the rest from the rows of the tangents (\code{src/adjContract.h})}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
