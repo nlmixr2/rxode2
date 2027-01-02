@@ -855,6 +855,49 @@
   mode
 }
 
+#' Replace the dose-history calls of a symengine expression by symbols
+#'
+#' `tlast(depot)` names a state but does not read its amount.
+#'
+#' @param e symengine expression.
+#' @return `e` with every dose-history call a plain symbol.
+#' @noRd
+.rxEventSensHistToSym <- function(e) {
+  .fns <- c(
+    "tad",
+    "tad0",
+    "tafd",
+    "tafd0",
+    "tlast",
+    "tlast0",
+    "tfirst",
+    "tfirst0",
+    "dose",
+    "dose0",
+    "podo",
+    "podo0"
+  )
+  .calls <- list()
+  .walk <- function(x) {
+    if (is.numeric(x)) {
+      return(invisible())
+    }
+    if (symengine::get_type(x) == "FunctionSymbol" && sub("\\(.*$", "", as.character(x)) %in% .fns) {
+      .calls[[as.character(x)]] <<- x
+      return(invisible())
+    }
+    .a <- symengine::get_args(x)
+    for (.i in seq_along(.a)) {
+      .walk(.a[[.i]])
+    }
+  }
+  .walk(e)
+  for (.j in seq_along(.calls)) {
+    e <- symengine::subs(e, .calls[[.j]], symengine::Symbol(paste0("rxEsHist", .j)))
+  }
+  e
+}
+
 #' Does a modeled alag() depend on the states in a way the jump cannot serve?
 #'
 #' A state-dependent lag is read at the dose's own time (or the initial state).
@@ -864,7 +907,8 @@
 #' order; an f() of that compartment that reads the time, a covariate or the
 #' history, whose rows move with the lag at the arrival's state; and a delay()
 #' in alag() whose duration reads a state, or at an order the jump refuses for
-#' the right-hand side.
+#' the right-hand side.  A dose-history call naming a state (`tlast(depot)`) is
+#' not a state read.
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
@@ -890,8 +934,10 @@
     if (!exists(.symName, envir = .model, inherits = FALSE)) {
       next
     }
+    ## a dose-history call is not a state read: replace it before holding delay()
+    ## calls, so a state named in one does not count as a delay() duration state
+    .hold <- .rxEventSensDelayHold(.rxEventSensHistToSym(get(.symName, envir = .model)))
     ## a delay() is read from the history, at any time; its duration is not
-    .hold <- .rxEventSensDelayHold(get(.symName, envir = .model))
     if (
       .rxEventSensDelayTauState(.hold$calls, map$states) ||
         (length(.hold$calls) > 0L && !.rxEventSensLagOrderOk(.model, map))
