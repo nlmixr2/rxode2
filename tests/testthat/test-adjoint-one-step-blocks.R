@@ -155,7 +155,7 @@ test_that("one-step adjoint: companion-only text, small blocks", {
         method = .m,
         jac = .jn
       )),
-      "cannot solve a model without the adjoint expansion",
+      "needs the second-derivative rows of the Jacobian companion",
       label = .m
     )
   }

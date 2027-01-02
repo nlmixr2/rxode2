@@ -561,6 +561,13 @@
 - `radauiia5s` reads df/dy for a moving infusion stop at stage 1 instead of at the
   step's start state, a moving stop at the last record has its own Jacobian column, and an ignored modeled stop with an
   open window fails with `rc = -2020`.
+- Composite adjoint methods run on companion-only text too: a fully implicit
+  secondary (`"dop853s+radauiia5s"`), like `radauiia5s` alone, takes any
+  `.rxAdjointExpand(jac = FALSE)` text built without `vjp`, and a Rosenbrock
+  secondary (`"dop853s+ros4s"`) the text built with `stiffSp = TRUE`.  Without
+  the rows they need, `ros4s` and the Rosenbrock secondaries now stop with an
+  error that names them; `"dop853s+ros43s"` and `"dop853s+ros6s"` ran and
+  dropped those terms (#2735).
 
 - `ros4s` reverses error-controlled steps of `ros4` instead of fixed steps of 0.01 (`hmin`): its gradients follow
   `atol` and `rtol`, a stiff lagged bolus is right, and a solve whose first record is late (time 1000) takes as long as

@@ -56,11 +56,13 @@ entries only, rows \code{.rxAdjDoseRow} + block), and the one marker lhs is
 the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
 explicit terms from output seeds}
 
-\item{stiffSp}{with \code{stiff}, \code{jac = FALSE}, \code{slots = FALSE} and no \code{vjp}: the one-step stiff methods
-(\code{"ros4s"}, \code{"radauiia5s"}, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+\item{stiffSp}{with \code{stiff}, \code{jac = FALSE}, \code{slots = FALSE} and no \code{vjp}: the dJ/dtheta and dJ/dy blocks that
+\code{"ros4s"} and a composite with a Rosenbrock secondary (\code{"dop853s+ros4s"}) need are rows of the Jacobian
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
-table as an lhs and no \code{df()/dy()} line.}
+table as an lhs and no \code{df()/dy()} line.  \code{"radauiia5s"} and a composite with a
+fully implicit secondary (\code{"dop853s+radauiia5s"}) read no second derivatives, so they also run the text
+without \code{stiffSp}.}
 
 \item{contract}{with \code{hvp} and \code{hess = TRUE}: \code{NULL}, or a list of base states: \code{sum}, the contracted
 second-order state (the sum of the second tangents of the model states along pairs of directions, with weights
