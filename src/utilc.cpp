@@ -1008,7 +1008,6 @@ extern "C" SEXP _vecDF(SEXP cv, SEXP n_) {
     n = INTEGER(n_)[0];
   }
   if (n <= 0) (Rf_errorcall)(R_NilValue, _("'n' must be greater than 0"));
-  int pro = 0;
   int len = Rf_length(cv);
   SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, len));
   SEXP retN = rx_protect.protect(Rf_allocVector(STRSXP, len));
