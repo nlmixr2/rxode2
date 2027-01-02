@@ -1178,6 +1178,8 @@ RXG_FN double ibetaInv(double a, double b, double p) {
 
 RXG_FN double _rxg_shapeStep(double a) {
   double h = 1.0e-4*(fabs(a) > 1.0 ? fabs(a) : 1.0);
+  // a shape is positive: a - h must stay so
+  if (a > 0.0 && h > 0.5 * a) h = 0.5 * a;
   volatile double tmp = a + h;
   h = tmp - a;
   return h;
@@ -1187,6 +1189,10 @@ RXG_FN double _rxg_shapeStep(double a) {
 
 RXG_FN double gammapDera(double a, double z) {
   double h = _rxg_shapeStep(a);
+  if (z > a + 1.0) {
+    return -_RXG_RICHARDSON(gammaq(a + h, z), gammaq(a - h, z),
+                            gammaq(a + 0.5*h, z), gammaq(a - 0.5*h, z), h);
+  }
   return _RXG_RICHARDSON(gammap(a + h, z), gammap(a - h, z),
                          gammap(a + 0.5*h, z), gammap(a - 0.5*h, z), h);
 }

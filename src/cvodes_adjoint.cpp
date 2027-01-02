@@ -141,6 +141,7 @@ static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bo
 struct cvBwdUser {   // backward RHS user data
   const cvHist *hist; int cSub, nBase, np, eff, fxOff, fpOff, drateOff, dfOff;
   const std::vector<cvInfus> *infus;   // for the in-window forcing quadrature
+  double tMid = 0.0;   // middle of the piece being integrated: which windows force it
   const double *infBlk = NULL;         // the windows' dR/dF rows (cvInfus::blk)
   rxAdjRecCtx *cx = NULL;              // on flags / dose history of each history segment
   std::vector<double> A, yq;
@@ -211,11 +212,13 @@ static int cvB_fwd(sunrealtype t, N_Vector y, N_Vector yd, void *ud) {
 
 // Infusion forcing: inside a window the RHS gains +R, so F_p[c] += dR/dtheta ->
 // d(mu_p)/dt += -dR/dtheta * lambda_c.
-static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
+// A window is on or off for a whole piece (cvB_bwdWin() stops at every window end), so it is read at the
+// piece's middle: at an end's own time the piece outside the window must not see the forcing.
+static void cvB_infusForcing(cvBwdUser *u, N_Vector B, N_Vector Bd) {
   int n = u->nBase, np = u->np;
   for (size_t w = 0; w < u->infus->size(); ++w) {
     const cvInfus &F = (*u->infus)[w];
-    if (t < F.tOn - 1e-12 || t > F.tOff + 1e-12) continue;
+    if (u->tMid < F.tOn || u->tMid > F.tOff) continue;
     double lc = NV_Ith_S(B, F.cmt);
     const double *blk = &u->infBlk[F.blk];   // read at the dose, not at t
     if (u->drateOff >= 0 && !F.fixed) {   // dR/dtheta = durMult * drate
@@ -257,7 +260,7 @@ static int cvB_bwd(sunrealtype t, N_Vector B, N_Vector Bd, void *ud) {
     for (int i = 0; i < n; ++i) s += fp[i * np + p] * NV_Ith_S(B, i);
     NV_Ith_S(Bd, n + p) = -s;
   }
-  if (u->infus) cvB_infusForcing(u, (double)t, B, Bd);
+  if (u->infus) cvB_infusForcing(u, B, Bd);
   return 0;
 }
 
@@ -373,6 +376,25 @@ static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
   }
 }
 
+// cvB_bwdTo() from tFrom down to tEnd in pieces that end at the infusion windows' starts and stops: the forcing
+// jumps there, so the solver restarts and no step reads it across an end.
+static int cvB_bwdWin(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
+                      double tFrom, double tEnd, const std::vector<double> &bps) {
+  while (true) {
+    double lo = tEnd;
+    const double hi = tFrom - cvB_teps(tFrom);
+    for (const cvInfus &F : *u->infus) {
+      if (F.tOn < hi && F.tOn > lo + cvB_teps(lo)) lo = F.tOn;
+      if (F.tOff < hi && F.tOff > lo + cvB_teps(lo)) lo = F.tOff;
+    }
+    u->tMid = 0.5 * (tFrom + lo);
+    if (cvB_bwdTo(bmem, B, dkyB, u, tFrom, lo, bps) < 0) return -1;
+    if (lo == tEnd) return 1;
+    if (CVodeReInit(bmem, (sunrealtype)lo, B) < 0) return -1;
+    tFrom = lo;
+  }
+}
+
 // Solve one subject: forward primal + record history, then backward per (obs, k).
 // The factor of a multiply just applied at t (among the events ev from n0 on), as the solve read it: with this record
 // in the dose history.  fm: the right-hand side before a replace (factor 0) or multiply, times it (NULL: not kept)
@@ -408,7 +430,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   int nBase = op->adjNbase, np = op->adjNp, sensOff = op->adjSensOff;
   int eff = rxEffNeq(ind, op);
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
-  double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
+  double atol = op->ATOL > 0 ? rxIndTol(ind, op->ATOL) : 1e-8, rtol = op->RTOL > 0 ? rxIndTol(ind, op->RTOL) : 1e-6;
 
   cvFwdUser fu;
   fu.neq = neq; fu.dydt = c_dydt; fu.nBase = nBase; fu.eff = eff;
@@ -954,7 +976,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       for (size_t s = 0; s < segEv.size() && bok; ++s) {
         double te = evJumps[segEv[s]].t;
         if (!isSameTime(te, tCur)) {   // events sharing a time jump in turn, without integrating
-          if (cvB_bwdTo(bmem, B, dkyB, &bu, tCur, te, bps) < 0) { bok = 0; break; }
+          if (cvB_bwdWin(bmem, B, dkyB, &bu, tCur, te, bps) < 0) { bok = 0; break; }
           tCur = te;
         }
         int c = evJumps[segEv[s]].cmt; int ty = evJumps[segEv[s]].type;
@@ -1026,7 +1048,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       }
       if (!bok) break;
       if (!isSameTime(tStop, tCur)) {
-        if (cvB_bwdTo(bmem, B, dkyB, &bu, tCur, tStop, bps) < 0) { bok = 0; break; }
+        if (cvB_bwdWin(bmem, B, dkyB, &bu, tCur, tStop, bps) < 0) { bok = 0; break; }
       }
       // tStop is t0 or a reset; either way the state there is the initial condition
       for (int p = 0; p < np; ++p) {

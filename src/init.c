@@ -97,6 +97,7 @@ SEXP _rxode2_rxSubjConstInfo(void);
 SEXP _rxode2_rxFromSEChar(SEXP strVec, SEXP numDerS, SEXP tabs, SEXP stamp);
 SEXP _rxode2_seFormatDouble(SEXP x, SEXP scipen);
 SEXP _rxode2_seFromSEfnTable(void);
+SEXP _rxode2_seStepZero(SEXP x, SEXP smooth);
 SEXP _rxode2_seCachePutR(SEXP dirS, SEXP keyS, SEXP valS);
 SEXP _rxode2_seCacheResetR(void);
 SEXP _rxode2_seStatsR(SEXP resetS);
@@ -341,7 +342,7 @@ SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
 SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP);
-SEXP _rxode2_rxAdjBlkSet(SEXP);
+SEXP _rxode2_rxAdjBlkSet(SEXP, SEXP);
 SEXP _rxode2_rxAdjLsCheckSet(SEXP, SEXP);
 SEXP _rxode2_rxAdjLsCheckStat(SEXP);
 int rxode2AdjCheckStat(int nsub, int *status);
@@ -572,6 +573,7 @@ SEXP _rxode2_parse_strncmpci(void);
 
 SEXP _rxode2_rxIsEt2(SEXP);
 SEXP _rxode2_etTransEvidIsObs(SEXP);
+SEXP _rxode2_etTransEvid_(SEXP);
 SEXP _rxode2_etTransGetEvidIsObs(void);
 SEXP _rxode2_etTransGetStrCmp(void);
 SEXP _rxode2_rxTranslateOneEvent_(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -654,7 +656,7 @@ void setIndSolveLast2(rx_solving_options_ind* ind, double* solveLast2);
 SEXP _rxTestThreadIdSlots(SEXP ptrs);
 SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par);
 SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub);
-SEXP _rxTestLhsStore(SEXP ptrs, SEXP on, SEXP nsolve);
+SEXP _rxTestLhsStore(SEXP ptrs, SEXP on, SEXP nsolve, SEXP peer);
 SEXP _rxTestDfWalkSlots(SEXP ptrs, SEXP doDose);
 SEXP _rxTestDfKeepSlots(SEXP ptrs, SEXP doDose, SEXP lvlName);
 SEXP _rxTestDfRefusedSlot(SEXP ptrs);
@@ -1226,6 +1228,7 @@ SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryCrossComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryTteComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryLhsStoreComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryLagStateComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
@@ -1284,7 +1287,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxTestThreadIdSlots", (DL_FUNC) &_rxTestThreadIdSlots, 1},
     {"_rxTestAdjCheckSet", (DL_FUNC) &_rxTestAdjCheckSet, 3},
     {"_rxTestAdjCheckStat", (DL_FUNC) &_rxTestAdjCheckStat, 2},
-    {"_rxTestLhsStore", (DL_FUNC) &_rxTestLhsStore, 3},
+    {"_rxTestLhsStore", (DL_FUNC) &_rxTestLhsStore, 4},
     {"_rxTestDfWalkSlots", (DL_FUNC) &_rxTestDfWalkSlots, 2},
     {"_rxTestDfKeepSlots", (DL_FUNC) &_rxTestDfKeepSlots, 3},
     {"_rxTestDfRefusedSlot", (DL_FUNC) &_rxTestDfRefusedSlot, 1},
@@ -1312,6 +1315,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSetIni0", (DL_FUNC) &_rxode2_rxSetIni0, 1},
     {"_rxode2_rxGetIni0", (DL_FUNC) &_rxode2_rxGetIni0, 0},
     {"_rxode2_etTransEvidIsObs", (DL_FUNC) &_rxode2_etTransEvidIsObs, 1},
+    {"_rxode2_etTransEvid_", (DL_FUNC) &_rxode2_etTransEvid_, 1},
     {"_rxode2_etTransGetEvidIsObs", (DL_FUNC) &_rxode2_etTransGetEvidIsObs, 0},
     {"_rxode2_etTransGetStrCmp", (DL_FUNC) &_rxode2_etTransGetStrCmp, 0},
     {"_rxode2_rxTranslateOneEvent_", (DL_FUNC) &_rxode2_rxTranslateOneEvent_, 9},
@@ -1366,6 +1370,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxToSEenv", (DL_FUNC) &_rxode2_rxToSEenv, 2},
     {"_rxode2_seFormatDouble", (DL_FUNC) &_rxode2_seFormatDouble, 2},
     {"_rxode2_seFromSEfnTable", (DL_FUNC) &_rxode2_seFromSEfnTable, 0},
+    {"_rxode2_seStepZero", (DL_FUNC) &_rxode2_seStepZero, 2},
     {"_rxode2_seCachePutR", (DL_FUNC) &_rxode2_seCachePutR, 3},
     {"_rxode2_seCacheResetR", (DL_FUNC) &_rxode2_seCacheResetR, 0},
     {"_rxode2_seStatsR", (DL_FUNC) &_rxode2_seStatsR, 1},
@@ -1433,7 +1438,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 4},
     {"_rxode2_rxAdjLsCheckSet", (DL_FUNC) &_rxode2_rxAdjLsCheckSet, 2},
     {"_rxode2_rxAdjLsCheckStat", (DL_FUNC) &_rxode2_rxAdjLsCheckStat, 1},
-    {"_rxode2_rxAdjBlkSet", (DL_FUNC) &_rxode2_rxAdjBlkSet, 1},
+    {"_rxode2_rxAdjBlkSet", (DL_FUNC) &_rxode2_rxAdjBlkSet, 2},
     {"_rxode2_rxAdjPairFixedGet", (DL_FUNC) &_rxode2_rxAdjPairFixedGet, 0},
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
     {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},
@@ -1558,6 +1563,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryCrossComponents_", (DL_FUNC) &_rxode2_rxMemoryCrossComponents_, 3},
     {"_rxode2_rxMemoryTteComponents_", (DL_FUNC) &_rxode2_rxMemoryTteComponents_, 3},
     {"_rxode2_rxMemoryLhsStoreComponents_", (DL_FUNC) &_rxode2_rxMemoryLhsStoreComponents_, 3},
+    {"_rxode2_rxMemoryLagStateComponents_", (DL_FUNC) &_rxode2_rxMemoryLagStateComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},
