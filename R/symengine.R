@@ -1814,6 +1814,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   assign(paste0("rx__mtimeRhs_", var, "__"), .val, envir = envir)
   .op <- if (identical(x[[1]], quote(`~`))) "~" else "="
   .line <- paste0("mtime(", rxFromSE(var), ")", .op, rxFromSE(.val))
+  # the mtime() assigns the variable: the lines that assigned it before would
+  # follow it in the generated model and set the model time
+  .pre <- paste0("^", gsub(".", "\\.", rxFromSE(var), fixed = TRUE), "[=~]")
+  for (.l in c("..lhs", "..lhs0")) {
+    .cur <- get0(.l, envir = envir, inherits = FALSE)
+    assign(.l, .cur[!grepl(.pre, .cur)], envir = envir)
+  }
   # a re-declared variable keeps one declaration, the last
   .w <- match(var, envir$..mtimeOrd)
   if (is.na(.w)) {
@@ -2622,9 +2629,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (identical(x[[1]], quote(`podo`))) {
       return(paste0("podo(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
     }
-    if (identical(x[[1]], quote(`podo0`))) {
-      return(paste0("podo0(", .rxSEres(.rxSEstate$lastAssignedDdt), ")"))
-    }
+    # (podo0() is the current dose whatever the compartment; podo() alone is
+    # the parser's podo of the last d/dt())
   } else if (.len == 2L) {
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
@@ -3817,11 +3823,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (.fun %in% c("printf", "Rprintf", "print")) {
           return(paste(deparse(x), collapse = ""))
         }
-        .udf <- try(get(.fun, envir = .rxToSE.envir$parent, mode = "function"), silent = TRUE)
-        if (inherits(.udf, "try-error")) {
-          .udf <- try(get(.fun, envir = rxode2::.udfEnvSet(NULL), mode = "function"), silent = TRUE)
-        }
-        if (inherits(.udf, "try-error")) {
+        .udf <- .udfModelGet(.fun, .rxToSE.envir$parent)
+        if (is.null(.udf)) {
           stop(sprintf(gettext("function '%s' or its derivatives are not supported in rxode2"), .fun), call. = FALSE)
         } else {
           .f <- formals(.udf)
@@ -5596,11 +5599,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         stop(paste0(.ret0[[1]], "() takes 0-1 arguments"))
       } else {
         .fun <- paste(.ret0[[1]])
-        .g <- try(get(.fun, envir = .rxFromSE.envir$parent, mode = "function"), silent = TRUE)
-        if (inherits(.g, "try-error")) {
-          .g <- try(get(.fun, envir = .udfEnvSet(NULL), mode = "function"), silent = TRUE)
-        }
-        if (inherits(.g, "try-error")) {
+        .g <- .udfModelGet(.fun, .rxFromSE.envir$parent)
+        if (is.null(.g)) {
           stop(sprintf(gettext("'%s' not supported in symengine->rxode2"), .fun), call. = FALSE)
         } else {
           .f <- formals(.g)

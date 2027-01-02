@@ -2127,7 +2127,7 @@ struct lsSsRecord : rxAdjPerRec {
   int st = 0; std::vector<double> Mx;
   rk4sSsPath way; std::vector<char> unB; std::vector<std::shared_ptr<lsSsRecord> > W;
   std::shared_ptr<lsSsRecord> head;   // a lagged bolus's stretch before them
-  rxAdjSsPeriod pm;                    // the period transposed, per set: its two kinds of parameter sums
+  rxAdjSsPeriod pm;                    // the period transposed, and its parameter sums
   size_t bytes() const { return sizeof(*this) + (rec.a.size() + xssP.size() + yEnd.size()) * sizeof(double); }
   bool told = false;                   // the warning is given
   int nearSs = 0;                        // a constant state: 1 the steady state, -1 not reached
@@ -2195,29 +2195,27 @@ static void lsAdjFullSets(const X &xk, int nSet, std::vector<int> &aOf, std::vec
 // The period of a steady state as a matrix on one set's states (its blocks of n; st: their base states, -1: none).
 // The period is linear in the costate and the same for every set, so it is transposed once from each unit costate:
 // nSet of them in a pass, each in a set of its own of the plan with every vector (aOf: the vector of (set, block), of
-// nT entries).  reverse(e, mq, end): the period transposed on e, its sums added to mq (nSet rows, then nSet for
-// F_p's) and those of its infusions to end
+// nT entries).  reverse(e, mq, end): the period transposed on e, its sums added to mq (nSet rows) and those of its
+// infusions to end
 template <class Rev>
 static void lsSsPeriodFill(rxAdjSsPeriod &pm, const std::vector<int> &aOf, int nT, const std::vector<int> &st, int nSet,
                            int n, int nMu, Rev reverse) {
   const int D = (int)st.size(), nBk = D / n;
-  pm.n = D; pm.nMu = 2 * nMu;
-  std::vector<double> e(nT), image(D), sums((size_t)2 * nMu);
+  pm.n = D; pm.nMu = nMu;
+  std::vector<double> e(nT), image(D);
   std::vector<std::vector<double> > mq, end;
   for (int j0 = 0; j0 < D; j0 += nSet) {
     const int nk = std::min(nSet, D - j0);
     auto at = [&](int k, int b) { return (size_t)aOf[(size_t)k * nBk + b] * n; };
     std::fill(e.begin(), e.end(), 0.0);
-    rxMemAssign(adjointSweep, mq, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    rxMemAssign(adjointSweep, mq, (size_t)nSet, std::vector<double>(nMu, 0.0));
     for (int k = 0; k < nk; ++k) if (st[j0 + k] >= 0) e[at(k, (j0 + k) / n) + (j0 + k) % n] = 1.0;
-    rxMemAssign(adjointSweep, end, (size_t)2 * nSet, std::vector<double>(nMu, 0.0));
+    rxMemAssign(adjointSweep, end, (size_t)nSet, std::vector<double>(nMu, 0.0));
     reverse(e.data(), mq, end);
     for (int k = 0; k < nSet; ++k) for (int p = 0; p < nMu; ++p) mq[k][p] += end[k][p];
     for (int k = 0; k < nk; ++k) {
       for (int b = 0; b < nBk; ++b) std::copy_n(&e[at(k, b)], n, &image[(size_t)b * n]);
-      std::copy(mq[k].begin(), mq[k].end(), sums.begin());
-      std::copy(mq[nSet + k].begin(), mq[nSet + k].end(), sums.begin() + nMu);
-      pm.put(j0 + k, image.data(), sums.data());
+      pm.put(j0 + k, image.data(), mq[k].data());
     }
   }
 }
@@ -2248,7 +2246,9 @@ static void lsSsPeriodStep(const rxAdjSsPeriod &pm, const Plan &P, const std::ve
 }
 
 // sum_j (M^T)^j nu over the periods, its parameter sums into muS, with the same end as the loop over the period's
-// steps.  > 0: the costate is gone
+// steps.  > 0: the costate is gone.  A set whose model states are combinations (P.vN) has its whole costate from val(),
+// and with it its whole sums: its block vectors are themselves fed within the period, so they have no sums of their own
+// here
 template <class Plan, class Val>
 static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::vector<int> &st, int nSet, int n,
                             int nMu, int maxPer, Val val, double *nu, std::vector<std::vector<double> > &muS) {
@@ -2263,13 +2263,7 @@ static int lsSsPeriodSeries(const rxAdjSsPeriod &pm, const Plan &P, const std::v
   }
   for (int k = 0; k < nSet; ++k) {
     for (int j = 0; j < D; ++j) z[j] = st[j] >= 0 ? val(w.data(), k, st[j]) : 0.0;
-    pm.sums(z.data(), 0, nMu, muS[k].data());
-    if (k >= P.vN) pm.sums(z.data(), nMu, nMu, muS[k].data());
-  }
-  for (int l = 0; P.vN > 0 && l < (int)P.vA.size(); ++l) if (P.vA[l] >= 0) {
-    std::fill(z.begin(), z.end(), 0.0);
-    std::copy_n(&w[(size_t)P.vA[l] * n], n, z.begin());
-    pm.sums(z.data(), nMu, nMu, muS[nSet + l].data());
+    pm.sums(z.data(), muS[k].data());
   }
   return end;
 }
@@ -4303,13 +4297,11 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
           if (c >= 0 && cur[c] && nu[at] != 0.0) { before[at] = nu[at]; nu[at] = 0.0; }
         }
       };
-      // The period of R transposed once (lsSsPeriodFill).  Its sums with the model block's F_p go to rows apart: a set
-      // whose model states are combinations (P.vN) has those in rows of its block vectors
+      // The period of R transposed once (lsSsPeriodFill)
       auto ssMatInit = [&](lsSsRecord &R) {
         if (!R.pm.have.empty()) return;
         XPlan U;
         fullPlan(U);
-        for (XQ &q : U.qd) if (q.e0 == xk.fp.data()) q.k += nSet;
         lsSsPeriodFill(R.pm, U.aOf, U.T, xk.st, nSet, n, nMu,
                        [&](double *e, std::vector<std::vector<double> > &mq, std::vector<std::vector<double> > &end) {
           jl.perClear(R.per, nSet);

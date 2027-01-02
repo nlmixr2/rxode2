@@ -12,10 +12,29 @@ rxTest({
 
   test_that("steady state with a lag: adjoint gradient against the forward sensitivities", {
     .ev <- et(amt = 100, rate = -1, ss = 1, ii = 12, addl = 1, cmt = "center") |> et(.obs)
-    .fwd <- rxSolve(rxode2(.txt, calcSens = names(.p)), .ev, params = .p, atol = 1e-12, rtol = 1e-12,
-                    ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 1000, returnType = "data.frame")
-    .adj <- rxSolveAdjointRk4(.txt, .ev, params = .p, calcSens = names(.p), method = "liblsodaadj",
-                              atol = 1e-12, rtol = 1e-12, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 1000)
+    .fwd <- rxSolve(
+      rxode2(.txt, calcSens = names(.p)),
+      .ev,
+      params = .p,
+      atol = 1e-12,
+      rtol = 1e-12,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 1000,
+      returnType = "data.frame"
+    )
+    .adj <- rxSolveAdjointRk4(
+      .txt,
+      .ev,
+      params = .p,
+      calcSens = names(.p),
+      method = "liblsodaadj",
+      atol = 1e-12,
+      rtol = 1e-12,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 1000
+    )
     for (.s in c("center", "peri")) {
       for (.n in names(.p)) {
         .col <- paste0("rx__sens_", .s, "_BY_", .n, "__")
