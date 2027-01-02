@@ -906,7 +906,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
     min = function(...) .rxSensMix("min", sort(c(...))),
     ifelse = function(cond, yes, no) {
       .t <- .rxSensTruth(cond)
-      if (is.na(.t)) NaN else if (.t == 1) yes else no
+      if (is.na(.t)) {
+        NaN
+      } else if (.t == 1) {
+        yes
+      } else {
+        no
+      }
     },
     "==" = function(x, y) .rxSensBit("==", list(x, y)),
     "<" = function(x, y) .rxSensBit("<", list(x, y)),
