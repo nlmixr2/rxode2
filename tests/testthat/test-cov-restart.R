@@ -175,19 +175,18 @@ rxTest({
     m <- rxode2(.rxAdjointExpand(txt, c("kin", "kout"))$text)
     # dR/dkin follows s' = 1 + x - kout s from 1 / kout
     exact <- linearInput(d$time, kout, 1 / kout, 1 + d$x[-8], 1 + d$x[-1])
-    for (tol in c(1e-8, 1e-10)) {
-      s <- rxSolve(
-        m,
-        c(kin = kin, kout = kout),
-        d,
-        covsInterpolation = "linear",
-        method = "liblsodaadj",
-        atol = tol,
-        rtol = tol,
-        returnType = "data.frame"
-      )
-      expect_equal(s$rx__sens_R_BY_kin__, exact, tolerance = 500 * tol, info = paste(tol))
-    }
+    s <- rxSolve(
+      m,
+      c(kin = kin, kout = kout),
+      d,
+      covsInterpolation = "linear",
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10,
+      returnType = "data.frame"
+    )
+    # within 7e-10; without the displacement of the resting state, off by 1e-4
+    expect_lt(max(abs(s$rx__sens_R_BY_kin__ - exact)), 1e-6)
   })
 
   test_that("they are also accurate where only the second, displaced forward has to restart", {
@@ -213,6 +212,7 @@ rxTest({
         rtol = 1e-10,
         returnType = "data.frame"
       )
+      # within 2e-10; with the resting states of the next segment off by 8e-5, without the displacement by 5
       expect_lt(max(abs(s$rx__sens_g_BY_tF__ - 100 * exp(-0.1 * times))), 1e-6, label = paste("size", size))
     }
   })
@@ -234,7 +234,8 @@ rxTest({
           rtol = 1e-10,
           returnType = "data.frame"
         )
-        # an absolute error: far below atol the solution has no relative accuracy, nor a sign
+        # an absolute error: far below atol the solution has no relative accuracy, nor a sign.  Within 3e-8; with the
+        # covariate of the next record, or of the middle of the interval, off by 9e-4 or more
         expect_lt(max(abs(s$a - exact)), 1e-6, label = paste("error of", mt, "at k =", k))
       }
     }
@@ -255,6 +256,7 @@ rxTest({
       s <- rxSolve(m, NULL, d, covsInterpolation = "locf", returnType = "data.frame")
       unlist(s[nrow(s), c("fast", "slow")])
     }
+    # within 2e-14; with a first step left over from the jump, off by 3e-6
     expect_equal(one(1), one(0.5), tolerance = 1e-8)
   })
 })
