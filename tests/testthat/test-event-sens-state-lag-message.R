@@ -1,6 +1,7 @@
 rxTest({
-  test_that("a direct solve says that an alag() reading a state has no jump sensitivities", {
-    .txt <- "d/dt(a) <- -ka*a\nd/dt(b) <- -0.2*b\nalag(b) <- tl + 0.02*a\n"
+  test_that("a direct solve says when an alag() reading a state has no jump sensitivities", {
+    # an f() reading t on the same compartment: not served (test-event-sens-lag-own-read.R for those that are)
+    .txt <- "d/dt(a) <- -ka*a\nd/dt(b) <- -0.2*b\nalag(b) <- tl + 0.02*a\nf(b) <- 1 + 0.01*t\n"
     expect_warning(
       .m <- rxode2(.txt, calcSens = c("ka", "tl"), eventSens = "jump"),
       "alag\\(b\\) depends on a state"
