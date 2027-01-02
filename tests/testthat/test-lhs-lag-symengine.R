@@ -134,4 +134,31 @@ rxTest({
     expect_equal(r2$eff, r1$eff)
     expect_equal(r2$cp, r1$cp)
   })
+  test_that("diff(x, k) and diff0(x, k) translate through symengine (#2775)", {
+    for (.f in c("diff", "diff0")) {
+      .x <- paste0(.f, "(x,2)")
+      expect_equal(rxFromSE(.x), .x)
+      expect_equal(.rxFromSE(str2lang(.x)), .x)
+      # the difference of a constant parameter stays 0
+      for (.d in paste0("Derivative(", .f, c("(x)", "(x,2)"), ",x)")) {
+        expect_equal(rxFromSE(.d), "0")
+        expect_equal(.rxFromSE(str2lang(.d)), "0")
+      }
+      .x <- paste0(.f, "(x,2,3)")
+      expect_error(rxFromSE(.x), "takes 1 arguments")
+    }
+    s <- rxS("cp=diff(x,2)*y\ncp0=diff0(x,3)")
+    expect_equal(s$..lhs, c("cp=y*diff(x,2)", "cp0=diff0(x,3)"))
+    .d <- with(s, D(cp, y))
+    expect_equal(rxFromSE(.d), "diff(x,2)")
+    e <- et(1:6)
+    e$x <- c(1, 4, 2, 9, 3, 7)
+    m <- rxode2("cp=diff(x,2)\ncp0=diff0(x,3)\nct=diff(time,2)")
+    r <- rxSolve(m, e, returnType = "data.frame")
+    expect_equal(r$cp, c(NA, NA, 1, 5, 1, -2))
+    expect_equal(r$cp0, c(1, 4, 2, 8, -1, 5))
+    m2 <- rxode2(paste(rxS(m)$..lhs, collapse = "\n"))
+    r2 <- rxSolve(m2, e, returnType = "data.frame")
+    expect_equal(r2[c("cp", "cp0", "ct")], r[c("cp", "cp0", "ct")])
+  })
 })
