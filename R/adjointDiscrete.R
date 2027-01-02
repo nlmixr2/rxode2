@@ -1599,6 +1599,9 @@
   inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
 }
 
+# the constant `pi` in rxFromSE() text: not inside a string, another name or a call `pi()`
+.rxSePiRe <- r"--("(?:[^"\\]|\\.)*"(*SKIP)(*FAIL)|(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_.(]))--"
+
 #' A symengine `Subs(Derivative(F(...), ...), ...)` node of a step function, resolved without its values
 #'
 #' The graph version of the tuple rules of `.rxSubsTupleExpand()`: the derivative of a comparison, of `ifelse()` with
@@ -1872,7 +1875,8 @@
         # (what rxFromSE() makes of a symbol or a number, without its search of the call stack for the argument)
         .rxFromSEtxt(as.character(.e0))
       } else {
-        rxode2::rxFromSE(.e0)
+        # (rxFromSE() leaves a `pi` on its own or as an argument, constant or symbol, which rxode2 reads as a parameter)
+        gsub(.rxSePiRe, "M_PI", rxode2::rxFromSE(.e0), perl = TRUE)
       }
     } else {
       .kt <- vapply(.n$kids, .write, "", USE.NAMES = FALSE)
@@ -1924,7 +1928,7 @@
         for (.i in seq_along(.kt)) {
           .sh <- symengine::subs(.sh, .a[[.i]], symengine::Symbol(.ph[.i]))
         }
-        .t <- rxode2::rxFromSE(.sh)
+        .t <- gsub(.rxSePiRe, "M_PI", rxode2::rxFromSE(.sh), perl = TRUE)
         for (.i in rev(seq_along(.kt))) {
           .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
         }

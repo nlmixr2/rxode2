@@ -2405,6 +2405,8 @@
 
 ### Symbolic translation
 
+- `.rxSens(share = TRUE)` wrote `pi` in shared right-hand sides as an
+  undeclared model parameter; it now writes the constant `M_PI` (#2834).
 - The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0,
   except for an estimated threshold: data compared with an expression of population parameters alone (`x <= p`,
   `x <= exp(p)`), also inside `&&`, `||`, `!` or `ifelse()`.  That keeps the derivative of a smoothed (`tanh`) step,
