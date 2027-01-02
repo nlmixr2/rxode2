@@ -393,6 +393,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # -- Main OOM solve loop -------------------------------------------------------
 
 .rxSolveOom <- function(object, params, events, inits, .ctl, .envir = parent.frame()) {
+  # a chunk is written from its values, which a pointer handle would solve for again
+  if (identical(as.integer(.ctl$returnType), 6L)) {
+    .ctl$returnType <- 2L
+  }
   .prefix <- .ctl$file
   .chunkBase <- .rxOomPrefixDir(.prefix)
   .nDaemons <- if (is.null(.ctl$parallel)) 0L else as.integer(.ctl$parallel)

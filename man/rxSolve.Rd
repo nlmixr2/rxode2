@@ -1216,10 +1216,11 @@ created by reference (ie \code{setDt()}), which should be fast.
 \item \code{"tbl"} or \code{"tibble"} returns a tibble format.
 \item \code{"pointer"} -- solves without building the output columns at all and
 returns a handle reporting the rows (and, where the fill does not decide
-it, the columns) the solve settled.  Nothing is allocated per row, so a
+it, the columns) the solve settled.  No output column is allocated, so a
 solve that is only asked how big it is, or whose values are read from C
-through the \code{rxDfWalk} entry points, does not pay for the R vectors.
-\code{as.data.frame()} on the handle solves again through the ordinary path.
+through the \code{rxDfWalk} entry points before the next solve, does not pay
+for the R vectors.  \code{as.data.frame()} on the handle solves again with the
+same arguments and random seed.  A chunked solve (\verb{file=}) ignores this.
 }}
 
 \item{seed}{an object specifying if and how the random number

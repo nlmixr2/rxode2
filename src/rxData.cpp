@@ -130,18 +130,9 @@ SEXP qassertS(SEXP in, const char *test, const char *what);
 // assignFuns2 ABI (which passes rx_solving_options by value).
 int nPastEvid_global = 0;
 
-// returnType="pointer" (RX_RETURN_POINTER): the solve's own memory is the
-// output, so rxSolve() hands back a handle and builds no column.  The handle is
-// only good while that solve is the live one, so every solve and every free of
-// the solve's buffers bumps the generation; an accessor given a stale handle
-// errors rather than reading freed memory.
+// returnType="pointer": rxSolve() builds no output column and returns only the
+// size of the solve
 #define RX_RETURN_POINTER 6
-static double _rxPtrGen = 0.0;      // the live solve's generation
-
-// Called wherever the solve the handle points at stops being the live one
-static inline void rxPtrInvalidate(void) {
-  _rxPtrGen += 1.0;
-}
 // set when an iterated steady state stops at maxSS without converging (#1749)
 int ssNotConv_global = 0;
 // subjects liblsodaadj solved with dop853s (unstable recorded Adams steps)
@@ -3834,7 +3825,6 @@ extern "C" void rxSolveFreeC() {
 
 // The buffers a solve owns once `_globals.alloc` is set
 static void rxSolveFreeAlloc(rx_solve *rx) {
-  rxPtrInvalidate();
   // Free the solve id order
   if (rx->par_sample != NULL) free(rx->par_sample);
   rx->par_sample=NULL;
@@ -6982,6 +6972,36 @@ extern "C" SEXP _rxode2_rxPeerSolvable_(SEXP mv, SEXP neq) {
 }
 
 // This creates the final dataset from the currently solved object.
+extern "C" SEXP rxStateNames(char *ptr);
+extern "C" SEXP rxStateIgnore(char *ptr);
+extern "C" SEXP rxLhsNames(char *ptr);
+
+// Take the dropped columns off the column count of a returnType="pointer"
+// solve.  A name not known to be a column leaves the count inexact.
+static void rxPtrDrop(const CharacterVector &drop, List &meta, rx_solve *rx) {
+  std::unordered_set<std::string> cols = {"time"};
+  if (rx->nsub > 1) cols.insert("id");
+  if (rx->nsim > 1) cols.insert("sim.id");
+  CharacterVector lhs = rxLhsNames(rx->op->modNamePtr);
+  for (R_xlen_t i = 0; i < lhs.size(); ++i) cols.insert(CHAR(lhs[i]));
+  CharacterVector state = rxStateNames(rx->op->modNamePtr);
+  IntegerVector ignore = rxStateIgnore(rx->op->modNamePtr);
+  for (int i = 0; i < rx->op->neq; ++i) {
+    if (!ignore[i]) cols.insert(CHAR(state[i]));
+  }
+  std::unordered_set<std::string> gone;
+  for (R_xlen_t i = 0; i < drop.size(); ++i) gone.insert(CHAR(drop[i]));
+  int n = 0;
+  for (const std::string &nm : gone) {
+    if (cols.count(nm) == 0) {
+      meta["exactNcol"] = false;
+      return;
+    }
+    n++;
+  }
+  meta["ncol"] = as<int>(meta["ncol"]) - n;
+}
+
 // Most of this is a direct C call, but some items are done in C++
 List rxSolve_df(const RObject &obj,
                 const List &rxControl,
@@ -7035,18 +7055,8 @@ List rxSolve_df(const RObject &obj,
     }
   }
 
-  if (rx->matrix == RX_RETURN_POINTER) {
-    // The solve stays in the solve's own memory: give back the row count the
-    // count phase settled and allocate no column.  as.data.frame() on the handle
-    // solves again through the ordinary path, so what it returns is a normal
-    // solved data frame rather than one assembled a second way.
-    List meta = rxode2_df(doDose, doTBS, lvlI, isIdentity, 1);
-    List ptr = List::create(_["nrow"] = meta["nrow"], _["ncol"] = meta["ncol"],
-                            _["exactNcol"] = meta["exactNcol"], _["gen"] = _rxPtrGen);
-    ptr.attr("class") = "rxSolvePointer";
-    return ptr;
-  }
-  List dat = rxode2_df(doDose, doTBS, lvlI, isIdentity);
+  bool metaOnly = (rx->matrix == RX_RETURN_POINTER);
+  List dat = rxode2_df(doDose, doTBS, lvlI, isIdentity, metaOnly);
   if (rx->whileexit) {
     warning(_("exited from at least one while after %d iterations, (increase with `rxSolve(..., maxwhile=#)`)"), rx->maxwhile);
   }
@@ -7064,6 +7074,13 @@ List rxSolve_df(const RObject &obj,
   }
   if (lsAdjUnver_global > 0) {
     warning(_("liblsodaadj: the reversal of %d subject(s) could not be verified (steps past the stability limit of their formula and no check information): their gradients are NA; supply `check = list(tan, par)` to .rxAdjointSeeded() or use the forward sensitivities (`check = FALSE` returns the unverified values)"), lsAdjUnver_global);
+  }
+  if (metaOnly) {
+    if (!rxIsNull(rxControl[Rxc_drop])) {
+      rxPtrDrop(asCv(rxControl[Rxc_drop], "drop"), dat, rx);
+    }
+    dat.attr("class") = "rxSolvePointer";
+    return dat;
   }
   if (!rxIsNull(rxControl[Rxc_drop])) {
     dat = rxDrop(asCv(rxControl[Rxc_drop], "drop"), dat, asBool(rxControl[Rxc_warnDrop], "warnDrop"));
@@ -7591,10 +7608,6 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif// rxSolveT
   // release the lock rxSolve_() took (rxSolveFromRaw_() takes none)
   rxSolveUnlockObj();
-  if (rx->matrix == RX_RETURN_POINTER) {
-    // no columns were built, so none of the shaping below applies
-    return dat;
-  }
   if (rx->matrix == 0 && rxDropB){
     rx->matrix=2;
     warning(_("dropped key column, returning data.frame instead of special solved data.frame"));
@@ -7607,6 +7620,9 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
     // rxSolveFree();
     for (const char *_nm : {".sigma", ".sigmaL", ".omegaL", ".thetaL", ".theta"}) {
       if (_rxModels.exists(_nm)) _rxModels.remove(_nm);
+    }
+    if (rx->matrix == RX_RETURN_POINTER) {
+      return dat;
     }
     if (rx->matrix == 2){
       dat.attr("class") = "data.frame";
@@ -8201,7 +8217,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
               const RObject &params, const RObject &events, const RObject &inits,
               const int setupOnly){
   _rxSolveCallN++;
-  rxPtrInvalidate();
   if (setupOnly == 0){
     rxSolveFree();
   }

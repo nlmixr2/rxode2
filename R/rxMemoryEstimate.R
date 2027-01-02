@@ -487,6 +487,10 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     }
     if (!is.null(control$returnType) && length(control$returnType) > 0L) {
       .returnType <- control$returnType[[1L]]
+      if (.returnType %in% c("pointer", "6")) {
+        # no output column is built
+        return(0)
+      }
     }
     if (!is.null(control$keep)) {
       .nkeep <- length(control$keep)

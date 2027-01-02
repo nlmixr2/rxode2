@@ -852,10 +852,11 @@
 #'
 #' * `"pointer"` -- solves without building the output columns at all and
 #'     returns a handle reporting the rows (and, where the fill does not decide
-#'     it, the columns) the solve settled.  Nothing is allocated per row, so a
+#'     it, the columns) the solve settled.  No output column is allocated, so a
 #'     solve that is only asked how big it is, or whose values are read from C
-#'     through the `rxDfWalk` entry points, does not pay for the R vectors.
-#'     `as.data.frame()` on the handle solves again through the ordinary path.
+#'     through the `rxDfWalk` entry points before the next solve, does not pay
+#'     for the R vectors.  `as.data.frame()` on the handle solves again with the
+#'     same arguments and random seed.  A chunked solve (`file=`) ignores this.
 #'
 #' @param addDosing Boolean indicating if the solve should add rxode2
 #'     EVID and related columns.  This will also include dosing
@@ -2871,7 +2872,14 @@ rxSolve <- function(
   ## rxControl() early return above never emits; nested solves are silent
   .rxEventEnter()
   .rxEventCallSave <- sys.call()
-  on.exit(.rxEventExitSolve(returnValue(), object, .rxEventCallSave), add = TRUE)
+  .ptrStart <- .rxSolvePointerStart(returnType)
+  on.exit(
+    {
+      .rxSolvePointerBind(returnValue(), .ptrStart, environment())
+      .rxEventExitSolve(returnValue(), object, .rxEventCallSave)
+    },
+    add = TRUE
+  )
   if (!is.null(seed)) {
     .rxSeedRestore <- .rxSeedSuspend()
     on.exit(.rxSeedRestore(), add = TRUE)
@@ -3820,7 +3828,8 @@ rxSolve.rxUi <- function(
     on.exit(.rxClearActiveParLoaderC(), add = TRUE)
   }
   .ret <- do.call("rxSolve.default", .lst)
-  if (.pred) {
+  # names() of a pointer handle would solve for its values
+  if (.pred && !inherits(.ret, "rxSolvePointer")) {
     .e <- attr(class(.ret), ".rxode2.env")
     .w <- which(names(.ret) == "sim")
     if (!.hasSim && length(.w) == 1L) {
@@ -5701,16 +5710,6 @@ rxSolve.default <- function(
     }
   }
   .ret <- .envReset$ret
-  if (inherits(.ret[[1]], "rxSolvePointer")) {
-    # the solve built no output columns; the handle carries the call so that
-    # asking for the values later solves again through the ordinary path
-    .ptrCall <- match.call()
-    # the matched call names this method, which is not bound where the caller
-    # can see it; the generic is
-    .ptrCall[[1]] <- quote(rxode2::rxSolve)
-    .ptrCall$returnType <- "data.frame"
-    return(.rxSolvePointerNew(.ret[[1]], .ret[[2]], .ptrCall, parent.frame()))
-  }
   .ws <- .ret[[2]]
   if (
     length(.ws) > 0L &&
@@ -5744,6 +5743,9 @@ rxSolve.default <- function(
   .rxModels$.ws <- .ws
   lapply(.ws, function(x) warning(x, call. = FALSE))
   .ret <- .ret[[1]]
+  if (inherits(.ret, "rxSolvePointer")) {
+    return(.rxSolvePointerNew(.ret))
+  }
   if (.ctl$returnType == 4L) {
     data.table::setDT(.ret)
   } else if (.ctl$returnType == 5L) {

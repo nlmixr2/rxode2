@@ -1,38 +1,95 @@
-# A solve that keeps its output in the solver's own memory
+# A solve that builds no output columns
 #
-# `rxSolve(..., returnType = "pointer")` runs the solve and stops before the
-# output data frame is built: no column is allocated and no row is filled, so a
-# solve that is only asked how big it is, or is handed to C code that reads the
-# solve directly (the rxDfWalk entry points of the function-pointer table), never
-# pays for the R vectors.  What comes back is a handle that reports the row count
-# the solve settled, and that solves again through the ordinary path when the
-# values themselves are asked for.
+# `rxSolve(..., returnType = "pointer")` stops before the output data frame is
+# built and returns a handle with the size of the solve.  C code can read the live
+# solve (the rxDfWalk entry points) until the next solve; asking the handle for
+# its values solves again with the same arguments and random state.
 
-# Builds the handle rxSolve() returns, from the metadata the solve reported
-.rxSolvePointerNew <- function(meta, warnings, call, envir) {
-  for (.w in warnings) {
-    warning(.w, call. = FALSE)
-  }
+# The handle rxSolve.default() returns; the generic adds what a replay needs
+.rxSolvePointerNew <- function(meta) {
+  meta <- unclass(meta)
   .env <- new.env(parent = emptyenv())
-  .env$call <- call
-  .env$envir <- envir
+  .env$replay <- NULL
   .env$data <- NULL
   structure(
     list(
       nrow = as.double(meta$nrow),
       ncol = if (isTRUE(meta$exactNcol)) as.integer(meta$ncol) else NA_integer_,
-      gen = as.double(meta$gen),
       env = .env
     ),
     class = "rxSolvePointer"
   )
 }
 
+# The pipeline state rxSolve() reads and clears
+.rxSolvePointerPipe <- function() {
+  .n <- ls(.etInfo, pattern = "^pipeline", sorted = FALSE)
+  mget(.n, envir = .etInfo)
+}
+
+# The random and pipeline state before a solve, taken on every rxSolve() since
+# the return type can come from the model
+.rxSolvePointerStart <- function(returnType) {
+  if (
+    is.null(.rxGetRandomSeed()) &&
+      (identical(returnType, "pointer") || isTRUE(all.equal(returnType, 6)))
+  ) {
+    # start the session's generator, so that there is a state to replay from
+    stats::runif(1L)
+  }
+  list(seed = .rxGetSeed(), pipe = .rxSolvePointerPipe())
+}
+
+# A copy of an argument that the caller can change by reference
+.rxSolvePointerCopy <- function(x) {
+  if (is.rxEt(x)) {
+    # the copy's own data frame shell is empty, so keep the one of `x`
+    attr(x, ".rxEtEnv") <- .rxEtEnv(.etMethodCopy(.rxEtEnv(x)))
+    x
+  } else if (inherits(x, "data.table")) {
+    data.table::copy(x)
+  } else {
+    x
+  }
+}
+
+# Called as each rxSolve() generic exits, so the outermost call is what is kept:
+# replaying it repeats the setup of the ui and function methods.  `frame` is the
+# generic's frame, whose promises are already evaluated.
+.rxSolvePointerBind <- function(x, start, frame) {
+  if (!inherits(x, "rxSolvePointer")) {
+    return(invisible())
+  }
+  .n <- setdiff(names(formals(rxSolve)), c("...", "envir", "returnType"))
+  .n <- .n[!vapply(.n, function(n) eval(call("missing", as.name(n)), frame), logical(1))]
+  .args <- c(
+    mget(.n, envir = frame),
+    eval(quote(list(...)), frame),
+    list(returnType = "data.frame", envir = get("envir", envir = frame))
+  )
+  start$args <- lapply(.args, .rxSolvePointerCopy)
+  start$pipe <- lapply(start$pipe, .rxSolvePointerCopy)
+  .env <- unclass(x)$env
+  .env$replay <- start
+  invisible()
+}
+
 # The solved data frame, solved once and kept for later asks
 .rxSolvePointerData <- function(x) {
-  .env <- x$env
+  .env <- unclass(x)$env
   if (is.null(.env$data)) {
-    .env$data <- eval(.env$call, .env$envir)
+    .replay <- .env$replay
+    if (is.null(.replay)) {
+      stop("this solve cannot be repeated for its values; solve with 'rxSolve()'", call. = FALSE)
+    }
+    .pipe <- .rxSolvePointerPipe()
+    on.exit(list2env(.pipe, envir = .etInfo), add = TRUE)
+    .env$data <- rxWithPreserveSeed({
+      .rxSetSeed(.replay$seed)
+      list2env(.replay$pipe, envir = .etInfo)
+      do.call(rxSolve, .replay$args, quote = TRUE)
+    })
+    .env$replay <- NULL
   }
   .env$data
 }
@@ -40,14 +97,14 @@
 #' @export
 #' @noRd
 print.rxSolvePointer <- function(x, ...) {
-  .ncol <- if (is.na(x$ncol)) "?" else format(x$ncol)
+  .dim <- dim(x)
   cat(sprintf(
-    "rxode2 solve kept in the solver's memory: %s rows x %s columns\n",
-    format(x$nrow, big.mark = ",", scientific = FALSE),
-    .ncol
+    "rxode2 solve without output columns: %s rows x %s columns\n",
+    format(.dim[1], big.mark = ",", scientific = FALSE),
+    if (is.na(.dim[2])) "?" else format(.dim[2])
   ))
-  if (is.null(x$env$data)) {
-    cat("no output columns were built; as.data.frame() solves for the values\n")
+  if (is.null(unclass(x)$env$data)) {
+    cat("as.data.frame() solves for the values\n")
   } else {
     cat("values already solved for; shown by as.data.frame()\n")
   }
@@ -57,7 +114,12 @@ print.rxSolvePointer <- function(x, ...) {
 #' @export
 #' @noRd
 dim.rxSolvePointer <- function(x) {
-  c(as.integer(x$nrow), x$ncol)
+  .l <- unclass(x)
+  if (is.null(.l$env$data)) {
+    c(as.integer(.l$nrow), .l$ncol)
+  } else {
+    dim(.l$env$data)
+  }
 }
 
 #' @export
@@ -105,9 +167,5 @@ tail.rxSolvePointer <- function(x, n = 6L, ...) {
 #' @export
 #' @noRd
 `$.rxSolvePointer` <- function(x, name) {
-  .l <- unclass(x)
-  if (name %in% names(.l)) {
-    return(.l[[name]])
-  }
   .rxSolvePointerData(x)[[name]]
 }

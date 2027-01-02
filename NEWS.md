@@ -3,11 +3,11 @@
 ## New features
 
 - `rxSolve(..., returnType = "pointer")` solves without building the output
-  data frame.  Nothing is allocated per row: the solve returns a handle that
+  data frame.  No output column is allocated: the solve returns a handle that
   reports how many rows (and, when `addDosing` does not decide the column set,
   how many columns) the solve settled, prints without materializing anything,
-  and solves again through the ordinary path when the values themselves are
-  asked for with `as.data.frame()`, `head()`, `[` or `$`.  On a 10,000-subject
+  and solves again with the same arguments and random seed when the values
+  themselves are asked for with `as.data.frame()`, `head()`, `[` or `$`.  On a 10,000-subject
   solve of 1.7 million rows this takes about 12% off the wall time.
 
 ## Bug fixes

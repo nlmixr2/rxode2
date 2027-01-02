@@ -1010,12 +1010,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity,
   int ncol = ncols+ncols2+nidCols+doseCols+doTBS*4+5*nmevid*doDose+nevid2col;
 
   if (metaOnly) {
-    // The row count is the one thing the count phase settles: which columns
-    // stay empty is only known once the fill loop has walked every record, so
-    // the caller asks for the column names when it materializes.
-    // ncol here is the count before the fill loop learns which of the rate,
-    // dur, ss and ii columns stayed empty, so it is exact only when those
-    // columns are not in play (addDosing is not TRUE).
+    // the fill loop decides which of the rate, dur, ss and ii columns stay
+    // empty, so ncol is exact only without them (addDosing is not TRUE)
     return Rcpp::List::create(Rcpp::_["nrow"] = (double)rx->nr,
                               Rcpp::_["ncol"] = ncol,
                               Rcpp::_["exactNcol"] = (nmevid == 0));
