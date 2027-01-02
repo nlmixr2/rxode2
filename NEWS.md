@@ -144,6 +144,11 @@
 
 ## New features
 
+- `rxTBSd3()` and `rxTBSd4()` are the third and fourth derivatives of the transform-both-sides function `rxTBS()` in the
+  prediction, for every transform.  `rxFromSE()` now writes them for the derivative of `rxTBSd2()`, which was a forward
+  difference with a fixed step of about 6e-6 and so lost its precision when a prediction was close to a `logit()` /
+  `probit()` bound or, for `boxCox()`, to 0 (nlmixr2/nlmixr2est#2337).
+
 - New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
   observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and

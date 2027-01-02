@@ -289,7 +289,10 @@ rxTest({
   test_that("Extra Derivative Table Test", {
     expect_equal(rxFromSE("Derivative(rxTBS(a, b, c, d, f), a)"), "rxTBSd(a,b,c,d,f)")
     expect_equal(rxFromSE("Derivative(rxTBSd(a, b, c, d, f), a)"), "rxTBSd2(a,b,c,d,f)")
-    expect_error(rxFromSE("Derivative(rxTBSd2(a, b, c, d, f), a)", unknownDerivatives = "error"))
+    expect_equal(rxFromSE("Derivative(rxTBSd2(a, b, c, d, f), a)"), "rxTBSd3(a,b,c,d,f)")
+    expect_equal(rxFromSE("Derivative(rxTBSd3(a, b, c, d, f), a)"), "rxTBSd4(a,b,c,d,f)")
+    expect_equal(rxFromSE("Derivative(rxTBS(a, b, c, d, f), a, a, a, a)"), "rxTBSd4(a,b,c,d,f)")
+    expect_error(rxFromSE("Derivative(rxTBSd4(a, b, c, d, f), a)", unknownDerivatives = "error"))
     expect_error(rxFromSE("Derivative(rxTBS(a, b, c, d, f), d)", unknownDerivatives = "error"))
     expect_error(rxFromSE("Derivative(f(a, b, c), a)", unknownDerivatives = "forward"))
     expect_equal(
