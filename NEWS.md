@@ -2783,6 +2783,13 @@
 
 ### Solving
 
+- With `covsInterpolation = "midpoint"`, a record without a covariate value of
+  its own (an infusion's stop, an `addl` repeat) no longer changes the value at
+  its time inside an interval.  When a lagged dose's record fell at the middle
+  of an interval, `linCmt()` used a neighboring record's covariate for the
+  whole interval instead of the mean, and so did a fixed-step ODE method in the
+  stages at that time (#3096).
+
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as
   for a modeled `rate()`.  It used to stop with "'amt()' calculation and maybe

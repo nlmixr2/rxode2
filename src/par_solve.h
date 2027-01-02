@@ -295,6 +295,9 @@ static inline void rxSubjectSolveStart(int solveid, rx_solving_options_ind *ind)
 // the dosing-modifier table of the model ind_solve_peer() solves on this thread (par_solve.cpp), else NULL
 extern thread_local rx_fn_pointers *rxPeerFnsTls;
 
+// approx.cpp: ind->ssTime is the middle of this subject's linCmt() interval
+void rxLinCmtCovInterval(const rx_solving_options_ind *ind);
+
 	// The calculated variables before the first record of a subject
 	static inline void rxLhsIni(rx_solving_options_ind *ind, rx_solving_options *op) {
 		for (int j = op->nlhs; j--;) {
@@ -322,6 +325,7 @@ extern thread_local rx_fn_pointers *rxPeerFnsTls;
     ind->linSSbolusCmt=0;
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
+    rxLinCmtCovInterval(NULL); // left set when an R error leaves the model
     // before u_inis() and mtime(), which may read tend(); the output pass
     // keeps the solve pass's value (tte re-times records in place)
     if (inLhs == 0 || op->neq == 0 || ISNAN(ind->tend)) iniSubjectTend(ind);
