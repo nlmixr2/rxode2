@@ -6716,7 +6716,7 @@ static inline int isPassObsEs(int evid) {
 // The derivatives of the lag of the dose being handled, when the switch of its
 // covariates has to be applied: a moved bolus or infusion start, the first of
 // the doses arriving at its time
-typedef struct {
+typedef struct _esLagCovT {
   std::vector<double> L1, L2, LQ;
   std::vector<double> defer;   // first-order jump of the other compartments (_esMoveDeferredToPending())
   double *G;
