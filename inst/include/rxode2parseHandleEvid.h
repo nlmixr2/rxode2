@@ -3700,6 +3700,16 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind, onPos, yR);
 }
 
+// the hierarchy (with the deferred first-order jumps, as _esEv3Copy()) and the
+// infusion rates before the event, for the third-order jump
+static inline void _esEv3PreState(rx_solving_options_ind *ind, double *pre,
+                                  double *yp, double *IR, int neq) {
+  double *y = _esEv3Copy(ind, yp, neq);
+  memcpy(pre + neq, y != NULL ? y : yp, (size_t)neq * sizeof(double));
+  if (y != NULL) free(y);
+  memcpy(pre + 2 * neq, IR, (size_t)neq * sizeof(double));
+}
+
 // Captures the state needed for `_esWindow2()`'s Leibniz
 // term, BEFORE an infusion-boundary event mutates InfusionRate/yp: for ODE
 // models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
@@ -3738,10 +3748,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
     double *_pre = (double*) rxMemCalloc(fixed, _n, sizeof(double));
     if (_pre != NULL) {
       memcpy(_pre, yp + _ns, (size_t)_ns * _np * sizeof(double));
-      if (_ev3) {
-        memcpy(_pre + neq, yp, (size_t)neq * sizeof(double));
-        memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
-      }
+      if (_ev3) _esEv3PreState(ind, _pre, yp, InfusionRate, neq);
     }
     return _pre;
   }
@@ -3751,14 +3758,9 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
     _esCycleHist cycle(&(rx_global.subjects[id]));
     _esDydt(_esNj, _esRhsT(xout), yp, _pre);
-    if (_ev3) {
-      // the true state, as the post side's (_esEv3Copy()): with the deferred
-      // jumps of another dose arriving at this time
-      double *_y = _esEv3Copy(ind, yp, neq);
-      memcpy(_pre + neq, _y == NULL ? yp : _y, (size_t)neq * sizeof(double));
-      free(_y);
-      memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
-    }
+    // the true state, as the post side's (_esEv3Copy()): with the deferred
+    // jumps of another dose arriving at this time
+    if (_ev3) _esEv3PreState(ind, _pre, yp, InfusionRate, neq);
   }
   return _pre;
 }
@@ -4590,7 +4592,7 @@ static inline void _ssAddSalt(double *salt, const std::vector<double> &add, int 
   for (size_t k = 0; k < add.size(); ++k) salt[k] += add[k];
 }
 
-static inline int handle_evid(int evid, int neq,
+static inline int _esHandleEvidBase(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
                               double *dose,
@@ -7010,6 +7012,10 @@ static inline void _esLagCovSide(_esLagCovT *s, int after, int id, int neq, doub
   _esLagCovSwitch(id, neq, yp, xout, after ? xout : xout - d, after ? xout + d : xout, s, ind);
 }
 
+static inline int handle_evid(int evid, int neq, int *BadDose, double *InfusionRate,
+                              double *dose, double *yp, double xout, int id,
+                              rx_solving_options_ind *ind);
+
 // handle_evid() of a dose with its dose-time sensitivities, for the records and
 // the pushed (extra) doses alike
 static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, double *InfusionRate,
@@ -7044,6 +7050,60 @@ static inline int _esHandleEvid(int evid, int neqTl, int neq, int *BadDose, doub
   return he;
 }
 
+// An event reads and writes the state it arrives at, so the first-order jumps
+// another dose at this time deferred (_esApplyOrDeferJump()) are applied while
+// it is handled (_esHoldPending()) and deferred again afterwards
+// (_esDeferHeld()).  Returns what was applied, or NULL when nothing is pending;
+// n is the end of the first-order block.
+static inline double *_esHoldPending(rx_solving_options_ind *ind, double *yp,
+                                     int neq, int *n) {
+  int ns = _rxEsNState;
+  *n = ns * (1 + _rxEsNParam);
+  if (*n > neq) *n = neq;
+  if (!_esOn() || !ind->esHasPending || ind->esPendingJump == NULL || *n <= ns) return NULL;
+  double *held = (double*) rxMemMalloc(fixed, (size_t)(*n) * sizeof(double));
+  if (held == NULL) return NULL;
+  for (int j = ns; j < *n; j++) {
+    held[j] = ind->esPendingJump[j];
+    yp[j] += held[j];
+    ind->esPendingJump[j] = 0.0;
+  }
+  return held;
+}
+
+// Defer what _esHoldPending() applied, and free it.  Those of a compartment the
+// event replaces, scales or turns off stay applied: the event has used them.
+static inline void _esDeferHeld(rx_solving_options_ind *ind, double *yp,
+                                double *held, int n, int evid, int ignored) {
+  if (held == NULL) return;
+  int ns = _rxEsNState, wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  int used = !isObs(evid) && !ignored &&
+    (wh0 == EVID0_OFF || whI == EVIDF_REPLACE || whI == EVIDF_MULT);
+  for (int j = ns; j < n; j++) {
+    if (used && (j - ns) % ns == cmt) continue;
+    yp[j] -= held[j];
+    ind->esPendingJump[j] += held[j];
+  }
+  free(held);
+}
+
+// The entry for the callers outside handleEvid1() (pushed and steady-state doses)
+static inline int handle_evid(int evid, int neq,
+                              int *BadDose,
+                              double *InfusionRate,
+                              double *dose,
+                              double *yp,
+                              double xout, int id,
+                              rx_solving_options_ind *ind) {
+  if (isObs(evid)) return 0;
+  int n = 0, ignored = isIgnoredDose(ind, ind->ixds);
+  double *held = _esHoldPending(ind, yp, neq, &n);
+  int ret = _esHandleEvidBase(evid, neq, BadDose, InfusionRate, dose, yp, xout, id, ind);
+  _esDeferHeld(ind, yp, held, n, evid, ignored);
+  return ret;
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;
@@ -7056,10 +7116,16 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
-  _esSSLagKeep keepSSLag(getEvid(ind, ind->ix[ind->idx]));
-  int he = _esHandleEvid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+  // the dose-history jump reads the pending jumps as the event does
+  int evid = getEvid(ind, ind->ix[ind->idx]), nHeld = 0;
+  _esSSLagKeep keepSSLag(evid);
+  int ignored = !isObs(evid) && isIgnoredDose(ind, ind->ixds);
+  double *held = isObs(evid) ? NULL :
+    _esHoldPending(ind, yp, neq[0] + op->extraCmt, &nHeld);
+  int he = _esHandleEvid(evid, neq[0] + op->extraCmt,
                          neq[0] + op->extraCmt, ind->BadDose, ind->InfusionRate,
                          yp, effectiveXout, neq[1], ind);
+  _esDeferHeld(ind, yp, held, nHeld, evid, ignored);
   int ev = getEvid(ind, ind->ix[ind->idx]);
   if (ev >= 10 && ev <= 99 && _esOn() && dMtEs != NULL && !ind->doSS) {
     _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);

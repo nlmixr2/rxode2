@@ -1540,6 +1540,10 @@
   rate were 0, without a message; they are now calculated (#3138).  A modeled `alag()`, `rate()` or `dur()`, refused
   before for these models, is calculated too.  As for other models, a right-hand side that reads the time is not
   covered.
+- Event sensitivities were wrong, without a message, for a dose, replacement, multiplication or infusion switch
+  handled at the same time as, and after, a lagged dose or replacement into another compartment (`tieOrder = "data"`, or
+  `evid` 5 / 6): at every order for a replacement or multiplication of the compartment that lagged record moves, at
+  second and third order for a dose, and at third order for an infusion switch.
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
 - A modeled `rate()` or `dur()` steady-state infusion in classic EVID coding whose stop record repeats the start's
