@@ -47,6 +47,25 @@ rxTest({
     }
   })
 
+  test_that("a pruned layout is not refused for the copies of its states an adjoint adds", {
+    skip_if_not_installed("symengine")
+    .e <- c("eta.ka", "eta.cl")
+    .txt <- withr::with_options(
+      list(rxode2.sensPrune = TRUE),
+      rxNorm(rxode2(
+        "d/dt(depot) <- -exp(tka + eta.ka)*depot\n d/dt(center) <- exp(tka + eta.ka)*depot - exp(tcl + eta.cl)*center",
+        calcSens = .e,
+        calcSens2 = .e
+      ))
+    )
+    expect_true(grepl("rx__sensEvFp__", .txt, fixed = TRUE))
+    .adj <- paste0(.txt, "\nd/dt(rx_as_center_ETA_1__)=-rx_as_center_ETA_1__;\nd/dt(rx_sg_center)=-rx_sg_center;\n")
+    expect_error(.rxSensEventFpCheck(rxModelVars(.adj)), NA)
+    # an edited state of the model itself is still refused
+    .ed <- sub("d/dt(center)=", "d/dt(center)=0.01*center+", .adj, fixed = TRUE)
+    expect_error(.rxSensEventFpCheck(rxModelVars(.ed)), "built for other modeled")
+  })
+
   test_that("the value of an expression follows its meaning, not its text", {
     .v <- .rxSensExprValue
     expect_identical(.v("-a*cospi(0.0833333333333333*t)"), .v("-cos(0.261799387799149*t)*a"))

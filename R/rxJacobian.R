@@ -815,11 +815,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # The source expressions a layout's sensitivities were built from, as
 # "name=value" (.rxSensExprValue()): the modeled dose quantities / mtime() values
 # `ex` and the d/dt() and initial condition of each ODE state of `model` that is
-# not a sensitivity (a fully pruned state keeps no sensitivity, so its source is
+# not a sensitivity, internal or a contracted copy (a fully pruned state keeps no sensitivity, so its source is
 # not one of the states the layout's map lists).  An initial condition is read as
 # the text has it, before .rxSensIniSubs() puts in those it reads.
 .rxSensSrcExprs <- function(ex, model) {
-  .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
+  .state <- grep("^rx__", rxStateOde(model), value = TRUE, invert = TRUE)
+  ## a seeded adjoint / Hessian sweep adds copies of the states to the model it was made from
+  .state <- .state[!.rxGeneratedCopy(.state)]
   .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
   .from <- c(paste0("rx__d_dt_", .state, "__"), paste0("..iniAsText_", .state))
   .from <- ifelse(vapply(.from, exists, logical(1), envir = model, inherits = FALSE), .from, .nm)
