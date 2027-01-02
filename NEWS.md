@@ -22,6 +22,10 @@
   number of parameters silently dropped the covariate's slope from the
   second-order sensitivities.  The same holds for a moving `mtime()`.
 
+- A model with a condition such as `ifelse(sin(2*pi*(t - exp(tlag))/24) > 0, ...)` is no longer refused with "the
+  model's pruned sensitivities were built for other modeled ...", which stopped an `nlmixr2` fit of it: the
+  comparison of its expressions failed where the condition overflows at one of the numbers it tries.
+
 - `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
   (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
@@ -556,8 +560,9 @@
   fingerprint (`rx__sensEvFp__`) of the modeled dose quantities, `mtime()` values and
   the parameters moving them, and compiling a model whose text no longer matches it (edited
   after pruning) stops with an error instead of reading pruned states as 0 (#2479).  So
-  does a pruned model without a fingerprint (built earlier) once it has a modeled dose
-  quantity or `mtime()`.
+  does a model whose states show that it was pruned but that has no fingerprint (built
+  earlier), once it has a modeled dose quantity or `mtime()`; the contracted `rx_sg_*` /
+  `rx_as_*` copies of a seeded sweep model do not count as pruned.
   The fingerprint also covers the `d/dt()` right-hand sides, initial conditions and dose
   quantity expressions the sensitivities were built from, so a hand edit to one of them
   that keeps its parameters is refused too instead of solving stale sensitivities (#2512).
