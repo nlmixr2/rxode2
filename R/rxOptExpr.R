@@ -1318,8 +1318,13 @@
 # never hoisted: hoisting one could move a self-recursive `x = f(lag(x, 1))`
 # reference above the assignment of x, which the parser rejects.  Nor is a
 # d/dt() read (`dt(`): its value is set by the d/dt() lines, and its parts are
-# not expressions.  Mirrored by csHasHistCall() in src/rxCseSel.h.
-.rxOptHistRe <- "(^|[^A-Za-z0-9_.])(lag|lead|diff)0?\\(|(^|[^A-Za-z0-9_.])(first|last|dt)\\("
+# not expressions.  A bare podo() or a transit() reads the compartment of the
+# d/dt() it is written at, so it cannot move either (#3296).  Mirrored by
+# csHasHistCall() in src/rxCseSel.h.
+.rxOptHistRe <- paste0(
+  "(^|[^A-Za-z0-9_.])(lag|lead|diff)0?\\(|(^|[^A-Za-z0-9_.])(first|last|dt)\\(|",
+  "(^|[^A-Za-z0-9_.])(podo\\(\\)|transit\\()"
+)
 
 # Calls that are never shared, since each evaluation can differ: random draws,
 # simeta()/simeps(), mixtures, and functions registered with rxImpureFun().

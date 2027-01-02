@@ -87,10 +87,13 @@ static inline int csHasCallIn(const char *s, const char *const *fns) {
    Such a call reads a stored value, so hoisting it could move a self-recursive
    `x = f(lag(x, 1))` reference above the assignment of x, which the parser
    rejects; it is never a candidate.  Nor is a d/dt() read (`dt(`), whose
-   parts are not expressions (R/rxOptExpr.R `.rxOptHistRe`). */
+   parts are not expressions, nor a bare podo() or a transit(), which read the
+   compartment of the d/dt() they are written at (R/rxOptExpr.R
+   `.rxOptHistRe`). */
 static inline int csHasHistCall(const char *s) {
   static const char *const fns[] = {"lag0(", "lead0(", "diff0(", "lag(", "lead(",
-                                    "diff(", "first(", "last(", "dt(", NULL};
+                                    "diff(", "first(", "last(", "dt(",
+                                    "podo()", "transit(", NULL};
   return csHasCallIn(s, fns);
 }
 
