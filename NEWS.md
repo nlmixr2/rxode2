@@ -1528,6 +1528,7 @@
   record is now iterated to its steady state as in an ODE model, instead of
   using the closed form of an added dose, which gave wrong amounts.
 
+- A model function with only a `model({})` block no longer picks up the `ini({})` of an earlier model function whose `model({})` never ran (for example because it errored first), which failed with "in the ini block but not in the model block" (#2703).
 - Fitting a model with nlmixr2 no longer stops with "function '...' or its derivatives are not supported in rxode2"
   when the model uses an R function that cannot be converted to C and is defined inside another function.  `rxToSE()`
   and `rxFromSE()` now look up the model's own functions first, as the parser does (#3163).
