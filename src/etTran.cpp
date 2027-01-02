@@ -2202,6 +2202,23 @@ static void etTransLinkInputRows(const std::vector<int>& outPre,
   }
 }
 
+// The earlier record (before row r) that a record for input row p links to:
+// the one in its own compartment when `cmt` is given, else the first record
+static inline int etTransRowLinkTarget(int r, int p, bool hasCmt, int cmtRow,
+                                       const std::unordered_map<int, int>& inputRow,
+                                       const std::map<std::pair<int, int>, int>& inputRowCmt) {
+  int to = -1;
+  if (hasCmt) {
+    auto ic = inputRowCmt.find(std::make_pair(p, cmtRow));
+    if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
+  }
+  if (to == -1) {
+    auto it = inputRow.find(p);
+    if (it != inputRow.end()) to = it->second;
+  }
+  return to;
+}
+
 // (record, linked) 1-based output-row pairs from `link`, the input row each
 // record is linked to (-1 for none), to the record standing in for that input
 // row, which carries its covariates: the records a dose row expands to
@@ -2237,15 +2254,8 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
   for (int r = 0; r < (int)outPre.size(); ++r) {
     int p = link[outPre[r]];
     if (p < 0) continue;
-    int to = -1;
-    if (hasCmt) {
-      auto ic = inputRowCmt.find(std::make_pair(p, cmt[outPre[r]]));
-      if (ic != inputRowCmt.end() && ic->second < r) to = ic->second;
-    }
-    if (to == -1) {
-      auto it = inputRow.find(p);
-      if (it != inputRow.end()) to = it->second;
-    }
+    int to = etTransRowLinkTarget(r, p, hasCmt, hasCmt ? cmt[outPre[r]] : 0,
+                                  inputRow, inputRowCmt);
     if (to == -1 || to >= r) continue;
     ret.push_back(r + 1);
     ret.push_back(to + 1);
@@ -2304,12 +2314,22 @@ struct etTransModeledCheck {
   std::map<int, int> splitNoInf;   // mixed split infusion target without rate()/dur()
 };
 
+// An internal dose copy target of the adjoint: a tangent (rx_as_*) or contracted (rx_sg_*) state
+static inline bool etTransAdjointCopyState(const IntegerVector& stateProp, int cmt) {
+  if (!stateProp.hasAttribute("names")) return false;
+  CharacterVector nm = stateProp.attr("names");
+  std::string s = std::string(CHAR(STRING_ELT(nm, cmt - 1)));
+  return s.compare(0, 6, "rx_as_") == 0 || s.compare(0, 6, "rx_sg_") == 0;
+}
+
 // A split directive's copy of a dose record into target cmt (#1668)
 static inline void etTransModeledCheckSplit(etTransModeledCheck& chk,
                                             const IntegerVector& stateProp,
                                             int cmt, int whI, bool plainBolus,
                                             bool infTarget) {
   if (cmt < 1 || cmt > stateProp.size()) return;
+  // the adjoint declares only the modifiers each copy needs (#2733)
+  if (etTransAdjointCopyState(stateProp, cmt)) return;
   int prop = stateProp[cmt - 1];
   bool hasRate = (prop & 8) != 0, hasDur = (prop & 16) != 0;
   if (whI == EVIDF_MODEL_RATE_ON) {

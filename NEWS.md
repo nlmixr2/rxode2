@@ -2458,6 +2458,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Fixed the adjoint's eta tangent copies of an infusion giving spurious `checkModeledRateDur` warnings
+  (for example "the model has no 'rate()' for: 'rx_as_cent_eta.F'"); the model's own compartments are
+  still checked (#2733).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
