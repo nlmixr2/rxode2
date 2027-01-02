@@ -68,8 +68,86 @@ struct rk4sDelayStep {
   void move(double t0, double h) { rk4sDsT0 = t0; rk4sDsT1 = t0 + h; }
   ~rk4sDelayStep() { rk4sDsInd = pi; rk4sDsT0 = p0; rk4sDsT1 = p1; }
 };
+// The resets around time t (records' clock), kept on the subject until a t outside them: the last one at or before t
+// (at adjClkT0, restarting time when adjClkNew), the adjClkN-th, and the first after it (at adjClkT1).
+static inline void rxAdjClockFind(rx_solving_options_ind *ind, double t) {
+  if (t >= ind->adjClkT0 && t < ind->adjClkT1) return;
+  rx_solve *rx = &rx_global;
+  ind->adjClkN = 0; ind->adjClkNew = 0; ind->adjClkRaw = -1;
+  ind->adjClkT0 = R_NegInf; ind->adjClkT1 = R_PosInf;
+  for (int raw = 0; raw < ind->n_all_times_orig; ++raw) {
+    if (getEvid(ind, raw) != 3) continue;
+    const double tr = getAllTimes(ind, raw);
+    if (tr > t) { ind->adjClkT1 = tr; break; }
+    ind->adjClkT0 = tr; ind->adjClkRaw = raw; ind->adjClkN++;
+    ind->adjClkNew = rxResetRestarts(rx, ind, raw);
+  }
+}
+// While in scope, the subject is on the clock it had at time t (records' clock) of the forward solve: a reset
+// that restarts time changes it, and the backward sweeps run after the last one (rxode2#2821).  An evaluation in
+// a step (rk4sDelayStep) is on that step's clock, also at an end that is a reset's time.
+// In a steady-state period (rk4sNewindScope) the clock is the period's own, 0..ii, but at its dose's time.
+static thread_local rx_solving_options_ind *rxAdjSsInd = NULL;
+static thread_local double rxAdjSsT = 0.0;
+// While in scope, the clock is the one at t0, the start of the segment a liblsodaadj step is in: the step may end at
+// the next reset.
+static thread_local rx_solving_options_ind *rxAdjStepInd = NULL;
+static thread_local double rxAdjStepT0 = 0.0;
+struct rxAdjStepClock {
+  rxAdjStepClock(rx_solving_options_ind *ind, double t0) { rxAdjStepInd = ind; rxAdjStepT0 = t0; }
+  ~rxAdjStepClock() { rxAdjStepInd = NULL; }
+};
+struct rxAdjClock {
+  rx_solving_options_ind *ind; double shift, segT, ssT; int segNew, segRaw, iniK;
+  rxAdjClock(rx_solving_options_ind *ind_, double t) : ind(NULL), shift(0.0), segT(0.0), ssT(0.0), segNew(0), segRaw(0), iniK(0) {
+    rx_solve *rx = &rx_global;
+    if (rx->maxShift == 0.0 || ind_ == NULL || !ind_->adjClkOn) return;
+    if (ind_ == rxAdjSsInd && t != rxAdjSsT) return;   // (curShift is 0)
+    ind = ind_;
+    shift = ind->curShift; segT = ind->delaySegT; ssT = ind->delaySsT; segNew = ind->delaySegNew; segRaw = ind->delaySegRaw; iniK = ind->delayIniK;
+    if (rk4sDsInd == ind && rk4sDsT1 != rk4sDsT0 && (t == rk4sDsT0 || t == rk4sDsT1)) t = 0.5 * (rk4sDsT0 + rk4sDsT1);
+    if (ind == rxAdjStepInd) t = rxAdjStepT0;
+    rxAdjClockFind(ind, t);
+    ind->curShift = -rx->maxShift * ind->adjClkN;
+    if (!rx->op->hasDelay) return;
+    if (ind->adjClkN != iniK) { ind->delayIniK = ind->adjClkN; rxDelayIniLoad(rx, ind); }
+    ind->delaySegT = ind->adjClkT0; ind->delaySegNew = ind->adjClkNew; ind->delaySegRaw = ind->adjClkRaw;
+  }
+  ~rxAdjClock() {
+    if (ind == NULL) return;
+    ind->curShift = shift; ind->delaySegT = segT; ind->delaySsT = ssT; ind->delaySegNew = segNew; ind->delaySegRaw = segRaw;
+    if (ind->delayIniK != iniK) { ind->delayIniK = iniK; rxDelayIniLoad(&rx_global, ind); }
+  }
+};
+// the model's right-hand side in a backward sweep, on the clock of time t
+static inline void rxAdjDydt(t_dydt dydt, rx_solving_options_ind *ind, int *neq, double t, double *y, double *dy) {
+  rxAdjClock _ck(ind, t);
+  dydt(neq, t, y, dy);
+}
+// The time (records' clock) a right-hand side evaluated at ts read the history for td; -Inf for the pre-history.
+static inline double rxAdjDelayTd(rx_solving_options_ind *ind, double ts, double td) {
+  if (rx_global.maxShift == 0.0) return td;
+  rxAdjClock _ck(ind, ts);
+  return (td <= ind->delaySegT && td <= ind->delaySsT) ? _rxDelayBeforeReset(ind, td) : td;
+}
+// Its inverse: when (records' clock) a delay of tau reads what happened at t; Inf when a reset that restarts time
+// comes first.
+static inline double rxAdjDelayArrive(rx_solving_options_ind *ind, double t, double tau) {
+  rx_solve *rx = &rx_global;
+  double xi = t + tau;
+  if (rx->maxShift == 0.0) return xi;
+  for (rxAdjClockFind(ind, t); ind->adjClkT1 < R_PosInf;) {
+    const double tr = ind->adjClkT1;
+    if (xi < tr - rx->maxShift) break;
+    rxAdjClockFind(ind, tr);
+    if (ind->adjClkNew) return (xi < tr) ? xi : R_PosInf;
+    xi += rx->maxShift;
+  }
+  return xi;
+}
 static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
   double off = rk4sDelaySide(t);
+  rxAdjClock _ck(&(rx_global.subjects[cSub]), t);
   if (off != 0.0) rk4sDsInd->delayTOff += off;
   calc_lhs(cSub, t, A, lhs);
   if (off != 0.0) rk4sDsInd->delayTOff -= off;
@@ -954,7 +1032,7 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
     std::copy(ir, ir + nb, ind->InfusionRate);
   }
   int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-  _rxAdjLagDydt(neqA, t, y.data(), dy.data());
+  rxAdjDydt(_rxAdjLagDydt, ind, neqA, t, y.data(), dy.data());
   ind->_atEventTime = evSave;
   if (ir != NULL) std::copy(irLive.begin(), irLive.end(), ind->InfusionRate);
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
@@ -8179,20 +8257,29 @@ static inline double rk4sSsDoseT(const rk4s_rec &R) {
 
 // Sets newind for a scope, as the forward pass saw it for the evaluation; for a
 // steady-state period record also the forward's ss clock and the covariates of
-// its dose record, which the ss solve holds (ssRecHold, par_solve.cpp).
+// its dose record, which the ss solve holds (ssRecHold, par_solve.cpp), and the
+// clock of rxAdjClock (rxAdjSsInd: the period's own, 0..ii, at its dose's time).
 struct rk4sNewindScope : rxReadAt {
   std::vector<int> on0;   // (a period: the on flags of its solve are put on the subject)
+  bool clk = false;
+  rx_solving_options_ind *ssInd0 = NULL; double adjT0 = 0.0, shift0 = 0.0;   // rxAdjClock's
   rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : rxReadAt(ind_) { ind->_newind = ni; }
   rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
     if (ISNA(R.ssT)) return;
     given(R.ssIdx);
     ind->ssTime = R.ssT; ind->idx = R.ssIdx;
+    clk = true;
+    ssInd0 = rxAdjSsInd; adjT0 = rxAdjSsT; shift0 = ind->curShift;
+    rxAdjSsInd = ind; rxAdjSsT = R.ssT; ind->curShift = 0.0;
     const double *on = adjSsOnAt(R.ssIdx);
     if (on == NULL || ind->on == NULL) return;
     on0 = std::vector<int>(ind->on, ind->on + op_global.neq);
     for (size_t c = 0; c < on0.size(); ++c) ind->on[c] = on[c] != 0.0;
   }
-  ~rk4sNewindScope() { std::copy(on0.begin(), on0.end(), ind->on); }
+  ~rk4sNewindScope() {
+    std::copy(on0.begin(), on0.end(), ind->on);
+    if (clk) { rxAdjSsInd = ssInd0; rxAdjSsT = adjT0; ind->curShift = shift0; }
+  }
 };
 
 // DDE history: record one accepted step [t0, t0+dt] as a cubic-Hermite dense
@@ -9460,8 +9547,9 @@ struct rk4s_dde {
     double d = 1e-11 * (fabs(ts) > 1.0 ? fabs(ts) : 1.0);
     return (ts + side * d) - tau;
   }
-  // cotangent c of the history of state j at the forward's delayed time td
-  void addZ(double td, int j, double c, std::vector<double> &mu, int depth) {
+  // cotangent c of the history of state j at the forward's delayed time td, read at ts
+  void addZ(double ts, double td, int j, double c, std::vector<double> &mu, int depth) {
+    td = rxAdjDelayTd(ind, ts, td);
     if (c == 0.0 || td <= t0Hist || depth > 256) return;   // the pre-history is constant
     const std::vector<double> &T0 = rec->t0;
     size_t m = (size_t)(std::upper_bound(T0.begin(), T0.end(), td) - T0.begin());
@@ -9492,7 +9580,7 @@ struct rk4s_dde {
                std::vector<double> &mu, int depth) {
     for (int j = 0; j < nBase; ++j) {
       double c = fxd[a*nBase + j] * w, tj = tau[a*nBase + j];
-      if (c != 0.0 && tj > 0.0) addZ(fwdTd(ts, side, tj), j, c, mu, depth);
+      if (c != 0.0 && tj > 0.0) addZ(ts, fwdTd(ts, side, tj), j, c, mu, depth);
     }
   }
   // stage i of step n: w the cotangent of its f (the vector its F_p^T gives mu from)
@@ -9515,7 +9603,7 @@ struct rk4s_dde {
         if (tj <= 0.0) continue;
         double c = 0.0;
         for (int b = 0; b < nBase; ++b) c += jd[(a*nBase + b)*nBase + m] * k[b];
-        if (c != 0.0) addZ(fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
+        if (c != 0.0) addZ(t0n, fwdTd(t0n, 1, tj), m, c * w[a], mu, 0);
       }
     }
   }
@@ -9588,7 +9676,7 @@ struct rk4s_dde {
         for (int jstate = 0; jstate < nBase; ++jstate) {
           double tau = TAU[n*nfx + istate*nBase + jstate];
           if (tau <= 0.0) continue;
-          double tq = t0n + tau;
+          double tq = rxAdjDelayArrive(ind, t0n, tau);
           if (tq > tObs + 1e-12) continue;         // lam_i beyond the obs time is 0
           size_t m; double lami = interpLamI(tq, istate, n+1, &m);
           lam[jstate] += h * FXd[m*nfx + istate*nBase + jstate] * lami;
@@ -9678,7 +9766,7 @@ struct rk4s_dde {
       for (int istate = 0; istate < nBase; ++istate) {
         double tau = TAU[sd*nfx + istate*nBase + jstate];
         if (tau <= 0.0) continue;                       // no delay(y_j) in f_istate
-        double xi = tDose + tau;
+        double xi = rxAdjDelayArrive(ind, tDose, tau);
         if (xi <= tDose) continue;                      // nothing to propagate
         if (!dlRead) { dl = doseDlag(d); dlRead = true; }
         bool merged = false;   // records into j at one time (and one lag) arrive as one jump
@@ -12771,6 +12859,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   rk4sKeep = NULL;   // (the steady-state periods below start each part afresh, not on the last interval's step)
   rk4sReplayCur = NULL;
 
+  ind->adjClkOn = 1;
   if (adj && !localBadSolve && ind->err == 0)
     rk4sTerminalStopJ(doseRec, rec.nStep(), neq[1], ind, op, ind->n_all_times - 1);
 

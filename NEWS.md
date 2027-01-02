@@ -2513,6 +2513,10 @@
   fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
   their start read them at.  The stops read their own state, which left a residual sensitivity
   after the infusion (#2777).
+- After an `evid = 3` record that restarts time, the adjoint sensitivities of a
+  model whose equations read `t` or call `delay()` were wrong without a warning:
+  the backward sweep evaluated every period with the time shift of the last reset
+  and carried a `delay()` across the resets (#2821).
 - A pruned first-order sensitivity build (`.rxSens(prune = TRUE)`, nlmixr2est's
   default `sensPrune` with `fast = TRUE`) of a model with a modeled
   `alag()`/`f()`/`rate()`/`dur()` or `mtime()` again keeps the equations of every
