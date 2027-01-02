@@ -2633,6 +2633,9 @@
   `f()`, instead of at the backward time or step; a modeled `rate()`/`dur()` or `f()`
   that depends on time, `newind` or a time-varying covariate
   (`durAtDoseTime = TRUE` / `rateAtDoseTime = TRUE`) gave a wrong gradient (#2475).
+- The same holds for a steady-state (`ss = 1`, `ss = 2`) modeled `rate()` or
+  `dur()` infusion, whose stop is a pushed record: it read the dose history of a
+  dose given while the infusion ran (#2550).
 - The one-step adjoints now give an observation at the time of an infusion stop
   that moves with the parameters (a fixed rate stretched by `f()`, a modeled
   `rate()`/`dur()`) the sensitivity after the stop, as the forward event
@@ -2644,7 +2647,6 @@
   forward pushed an infusion stop a rounding error after it (a modeled
   infusion lasting exactly twice `ii` or more), so its steady state was applied
   in the wrong place and every sensitivity after it was wrong (#2388).
-
 - With the default (jump) event sensitivities, an `alag()` that reads
   `tlast()`, `tad()`, `tfirst()` or `tafd()` now carries how the earlier doses'
   modeled lag moves that dose time in its first- and second-order lag

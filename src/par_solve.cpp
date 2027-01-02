@@ -1302,7 +1302,8 @@ thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies 
 thread_local int _esSSIdx0 = 0;
 thread_local int _esSSIdx1 = 0;
 // the data record of the armed ss dose's start, whose kept state its pushed
-// windows read their tables at (_esSSY()); INT_MIN for none
+// windows read their tables at (_esSSY()) and whose dose history its pushed
+// records read (_esOnHistInRec()); INT_MIN for none
 thread_local int _esSSRec = INT_MIN;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
 thread_local double _esSSF = 0.0;

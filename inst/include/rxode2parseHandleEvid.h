@@ -2006,12 +2006,12 @@ static inline double *_esWinY(rx_solving_options_ind *ind, int K, int stop, int 
   return ind->esFIdx > 0 ? _esOnY(ind, ind->esFIdx - 1, y, neq) : y;
 }
 
-// put the history the start at sorted position pos left on the subject; 1 when it did (undo with _esOnHistOut())
-static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
-  if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return 0;
+// put the history start record rec left on the subject; 1 when it did (undo with _esOnHistOut())
+static inline int _esOnHistInRec(rx_solving_options_ind *ind, int rec) {
+  if (rec == _ES_NO_POS) return 0;
   int nc = _esOnHistNc(ind);
   if (nc == 0 || _esOnHists().empty()) return 0;
-  long k = _esOnHistFind(ind, nc, pos >= 0 ? ind->ix[pos] : pos);
+  long k = _esOnHistFind(ind, nc, rec);
   if (k < 0) return 0;
   std::vector<double> &s = _esOnHistSaved();
   size_t len = _esOnHistLen(ind, nc), at = s.size();
@@ -2019,6 +2019,11 @@ static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
   _esOnHistGet(ind, nc, &s[at]);
   _esOnHistSet(ind, nc, &_esOnHists()[k + _ES_OH_KEY]);
   return 1;
+}
+// the same for the start at sorted position pos
+static inline int _esOnHistIn(rx_solving_options_ind *ind, int pos) {
+  if (pos == _ES_NO_POS || (pos >= 0 && pos >= ind->n_all_times)) return 0;
+  return _esOnHistInRec(ind, pos >= 0 ? ind->ix[pos] : pos);
 }
 static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
   if (!in) return;
@@ -5101,6 +5106,8 @@ static inline int handle_evid(int evid, int neq,
       double _esWinAf = 0.0;
       // load the armed ss dose that pushed this record (_esSSStore() below)
       int _esMine = _esOn() ? _esSSSelect(ind) : 0;
+      // its rate(), dur() and f() read the dose history the ss dose's start left
+      int _esSSHist = _esMine ? _esOnHistInRec(ind, _esSSRec) : 0;
       double *_esYSS = _esMine ? _esSSY(ind, yp, neq) : yp;
       // f() of its window is read at that dose's record, too
       if (_esMine && _esSSRec >= 0 && (_esSSDDurOffCmt == cmt || _esSSFOffCmt == cmt ||
@@ -5287,6 +5294,7 @@ static inline int handle_evid(int evid, int neq,
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, copysign(1.0, tmp) < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
       if (_esMine) _esSSStore();
+      _esOnHistOut(ind, _esSSHist);
       ind->esFRec = 0;
       ind->esFIdx = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
