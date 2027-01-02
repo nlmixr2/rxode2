@@ -1120,6 +1120,23 @@
 
 ## Bug fixes
 
+- Two lagged dose rows at one time with different covariates
+  (`addlKeepsCov = FALSE`) keep both: the later row holds from there on, as
+  without `alag()` (#3220).
+
+- A table `etTrans()` translated for one model and solved with another keeps
+  the covariates that are constant in each subject (#3204), and the levels of
+  its character and factor covariates.  `iCov` still replaces such a covariate.
+
+- `method = "bs"` with `dense = TRUE` evaluates the model at its own times
+  when a step runs on past an observation.  A switch such as `if (tad() > 1.1)`
+  or a covariate that changes at observations gave wrong amounts without a
+  message (#3256).
+
+- `rxNorm()` keeps the `cmt()` lines of compartments that `splitBolus()`,
+  `f()` and the like named earlier, so the normalized model numbers its
+  compartments as the original does (#3264).
+
 ### Plotting
 
 - A derivative of order 3 of a function without a derivative rule (`rxD()`) is refused with the function's
