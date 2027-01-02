@@ -110,7 +110,7 @@ rxSolve(
   dfSub = 0,
   dfObs = 0,
   returnType = c("rxSolve", "matrix", "data.frame", "data.frame.TBS", "data.table",
-    "tbl", "tibble"),
+    "tbl", "tibble", "pointer"),
   seed = NULL,
   nsim = NULL,
   minSS = 10L,
@@ -1214,6 +1214,12 @@ to the solved object.  This is what is used \code{object$run} as well as \code{o
 \item \code{"data.table"} -- returns a \code{data.table}; The \code{data.table} is
 created by reference (ie \code{setDt()}), which should be fast.
 \item \code{"tbl"} or \code{"tibble"} returns a tibble format.
+\item \code{"pointer"} -- solves without building the output columns at all and
+returns a handle reporting the rows (and, where the fill does not decide
+it, the columns) the solve settled.  Nothing is allocated per row, so a
+solve that is only asked how big it is, or whose values are read from C
+through the \code{rxDfWalk} entry points, does not pay for the R vectors.
+\code{as.data.frame()} on the handle solves again through the ordinary path.
 }}
 
 \item{seed}{an object specifying if and how the random number

@@ -129,6 +129,19 @@ SEXP qassertS(SEXP in, const char *test, const char *what);
 // nPastEvid is kept out of rx_solving_options to avoid breaking the
 // assignFuns2 ABI (which passes rx_solving_options by value).
 int nPastEvid_global = 0;
+
+// returnType="pointer" (RX_RETURN_POINTER): the solve's own memory is the
+// output, so rxSolve() hands back a handle and builds no column.  The handle is
+// only good while that solve is the live one, so every solve and every free of
+// the solve's buffers bumps the generation; an accessor given a stale handle
+// errors rather than reading freed memory.
+#define RX_RETURN_POINTER 6
+static double _rxPtrGen = 0.0;      // the live solve's generation
+
+// Called wherever the solve the handle points at stops being the live one
+static inline void rxPtrInvalidate(void) {
+  _rxPtrGen += 1.0;
+}
 // set when an iterated steady state stops at maxSS without converging (#1749)
 int ssNotConv_global = 0;
 // subjects liblsodaadj solved with dop853s (unstable recorded Adams steps)
@@ -3821,6 +3834,7 @@ extern "C" void rxSolveFreeC() {
 
 // The buffers a solve owns once `_globals.alloc` is set
 static void rxSolveFreeAlloc(rx_solve *rx) {
+  rxPtrInvalidate();
   // Free the solve id order
   if (rx->par_sample != NULL) free(rx->par_sample);
   rx->par_sample=NULL;
@@ -7021,6 +7035,17 @@ List rxSolve_df(const RObject &obj,
     }
   }
 
+  if (rx->matrix == RX_RETURN_POINTER) {
+    // The solve stays in the solve's own memory: give back the row count the
+    // count phase settled and allocate no column.  as.data.frame() on the handle
+    // solves again through the ordinary path, so what it returns is a normal
+    // solved data frame rather than one assembled a second way.
+    List meta = rxode2_df(doDose, doTBS, lvlI, isIdentity, 1);
+    List ptr = List::create(_["nrow"] = meta["nrow"], _["ncol"] = meta["ncol"],
+                            _["exactNcol"] = meta["exactNcol"], _["gen"] = _rxPtrGen);
+    ptr.attr("class") = "rxSolvePointer";
+    return ptr;
+  }
   List dat = rxode2_df(doDose, doTBS, lvlI, isIdentity);
   if (rx->whileexit) {
     warning(_("exited from at least one while after %d iterations, (increase with `rxSolve(..., maxwhile=#)`)"), rx->maxwhile);
@@ -7566,6 +7591,10 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif// rxSolveT
   // release the lock rxSolve_() took (rxSolveFromRaw_() takes none)
   rxSolveUnlockObj();
+  if (rx->matrix == RX_RETURN_POINTER) {
+    // no columns were built, so none of the shaping below applies
+    return dat;
+  }
   if (rx->matrix == 0 && rxDropB){
     rx->matrix=2;
     warning(_("dropped key column, returning data.frame instead of special solved data.frame"));
@@ -8172,6 +8201,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
               const RObject &params, const RObject &events, const RObject &inits,
               const int setupOnly){
   _rxSolveCallN++;
+  rxPtrInvalidate();
   if (setupOnly == 0){
     rxSolveFree();
   }

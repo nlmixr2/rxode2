@@ -708,7 +708,8 @@ extern "C" SEXP rxDfKeepCols(SEXP vals) {
 
 extern "C" int rxTteN(void);
 
-SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) {
+SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity,
+               int metaOnly) {
   rx_solve *rx;
   rx = &rx_global;
   rx_solving_options *op = &op_global;
@@ -1007,6 +1008,19 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   }
 
   int ncol = ncols+ncols2+nidCols+doseCols+doTBS*4+5*nmevid*doDose+nevid2col;
+
+  if (metaOnly) {
+    // The row count is the one thing the count phase settles: which columns
+    // stay empty is only known once the fill loop has walked every record, so
+    // the caller asks for the column names when it materializes.
+    // ncol here is the count before the fill loop learns which of the rate,
+    // dur, ss and ii columns stayed empty, so it is exact only when those
+    // columns are not in play (addDosing is not TRUE).
+    return Rcpp::List::create(Rcpp::_["nrow"] = (double)rx->nr,
+                              Rcpp::_["ncol"] = ncol,
+                              Rcpp::_["exactNcol"] = (nmevid == 0));
+  }
+
   List df = List(ncol);
   // Allocate only the id/sim.id slots an ALTREP does not replace below.
   // Every column the fill loop writes in full is allocated with Rcpp::no_init:

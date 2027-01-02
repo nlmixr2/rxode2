@@ -850,6 +850,13 @@
 #'
 #' * `"tbl"` or `"tibble"` returns a tibble format.
 #'
+#' * `"pointer"` -- solves without building the output columns at all and
+#'     returns a handle reporting the rows (and, where the fill does not decide
+#'     it, the columns) the solve settled.  Nothing is allocated per row, so a
+#'     solve that is only asked how big it is, or whose values are read from C
+#'     through the `rxDfWalk` entry points, does not pay for the R vectors.
+#'     `as.data.frame()` on the handle solves again through the ordinary path.
+#'
 #' @param addDosing Boolean indicating if the solve should add rxode2
 #'     EVID and related columns.  This will also include dosing
 #'     information and estimates at the doses.  Be default, rxode2
@@ -1863,7 +1870,16 @@ rxSolve <- function(
   nStud = 1L,
   dfSub = 0.0,
   dfObs = 0.0,
-  returnType = c("rxSolve", "matrix", "data.frame", "data.frame.TBS", "data.table", "tbl", "tibble"),
+  returnType = c(
+    "rxSolve",
+    "matrix",
+    "data.frame",
+    "data.frame.TBS",
+    "data.table",
+    "tbl",
+    "tibble",
+    "pointer"
+  ),
   seed = NULL,
   nsim = NULL,
   minSS = 10L,
@@ -2136,7 +2152,7 @@ rxSolve <- function(
         cvodeLinSolver
       )]
     }
-    if (checkmate::testIntegerish(returnType, len = 1, lower = 0, upper = 5, any.missing = FALSE)) {
+    if (checkmate::testIntegerish(returnType, len = 1, lower = 0, upper = 6, any.missing = FALSE)) {
       returnType <- as.integer(returnType)
     } else {
       .matrixIdx <- c(
@@ -2146,7 +2162,8 @@ rxSolve <- function(
         "data.frame.TBS" = 3L,
         "data.table" = 4L,
         "tbl" = 5L,
-        "tibble" = 5L
+        "tibble" = 5L,
+        "pointer" = 6L
       )
       returnType <- .matrixIdx[match.arg(returnType)]
     }
@@ -5684,6 +5701,16 @@ rxSolve.default <- function(
     }
   }
   .ret <- .envReset$ret
+  if (inherits(.ret[[1]], "rxSolvePointer")) {
+    # the solve built no output columns; the handle carries the call so that
+    # asking for the values later solves again through the ordinary path
+    .ptrCall <- match.call()
+    # the matched call names this method, which is not bound where the caller
+    # can see it; the generic is
+    .ptrCall[[1]] <- quote(rxode2::rxSolve)
+    .ptrCall$returnType <- "data.frame"
+    return(.rxSolvePointerNew(.ret[[1]], .ret[[2]], .ptrCall, parent.frame()))
+  }
   .ws <- .ret[[2]]
   if (
     length(.ws) > 0L &&
@@ -8875,7 +8902,8 @@ rxUiDeparse.rxControl <- function(object, var) {
           "data.frame.TBS" = 3L,
           "data.table" = 4L,
           "tbl" = 5L,
-          "tibble" = 5L
+          "tibble" = 5L,
+          "pointer" = 6L
         )
         paste0(x, " =", deparse1(names(.matrixIdx)[which(object[[x]] == .matrixIdx)]))
       } else if (x == "sumType") {
