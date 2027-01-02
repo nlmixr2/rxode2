@@ -1586,7 +1586,7 @@
 #' or `f()` that gives `NA`, a model `method = "vv"` cannot integrate, more
 #' than `maxExtra` `evid_()` pushes, and a duration given with a steady-state
 #' infusion. The per-subject reasons are printed before the warning or error,
-#' unless the most recent `rxode2()` compile ran under [suppressMessages()].
+#' unless the most recent `rxode2()` compile ran under [base::suppressMessages()].
 #' There is no option to return `NA` rows for a lone subject; solve it together
 #' with a second subject (for example two rows of `params`) and keep its rows,
 #' or catch the error with [tryCatch()]. A package solving through rxode2's C

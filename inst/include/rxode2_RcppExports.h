@@ -1385,6 +1385,27 @@ namespace rxode2 {
         return Rcpp::as<NumericVector >(rcpp_result_gen);
     }
 
+    inline NumericVector rxMemoryLagStateComponents_(double nind, double ndosesTotal, int neq) {
+        typedef SEXP(*Ptr_rxMemoryLagStateComponents_)(SEXP,SEXP,SEXP);
+        static Ptr_rxMemoryLagStateComponents_ p_rxMemoryLagStateComponents_ = NULL;
+        if (p_rxMemoryLagStateComponents_ == NULL) {
+            validateSignature("NumericVector(*rxMemoryLagStateComponents_)(double,double,int)");
+            p_rxMemoryLagStateComponents_ = (Ptr_rxMemoryLagStateComponents_)R_GetCCallable("rxode2", "_rxode2_rxMemoryLagStateComponents_");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_rxMemoryLagStateComponents_(Shield<SEXP>(Rcpp::wrap(nind)), Shield<SEXP>(Rcpp::wrap(ndosesTotal)), Shield<SEXP>(Rcpp::wrap(neq)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<NumericVector >(rcpp_result_gen);
+    }
+
     inline NumericVector rxMemorySubjConstComponents_(int nSubjConst, int cores, int npars) {
         typedef SEXP(*Ptr_rxMemorySubjConstComponents_)(SEXP,SEXP,SEXP);
         static Ptr_rxMemorySubjConstComponents_ p_rxMemorySubjConstComponents_ = NULL;

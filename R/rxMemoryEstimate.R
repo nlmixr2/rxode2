@@ -93,17 +93,22 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
       ndoses = unlist(.ndoses, use.names = FALSE)
     ))
   }
-  .dt <- data.table::as.data.table(dat)
-  .idCol <- grep("^id$", names(.dt), ignore.case = TRUE, value = TRUE)[1]
-
+  # only the id column and evid are summarized, so take those two rather than
+  # copying every column of the data into a data.table
+  .idCol <- grep("^id$", names(dat), ignore.case = TRUE, value = TRUE)[1]
+  .evid <- dat[["evid"]]
   if (is.na(.idCol)) {
     .ret <- rxMemSummary(
-      nobs = sum(.dt[["evid"]] == 0L, na.rm = TRUE),
-      ndoses = sum(.dt[["evid"]] != 0L, na.rm = TRUE)
+      nobs = sum(.evid == 0L, na.rm = TRUE),
+      ndoses = sum(.evid != 0L, na.rm = TRUE)
     )
   } else {
-    .agg <- .dt[, list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)), by = .idCol]
-    .ret <- rxMemSummary(id = .agg[[.idCol]], nobs = .agg$nobs, ndoses = .agg$ndoses)
+    .dt <- data.table::data.table(.rxMemSumId = dat[[.idCol]], evid = .evid)
+    .agg <- .dt[,
+      list(nobs = sum(evid == 0L, na.rm = TRUE), ndoses = sum(evid != 0L, na.rm = TRUE)),
+      by = ".rxMemSumId"
+    ]
+    .ret <- rxMemSummary(id = .agg[[".rxMemSumId"]], nobs = .agg$nobs, ndoses = .agg$ndoses)
   }
   .ret
 }
@@ -250,6 +255,20 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   }
   c(.nBase, as.integer(.nFp %/% .nBase))
 }
+#' Whether a solve keeps the states an alag() was read with
+#'
+#' Mirrors `lagStateKeep()` in `inst/include/rxode2parseGetTime.h`: a
+#' sensitivity model (with `rx__sens_` states, or the `rx_as_` ones of an
+#' adjoint) whose `alag()` reads a state (`needSortAlagState`).
+#'
+#' @param mv `rxModelVars()` of the model.
+#' @return `TRUE` or `FALSE`
+#' @noRd
+.rxMemKeepsLagState <- function(mv) {
+  (length(mv[["sens"]]) > 0L || any(startsWith(mv[["state"]], "rx_as_"))) &&
+    isTRUE(bitwAnd(as.integer(mv[["needSort"]]), 32L) != 0L)
+}
+
 #' How many ODE states delay() looks back on
 #'
 #' Mirrors the `op->nDelayState` build in `src/rxData.cpp`: the states carrying
@@ -965,6 +984,17 @@ rxMemoryEstimate <- function(
   if (.lhsStore[["lhsStore"]] > 0) {
     .sizes <- c(.sizes, .lhsStore)
   }
+  # the states an alag() was read with, for its event sensitivities
+  if (!is.null(model) && .rxMemKeepsLagState(rxModelVars(model))) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryLagStateComponents_(
+        as.double(.nsubPerSim) * nsim,
+        as.double(.doseFrac * .solveNallTotal) * nsim,
+        as.integer(neq)
+      )
+    )
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -1045,6 +1075,7 @@ rxMemoryEstimate <- function(
     # per thread, not per subject
     "subjConst",
     "gInfusionRate",
+    "covStop",
     "invCdfMemo",
     "adjointWork",
     "adjointSsState",
@@ -1157,6 +1188,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     gsigma = "gsigma (sigma matrix)",
     gall_timesS = "gall_timesS (extra sim times)",
     ordId = "ordId (subject ordering)",
+    covStop = "covStop (times where covariates change, per thread)",
     gInfusionRate = "gInfusionRate (per-thread infusion)",
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
@@ -1181,6 +1213,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     crossState = "crossState (per-subject crossTime() state)",
     tteRecords = "tteRecords (per-subject tte() record copies)",
     lhsStore = "lhsStore (per-record lhs rows, when on)",
+    lagState = "lagState (states read by alag(), bound)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",
