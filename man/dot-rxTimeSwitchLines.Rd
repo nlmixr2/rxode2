@@ -19,6 +19,7 @@ character vector of model lines
 as \verb{t >= rx_tsw_<k>_}.  A switch that moves with a sensitivity parameter is
 declared \verb{mtime(rx_tsw_<k>_)~g}, so the solver stops there and the
 moving-time jump applies; any other is a plain \verb{rx_tsw_<k>_~g}, the same
-value the comparison read before.
+value the comparison read before, and so is a threshold on the dose clock
+(\verb{rx_tswc_<k>_}), whose switch is an event after each dose.
 }
 \keyword{internal}
