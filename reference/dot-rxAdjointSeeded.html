@@ -256,7 +256,9 @@ costate is zero beyond those states use it.</p></dd>
 
 <dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
 <dd><p>list(model, row, col, val, h2): the Jacobian companion (<code>jacComp</code>), the small-block reversal of
-<code>"liblsodaadj"</code></p></dd>
+<code>"liblsodaadj"</code>.  With <code>blk</code> (the tangents along q directions, then the contracted state) and no <code>pairs</code>, <code>comb</code>
+(as <code>pairs$contract</code>) has the model states' adjoints of the first q sets formed as combinations of those that set
+q + 2 (the contracted state's) has on the tangents, instead of swept</p></dd>
 
 
 <dt id="arg-check">check<a class="anchor" aria-label="anchor" href="#arg-check"></a></dt>
