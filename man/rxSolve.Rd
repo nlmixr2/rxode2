@@ -225,6 +225,7 @@ rxSolve(
   lsodaSensBlock = FALSE,
   band = "auto",
   ssReset = FALSE,
+  simBounds = TRUE,
   envir = parent.frame()
 )
 
@@ -2087,6 +2088,13 @@ current state.  The two differ only for a nonlinear model whose steady
 state depends on where the search starts.  The ODE states of a \code{linCmt()}
 model are reset; its linear compartments are not.}
 
+\item{simBounds}{When \code{TRUE} (default), solving a ui model or a fit with
+data that have a \code{LIMIT} column simulates observations inside the bounds
+of the data (M2 and M4 censoring): the residual error is drawn from its
+distribution truncated at the bounds, see \code{\link[=rxSimBounds]{rxSimBounds()}}.  With \code{ar()}
+the normal residuals of a subject are drawn jointly.  \code{FALSE} ignores
+\code{LIMIT}.}
+
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}
 
@@ -2129,6 +2137,20 @@ handling options, rxode2's numerical stability options, rxode2's
 output options, and finally internal rxode2 options or compatibility
 options.
 }
+\section{Reading options in a model}{
+
+
+In R, \code{rxControl()} builds the list of solving options, with the same
+arguments as \code{rxSolve()}. Inside a model (a model function or a low-level
+\code{\link[=rxode2]{rxode2()}} model), \code{rxControl(option)} is the value of that option in the
+current solve, for example \code{rxControl(simBounds)} or \code{rxControl(maxsteps)}.
+The argument is the bare name of an option that is a single number or a
+logical (\code{1}/\code{0}); an option that is \code{NULL} is \code{NA}, and one given as text
+with an internal code, like \code{method}, has the value of the code. Any other
+option, or a name that is not an option, stops the solve. It is neither a
+parameter nor a covariate of the model.
+}
+
 \section{Failed subjects}{
 
 

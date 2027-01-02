@@ -407,6 +407,14 @@ static int rxRmvtDrawCore(const rxRmvtHandle& h, double* out, int n,
   return rxRmvtDrawTrunc(h, out, n, eng);
 }
 
+bool rxRmvtOne(arma::mat& A, const arma::vec& mu, const arma::mat& S, const arma::vec& l,
+               const arma::vec& u, double df, sitmo::threefry& eng) {
+  rxRmvtHandle h;
+  if (rxRmvtSetupCore(h, A.n_cols, mu.memptr(), S.memptr(), 0, l.memptr(), u.memptr(),
+                      df, 0.4, 2.05, 1e-10, 100) < 0) return false;
+  return rxRmvtDrawCore(h, A.memptr(), 1, eng) >= 0;
+}
+
 // Thread-safe C interface (exported through the rxode2 function-pointer table)
 extern "C" int rxRmvtSetup(void** handle, int d, const double* mu,
                            const double* sigma, int isChol, const double* lower,

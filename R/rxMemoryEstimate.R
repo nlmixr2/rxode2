@@ -227,6 +227,7 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     indOwnAlloc = as.integer(.flags["evid_"]),
     # a model calling the random-draw functions (src/parseFunsRandom.h)
     draws = isTRUE(as.integer(.flags["thread"]) == 2L),
+    jointDraws = any(grepl("rxT(norm|t)Ar[(]", .mv[["model"]])),
     # crossTime()/crossValue() call sites (none in models parsed before them)
     nCross = if (is.na(.flags["nCross"])) 0L else as.integer(.flags["nCross"]),
     adjNbase = .adj[1],
@@ -963,6 +964,9 @@ rxMemoryEstimate <- function(
       rxMemoryDrawTapeComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
     )
   }
+  if (!is.null(model) && .mi$jointDraws) {
+    .sizes <- c(.sizes, rxMemoryJointDrawComponents_(as.double(.solveMaxAllTimes), as.integer(cores)))
+  }
   # each subject's crossTime()/crossValue() state (src/cross.cpp)
   if (!is.null(model) && .mi$nCross > 0L) {
     .sizes <- c(
@@ -1076,6 +1080,7 @@ rxMemoryEstimate <- function(
     "adjointWork",
     "adjointSsState",
     "adjointSweep",
+    "jointDraw",
     # per solve
     "gomega",
     "gsigma"
@@ -1204,6 +1209,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
     drawTape = "drawTape (per-subject solve-pass random draws)",
+    jointDraw = "jointDraw (rxTnormAr() and rxTtAr() joint draws, per thread)",
     crossState = "crossState (per-subject crossTime() state)",
     tteRecords = "tteRecords (per-subject tte() record copies)",
     lhsStore = "lhsStore (per-record lhs rows, when on)",

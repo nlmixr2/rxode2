@@ -1003,6 +1003,13 @@
 #'   state depends on where the search starts.  The ODE states of a `linCmt()`
 #'   model are reset; its linear compartments are not.
 #'
+#' @param simBounds When `TRUE` (default), solving a ui model or a fit with
+#'   data that have a `LIMIT` column simulates observations inside the bounds
+#'   of the data (M2 and M4 censoring): the residual error is drawn from its
+#'   distribution truncated at the bounds, see [rxSimBounds()].  With `ar()`
+#'   the normal residuals of a subject are drawn jointly.  `FALSE` ignores
+#'   `LIMIT`.
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1551,6 +1558,18 @@
 #'   You can call the [eventTable()] methods on the solved object to
 #'   update the event table and resolve the system of equations.
 #'
+#' @section Reading options in a model:
+#'
+#' In R, `rxControl()` builds the list of solving options, with the same
+#' arguments as `rxSolve()`. Inside a model (a model function or a low-level
+#' [rxode2()] model), `rxControl(option)` is the value of that option in the
+#' current solve, for example `rxControl(simBounds)` or `rxControl(maxsteps)`.
+#' The argument is the bare name of an option that is a single number or a
+#' logical (`1`/`0`); an option that is `NULL` is `NA`, and one given as text
+#' with an internal code, like `method`, has the value of the code. Any other
+#' option, or a name that is not an option, stops the solve. It is neither a
+#' parameter nor a covariate of the model.
+#'
 #' @section Failed subjects:
 #'
 #' A subject the solver cannot finish (for example a step it cannot take,
@@ -1993,6 +2012,7 @@ rxSolve <- function(
   lsodaSensBlock = FALSE,
   band = "auto",
   ssReset = FALSE,
+  simBounds = TRUE,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2199,6 +2219,7 @@ rxSolve <- function(
     checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
     band <- .rxBandControl(band)
     checkmate::assertLogical(ssReset, any.missing = FALSE, len = 1)
+    checkmate::assertLogical(simBounds, any.missing = FALSE, len = 1)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2841,7 +2862,8 @@ rxSolve <- function(
       compileCores = compileCores,
       lsodaSensBlock = lsodaSensBlock,
       band = band,
-      ssReset = ssReset
+      ssReset = ssReset,
+      simBounds = simBounds
     )
     class(.ret) <- "rxControl"
     if (!is.null(.memoKey)) {
@@ -3782,6 +3804,7 @@ rxSolve.rxUi <- function(
       .lst$drop <- c(.lst$drop, "ipredSim")
     }
   }
+  .lst <- .rxSimBoundsSolve(.lst, object)
   ## let packages rehydrate transient C state from the ui's serializable slots
   ## (e.g. NN shapes) before parameters are loaded -- keeps a reloaded ui solvable.
   ## `.lst[[1L]]` is the model actually solved, whose parameter order the gpars
@@ -3803,6 +3826,7 @@ rxSolve.rxUi <- function(
     on.exit(.rxClearActiveParLoaderC(), add = TRUE)
   }
   .ret <- do.call("rxSolve.default", .lst)
+  .rxSimBoundsMark(.ret, attr(.lst, "simBounds"))
   if (.pred) {
     .e <- attr(class(.ret), ".rxode2.env")
     .w <- which(names(.ret) == "sim")
@@ -3883,13 +3907,16 @@ rxSolve.nlmixr2FitData <- function(
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
   }
+  .lst <- .rxSimBoundsSolve(.lst, object$ui)
   # the ui keeps the tte() options the compiled simulation model lacks
   .ui <- object$finalUi
   if (.rxTteHas(.ui)) {
     .lst <- .rxTtePrepareSolve(rxUiDecompress(.ui), .lst)
     on.exit(.Call(`_rxode2_rxTteSetup`, NULL), add = TRUE)
   }
-  do.call("rxSolve", .lst)
+  .ret <- do.call("rxSolve", .lst)
+  .rxSimBoundsMark(.ret, attr(.lst, "simBounds"))
+  .ret
 }
 
 #' @rdname rxSolve
@@ -5803,7 +5830,8 @@ rxSolve.rxSolve <- function(
     .model <- rxModelVars(object)
   }
   if (is.null(params)) {
-    params <- object$.params.single
+    # the new events have their own bounds
+    params <- .rxSimBoundsDrop(object$.params.single, object)
   }
   params <- .rxApplyInjectedPars(params, object)
   if (is.null(inits)) {

@@ -30,6 +30,8 @@ _rxEsFAtRec_p _rxEsFAtRec=NULL;
 _setThreadInd_t _setThreadInd=NULL;
 _rxPushDose_t _rxPushDose=NULL;
 _rxTte_t _rxTte=NULL;
+_rxTmv_t _rxTmv=NULL;
+_riTmv_t _riTmv=NULL;
 _rxCross_t _rxCross=NULL;
 _rxDydtForce_t _rxDydtForceCb=NULL;
 _rxConstIntP _rxDydtForceNp=NULL;
@@ -694,6 +696,8 @@ void _assignFuns0(void) {
   _setThreadInd = (_setThreadInd_t) R_GetCCallable("rxode2","_setThreadInd");
   _rxPushDose   = (_rxPushDose_t)   R_GetCCallable("rxode2","_rxPushDose");
   _rxTte        = (_rxTte_t)        R_GetCCallable("rxode2","_rxTte");
+  _rxTmv        = (_rxTmv_t)        R_GetCCallable("rxode2","_rxTmv");
+  _riTmv        = (_riTmv_t)        R_GetCCallable("rxode2","_riTmv");
   _rxCross      = (_rxCross_t)      R_GetCCallable("rxode2","_rxCross");
   _rxDydtForceCb= (_rxDydtForce_t)  R_GetCCallable("rxode2","rxCallDydtForce");
   _rxDydtForceNp= ((_rxDydtForceNPtr_t) R_GetCCallable("rxode2","rxDydtForceNPtr"))();

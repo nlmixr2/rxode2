@@ -1329,6 +1329,19 @@ rxMemoryDrawTapeComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryDrawTapeComponents_`, nsub, nsim, nallTotal)
 }
 
+#' Report the bytes of the joint draws of rxTnormAr() and rxTtAr()
+#'
+#' Each thread keeps the records of one subject and the matrices of their
+#' joint draw (\code{src/rxTmv.cpp}).
+#'
+#' @param maxAllTimes Largest number of records of a subject.
+#' @param cores Number of threads.
+#' @return Named numeric vector with \code{jointDraw} bytes.
+#' @noRd
+rxMemoryJointDrawComponents_ <- function(maxAllTimes, cores) {
+    .Call(`_rxode2_rxMemoryJointDrawComponents_`, maxAllTimes, cores)
+}
+
 #' Report the bytes of the per-subject crossTime()/crossValue() state
 #'
 #' One \code{rxCrossState} per subject, simulation and crossing, sized by

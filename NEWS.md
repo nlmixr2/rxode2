@@ -133,6 +133,22 @@
 
 ## New features
 
+- `present(cov)` in a model is 1 when the data, `iCov` or `params` supply `cov` and 0 otherwise.  `cov` is then an
+  optional input: a solve without it no longer stops, and its value is `NA`.
+- `rxSolve()` of a ui model or a fit simulates inside the bounds of censored data.  When the data have a `LIMIT` (M2 or
+  M4), the residual error of normal, t and Cauchy endpoints (also with `ar()` or a transformation) is drawn from its
+  distribution truncated at the bounds, jointly over a subject for normal `ar()` residuals, so results change for such
+  data; `simBounds = FALSE` gives the previous
+  simulation.  `rxSimBounds()` returns the bounds, and the parameters `rx.simLower.<endpoint>` and
+  `rx.simUpper.<endpoint>` set them directly.
+- `rxControl(<option>)` in any model, a model function or a low-level `rxode2()` model, is the value of that numeric or
+  logical `rxSolve()` option.  The simulation model generated from a model function reads `rxControl(simBounds)`, so the
+  same compiled model simulates with and without bounds.
+- Models can draw from truncated distributions with the samplers of `rxRmvn()` and `rxRmvt()`: `rxTnorm()`, `rxTt()` and
+  `rxTcauchy()` for each record, `riTnorm()`, `riTt()` and `riTcauchy()` once for each individual, and `rxTnormAr()` and
+  `rxTtAr()`, one autoregressive multivariate normal or t draw over the records of a subject.  The `rx` functions can
+  also be called from R.
+
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
   `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
   gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.

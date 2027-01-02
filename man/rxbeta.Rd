@@ -75,6 +75,7 @@ s <- rxSolve(rx, et)
 Other Random variables:
 \code{\link[=binomProbs]{binomProbs()}},
 \code{\link[=meanProbs]{meanProbs()}},
+\code{\link[=rxTnorm]{rxTnorm()}},
 \code{\link[=rxbinom]{rxbinom()}},
 \code{\link[=rxcauchy]{rxcauchy()}},
 \code{\link[=rxchisq]{rxchisq()}},

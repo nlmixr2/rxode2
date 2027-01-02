@@ -28,6 +28,10 @@ static inline int rxIsTlSlot(const char *s) {
 SEXP _rxode2parse_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
                         SEXP isEscIn, SEXP inME, SEXP goodFuns, SEXP fullPrintIn);
 
+// symbols read by their parameter slot
+#define inputPresent 1 // an optional input, present(x)
+#define inputControl 2 // an option of the solve, rxControl(x)
+
 // tb.lag of a variable that only rxCovSlope() reads: it needs the macros of lag(), but reads no other record
 #define RX_LAG_SLOPE INT_MAX
 typedef struct symtab {
@@ -58,6 +62,7 @@ lhs symbols?
 =29
 =70 LHS + param
 */
+  int *present; // inputPresent or inputControl, 0 for any other symbol
   int *interp;  // Interpolation flag:
   // 0, = default via any declaration including param()
   // 1 = linear via linear() or lin()
@@ -140,6 +145,7 @@ lhs symbols?
   // linCmt extras
   int nwhile;
   int nInd;
+  int nTnormAr; // number of rxTnormAr() and rxTtAr() calls
   int simflg;
   int rng;                    /* model may draw random numbers (keeps _setThreadInd() per call) */
   int nInvCdf;                /* root-finding inverse CDF call sites, for the memo */

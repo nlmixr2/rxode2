@@ -2,6 +2,7 @@
 #define __rxode2_model_shared_H__
 #include <rxode2.h>
 #include <float.h>
+#include "rxPresent.h"
 
 /* Thread-safe Rprintf wrapper for generated model code.
  * On non-master OpenMP threads calling Rprintf directly crashes R on Windows
@@ -558,6 +559,19 @@ typedef int  (*_rxPushDose_t)(rx_solving_options_ind *, double,
                                double, double, int, int, int);
 // time-to-event helper: what 0 = sim, 1 = H0, 2 = tteTime, 3 = tteCount
 typedef double (*_rxTte_t)(int, double, int, int, int, double);
+// truncated draws: call site (-1 for an independent draw), df (0 normal, 1
+// Cauchy), mean, sd, lower, upper and phi; _riTmv is the draw of a subject,
+// without phi
+typedef double (*_riTmv_t)(int, double, double, double, double, double);
+#define _riTnorm(id, m, s, l, u) _riTmv(id, 0.0, m, s, l, u)
+#define _riTt(id, df, m, s, l, u) _riTmv(id, df, m, s, l, u)
+#define _riTcauchy(id, m, s, l, u) _riTmv(id, 1.0, m, s, l, u)
+typedef double (*_rxTmv_t)(int, double, double, double, double, double, double);
+#define _rxTnorm(m, s, l, u) _rxTmv(-1, 0.0, m, s, l, u, 0.0)
+#define _rxTt(df, m, s, l, u) _rxTmv(-1, df, m, s, l, u, 0.0)
+#define _rxTcauchy(m, s, l, u) _rxTmv(-1, 1.0, m, s, l, u, 0.0)
+#define _rxTnormAr(k, m, s, l, u, p) _rxTmv(k, 0.0, m, s, l, u, p)
+#define _rxTtAr(k, df, m, s, l, u, p) _rxTmv(k, df, m, s, l, u, p)
 // threshold crossing: what 0 = crossTime, 1 = crossValue, 2 = crossDot,
 // 3 = crossBefore, plus 16 * the frozen-state group; k the call site
 typedef double (*_rxCross_t)(int, double, int, int, double, double);

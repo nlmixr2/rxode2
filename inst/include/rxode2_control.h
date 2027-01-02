@@ -164,4 +164,5 @@
 #define Rxc_lsodaSensBlock 159
 #define Rxc_band 160
 #define Rxc_ssReset 161
+#define Rxc_simBounds 162
 #endif // __rxode2_control_H__

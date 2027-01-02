@@ -93,7 +93,8 @@ if (covB == \"same\" ||
         "splitInfusionBolus",
         "splitBolusInfusion",
         "transitDose",
-        "readFirst"
+        "readFirst",
+        "optional"
       )
     )
   })

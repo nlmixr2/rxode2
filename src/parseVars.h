@@ -215,6 +215,7 @@ static inline int new_or_ith(const char *s) {
     tb.lh = R_Realloc(tb.lh, tb.allocNV, int);
     tb.lho = R_Realloc(tb.lho, tb.allocNV, int);
     tb.interp = R_Realloc(tb.interp, tb.allocNV, int);
+    tb.present = rxMemTag(fixed, R_Realloc(tb.present, tb.allocNV, int));
     tb.lag = R_Realloc(tb.lag, tb.allocNV, int);
     tb.alag = R_Realloc(tb.alag, tb.allocNV, int);
     tb.ini = R_Realloc(tb.ini, tb.allocNV, int);
@@ -225,6 +226,7 @@ static inline int new_or_ith(const char *s) {
     memset(tb.lh + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.lho + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.interp + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.present + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.lag + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.alag + oldNV, 0, MXSYM*sizeof(int));
     memset(tb.ini + oldNV, 0, MXSYM*sizeof(int));

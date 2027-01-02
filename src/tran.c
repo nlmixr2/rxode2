@@ -464,6 +464,7 @@ void parseFree(int last) {
   // leaked MXSYM*sizeof(int) on every model parse (~200 KB, invisible to gc()).
   R_Free(tb.lho);
   R_Free(tb.interp);
+  R_Free(tb.present);
   R_Free(tb.lag);
   R_Free(tb.alag);
   R_Free(tb.splitBolus);
@@ -570,6 +571,7 @@ void reset(void) {
   tb.lh		= R_Calloc(MXSYM, int);
   tb.lho    = R_Calloc(MXSYM, int);
   tb.interp	= R_Calloc(MXSYM, int);
+  tb.present	= rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.interpC= 0;
   tb.lhi    = 1;
   tb.ini	= R_Calloc(MXSYM, int);
@@ -677,6 +679,7 @@ void reset(void) {
   tb.lvlStr     = 0;
   tb.dummyLhs   = 0;
   tb.nInd       = 0;
+  tb.nTnormAr   = 0;
   tb.simflg     = 0;
   tb.rng        = 0;
   tb.nLlik      = 0;

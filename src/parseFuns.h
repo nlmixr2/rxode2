@@ -642,6 +642,7 @@ static inline int handleFunctionsDoseTime(transFunctions *tf) {
 
 static inline int handleFunctionsRandom(transFunctions *tf) {
   return handleFunctionRxnorm(tf) ||
+    handleFunctionTruncDraw(tf) ||
     handleFunctionRchisq(tf) ||
     handleFunctionRgeom(tf) ||
     handleFunctionRbinom(tf) ||
@@ -653,7 +654,9 @@ static inline int handleFunctionsNa(transFunctions *tf) {
   return handleFunctionIsNan(tf) ||
     handleFunctionIsNa(tf) ||
     handleFunctionIsFinite(tf) ||
-    handleFunctionIsInfinite(tf);
+    handleFunctionIsInfinite(tf) ||
+    handleFunctionPresent(tf) ||
+    handleFunctionControl(tf);
 }
 
 static inline int handleFunctionsExceptLinCmt(transFunctions *tf) {

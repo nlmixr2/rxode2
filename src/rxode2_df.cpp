@@ -52,6 +52,8 @@ using namespace arma;
 #define _(String) (String)
 
 #include "rxData.h"
+#include <threefry.h>
+#include "rxTmv.h"
 
 // per-subject loop errors (par_solve.cpp): recorded in the loop, raised after it
 extern "C" void rxParCatch(void);
@@ -62,6 +64,7 @@ extern t_update_inis update_inis;
 extern void calc_lhs(int cSub, double t, double *A, double *lhs);
 extern "C" uint32_t getRxLastSeed(void);
 extern "C" void setSeedEngLhs(uint32_t seed0, int solveid);
+extern "C" void rxEngSimSave(sitmo::threefry *eng, int restore);
 
 static inline bool rxEqIntBlockVal(int a, int b) {
   if (a == NA_INTEGER && b == NA_INTEGER) return true;
@@ -1217,6 +1220,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // anything recorded before this loop was not raised by its own caller (a
   // parallel ind_solve() driver): only this loop's errors are raised below
   rxParErrClear();
+  rxTmvFallbacks();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
@@ -1231,6 +1235,9 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       int jj_p, j;
       // Shadow outer `ind` so that getSolve() macro works correctly.
       rx_solving_options_ind *ind = &(rx->subjects[solveid]);
+      sitmo::threefry engSim_p;
+      rxEngSimSave(&engSim_p, 0);
+      rxTmvStart();
       iniSubject(solveid, 1, ind, op, rx, update_inis);
       rxDrawTapeResumeLhs(ind);
       int ntimes_p    = ind->n_all_times;
@@ -1238,6 +1245,33 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       rxDfWalkState w_p;
       rxDfWalkInit(&w_p, (int)sizeof(w_p), rx, ind, doDoseWalk, 0);
       double o_p[RXDF_OUT_N];
+      // rxTnormAr() and rxTtAr() draw a subject's records jointly: evaluate them all
+      // without output, draw, and start the subject again.
+      // The other draws replay from the subject's tape.
+      auto restart_p = [&]() {
+        rxEngSimSave(&engSim_p, 1);
+        iniSubject(solveid, 1, ind, op, rx, update_inis);
+        rxDfWalkInit(&w_p, (int)sizeof(w_p), rx, ind, doDoseWalk, 0);
+        kk = (errNrow > 0) ? min2(subKkStart[solveid], errNrow - 1) : 0;
+      };
+      auto jointDraw_p = [&]() {
+        rxTmvCollect();
+        restart_p();
+        for (int i = 0; i < ntimes_p; i++) {
+          int wr = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
+          if (wr == RXDF_SKIP) continue;
+          if (wr != RXDF_KNOT && updateErr) {
+            for (int e = 0; e < errNcol; e++) par_ptr_p[svar[e]] = errs[errNrow*e + kk];
+            if (o_p[RXDF_OUT_SIMERR] == 1.0) kk = min2(kk + 1, errNrow - 1);
+          }
+          rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
+          calc_lhs(solveid, o_p[RXDF_OUT_LHS_TIME], getSolve(i), ind->lhs);
+          rxDrawKeyClear(ind);
+          if (wr == RXDF_KNOT || o_p[RXDF_OUT_NEWIND] == 1.0) ind->_newind = 2;
+        }
+        rxTmvDraw();
+        restart_p();
+      };
 
       for (int i = 0; i < ntimes_p; i++) {
         int wr_p = rxDfWalkStep(&w_p, i, o_p, RXDF_OUT_N);
@@ -1253,6 +1287,13 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
             rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
             calc_lhs(solveid, curT, getSolve(i), ind->lhs);
             rxDrawKeyClear(ind);
+            if (rxTmvNeedCollect()) {
+              jointDraw_p();
+              ii = subRowStart[solveid];
+              curi = subCuriStart[solveid];
+              i = -1;
+              continue;
+            }
           }
           // a record, as the solve counts it for newind
           ind->_newind = 2;
@@ -1269,6 +1310,13 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
           rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
           calc_lhs(solveid, curT, getSolve(i), ind->lhs);
           rxDrawKeyClear(ind);
+          if (rxTmvNeedCollect()) {
+            jointDraw_p();
+            ii = subRowStart[solveid];
+            curi = subCuriStart[solveid];
+            i = -1;
+            continue;
+          }
         }
         jj_p = 0;
         if (wr_p == RXDF_ROW) {
@@ -1407,6 +1455,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         }
       }
       ind->inLhs = 0;
+      rxTmvStart();
     } catch (...) { rxParCatch(); }  // nothing leaves the OpenMP region
     } // end for (solveid)
 
@@ -1423,6 +1472,10 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     }
 
   rxParErrRaise();  // an error a subject recorded in the loop (par_solve.cpp)
+  int nFallback = rxTmvFallbacks();
+  if (nFallback > 0) {
+    Rf_warningcall(R_NilValue, "rxTnormAr() or rxTtAr() could not draw the records of %d block(s) jointly; each was drawn given the ones before it", nFallback);
+  }
   // Emit bad-dose warnings (R API not allowed inside the fill loop).
   for (int _csub = 0; _csub < nsub; _csub++) {
     rx_solving_options_ind *_ind = &(rx->subjects[_csub]); // csim==0 subjects

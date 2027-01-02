@@ -196,6 +196,61 @@ static inline int handleFunctionRxnorm(transFunctions *tf) {
   return 0;
 }
 
+// Truncated draws (src/rxTmv.cpp).  ri<dist> draws are numbered with the other
+// individual draws, rxTnormAr() and rxTtAr() by call site.
+typedef enum {truncRecord, truncInd, truncAr} truncDrawKind;
+
+typedef struct {
+  const char *fn;
+  int nargs;
+  truncDrawKind kind;
+  const char *usage;
+} truncDraw;
+
+static inline const truncDraw *findTruncDraw(const char *v) {
+  static const truncDraw f[] = {
+    {"rxTnorm", 4, truncRecord, "rxTnorm(mean, sd, lower, upper)"},
+    {"rxTt", 5, truncRecord, "rxTt(df, mean, sd, lower, upper)"},
+    {"rxTcauchy", 4, truncRecord, "rxTcauchy(location, scale, lower, upper)"},
+    {"riTnorm", 4, truncInd, "riTnorm(mean, sd, lower, upper)"},
+    {"riTt", 5, truncInd, "riTt(df, mean, sd, lower, upper)"},
+    {"riTcauchy", 4, truncInd, "riTcauchy(location, scale, lower, upper)"},
+    {"rxTnormAr", 5, truncAr, "rxTnormAr(mean, sd, lower, upper, phi)"},
+    {"rxTtAr", 6, truncAr, "rxTtAr(df, mean, sd, lower, upper, phi)"},
+    {NULL, 0, truncRecord, NULL}
+  };
+  for (int k = 0; f[k].fn != NULL; ++k) {
+    if (!strcmp(f[k].fn, v)) return &f[k];
+  }
+  return NULL;
+}
+
+static inline int handleFunctionTruncDraw(transFunctions *tf) {
+  const truncDraw *f = findTruncDraw(tf->v);
+  if (f == NULL) return 0;
+  if (tb.thread != 0) tb.thread = 2;
+  tb.rng = 1; scMarkTime();
+  if (functionNodeNargs(tf->pn) != f->nargs) {
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("'%s' takes %d arguments '%s'"), f->fn, f->nargs, f->usage);
+    trans_syntax_error_report_fn(_gbuf.s);
+    return 1;
+  }
+  if (f->kind == truncRecord) {
+    sAppend(&sb, "_%s((double)", f->fn);
+    sAppend(&sbDt, "_%s((double)", f->fn);
+  } else {
+    int id = f->kind == truncAr ? tb.nTnormAr++ : tb.nInd++;
+    if (f->kind == truncInd) foundF0 = 1;
+    sAppend(&sb, "_%s(%d, (double)", f->fn, id);
+    sAppend(&sbDt, "_%s(%d, (double)", f->fn, id);
+  }
+  sAppend(&sbt, "%s(", f->fn);
+  tf->i[0] = 1;// Parse next arguments
+  tf->depth[0]=1;
+  return 1;
+}
+
 static inline int isRchisqOrRelatedNode(transFunctions *tf) {
   return !strcmp("rchisq", tf->v) ||
     !strcmp("rxchisq", tf->v) ||

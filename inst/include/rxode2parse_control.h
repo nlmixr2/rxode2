@@ -163,6 +163,7 @@
 #define Rxc_lsodaSensBlock 159
 #define Rxc_band 160
 #define Rxc_ssReset 161
+#define Rxc_simBounds 162
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2
@@ -200,6 +201,7 @@
 #define RxMv_splitBolusInfusion 34
 #define RxMv_transitDose 35
 #define RxMv_readFirst 36
+#define RxMv_optional 37
 #define RxMvFlag_ncmt 0
 #define RxMvFlag_ka 1
 #define RxMvFlag_linB 2

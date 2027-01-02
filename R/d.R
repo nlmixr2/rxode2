@@ -641,6 +641,9 @@ rm(.n)
 .rxD$is.infinite <- list(function(a) {
   "0"
 })
+.rxD$rxControl <- .rxD$present <- list(function(a) {
+  "0"
+})
 
 ## lowergamma(a, z) = gamma(a)*gammap(a, z) and uppergamma(a, z) =
 ## gamma(a)*gammaq(a, z); d/dz is +/- z^(a-1)*exp(-z), in log space since z^(a-1)
