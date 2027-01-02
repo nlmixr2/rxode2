@@ -1567,7 +1567,7 @@
 #' or `f()` that gives `NA`, a model `method = "vv"` cannot integrate, more
 #' than `maxExtra` `evid_()` pushes, and a duration given with a steady-state
 #' infusion. The per-subject reasons are printed before the warning or error,
-#' unless the most recent `rxode2()` compile ran under [suppressMessages()].
+#' unless the most recent `rxode2()` compile ran under [base::suppressMessages()].
 #' There is no option to return `NA` rows for a lone subject; solve it together
 #' with a second subject (for example two rows of `params`) and keep its rows,
 #' or catch the error with [tryCatch()]. A package solving through rxode2's C
@@ -4188,6 +4188,37 @@ rxSolveCacheEnv$.order <- character()
     },
     error = function(e) NULL
   )
+}
+
+# A table etTrans() translated holds the covariates that are constant in each
+# subject apart from its columns (cov1, one row per ID), and a character or
+# factor covariate as its codes (levelInfo).  Another model translates the table
+# again, so they go back into columns, except those `iCov` gives.
+.rxEtTranConstCov <- function(x, iCov = NULL) {
+  .cls <- class(x)
+  .lst <- attr(.cls, ".rxode2.lst")
+  .cov1 <- .lst$cov1
+  .new <- setdiff(names(.cov1), names(x))
+  .new <- .new[!(tolower(.new) %in% c("cmt", tolower(names(iCov))))]
+  .lvl <- .lst$levelInfo
+  .lvl <- .lvl[!vapply(.lvl, is.null, logical(1)) & names(.lvl) != "cmt"]
+  .fac <- c(names(x), .new)
+  .fac <- .fac[tolower(.fac) %in% names(.lvl)]
+  if (length(.new) == 0L && length(.fac) == 0L) {
+    return(x)
+  }
+  .ret <- unclass(x)
+  .row <- match(as.integer(.ret$ID), .cov1$ID)
+  for (.n in .new) {
+    .ret[[.n]] <- .cov1[[.n]][.row]
+  }
+  for (.n in .fac) {
+    if (is.numeric(.ret[[.n]])) {
+      .ret[[.n]] <- structure(as.integer(.ret[[.n]]), levels = .lvl[[tolower(.n)]], class = "factor")
+    }
+  }
+  class(.ret) <- .cls
+  .ret
 }
 
 # A model derived from `from` with the same parameters and states (its Jacobian

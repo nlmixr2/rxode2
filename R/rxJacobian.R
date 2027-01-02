@@ -98,6 +98,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @export
 #' @keywords internal
 .rxJacobian <- function(model, vars = TRUE, by = NULL, sens = NULL) {
+  # the columns are parameters: their history moves with them (.rxSEparHistD())
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .rxInjectMatExpOdes(model)
   if (rxIs(vars, "logical")) {
     if (vars) {
@@ -156,7 +160,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     NA
   )
   rxProgress(sum(.keep))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .se <- rep("0", nrow(.jac))
   .guard <- vector("list", nrow(.jac)) # the terms of a coupling with a sensitivity factor, see .rxJacZeroTerms()
   .se[.keep] <- vapply(
@@ -953,6 +957,21 @@ rxExpandGrid <- function(x, y, type = 0L) {
   paste(sort(ifelse(is.finite(.v), sprintf("%.6e", .v + 0), "x"), method = "radix"), collapse = " ")
 }
 
+# The source expressions a layout's sensitivities were built from, as
+# "name=expression" model text: the modeled dose quantities / mtime() values `ex`
+# and the d/dt() and initial condition of each ODE state of `model` that is not
+# a sensitivity (a fully pruned state keeps no sensitivity, so its source is
+# not one of the states the layout's map lists).
+.rxSensSrcExprs <- function(ex, model) {
+  .state <- grep("^rx__sens_", rxStateOde(model), value = TRUE, invert = TRUE)
+  .nm <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
+  .src <- c(ex, stats::setNames(lapply(.nm, get0, envir = model, inherits = FALSE), .nm))
+  .src <- .src[!vapply(.src, is.null, logical(1))]
+  ## compared as model text: the symengine form the build holds (rx_time_pk, a
+  ## 1.0 factor) is not the one reloading the emitted text gives
+  paste0(names(.src), "=", vapply(.src, function(.e) rxFromSE(.e), character(1), USE.NAMES = FALSE))
+}
+
 # The fingerprint line of a pruned second order (character(0) when none).
 .rxSensEventFpLine <- function(model) {
   .fp <- get0("..sensEvFp", envir = model, inherits = FALSE)
@@ -1000,6 +1019,55 @@ rxExpandGrid <- function(x, y, type = 0L) {
   acc
 }
 
+# The switch of `d` = a - b (a comparison `a op b`) on the dose clock: the time-free
+# root tlast(x) + g of an expression linear in tad(x) or t - tlast(x) (tfirst() too, and the
+# 0 forms).  A list with the root, g, the `clock` as the comparison reads it and the sign
+# of its factor; NULL when `d` is not of that shape.
+.rxClockRoot <- function(d) {
+  .c <- .rxTlCalls(d)
+  if (length(.c) != 1L) {
+    return(NULL)
+  }
+  .c <- .c[[1L]]
+  .fn <- symengine::get_name(.c)
+  .tad <- .fn %in% c("tad0", "tafd0")
+  .z <- symengine::Symbol("rx_tlZ_")
+  .d <- symengine::subs(d, .c, .z)
+  .t <- intersect(c("t", "time", "rx_time_pk"), .rxEventSensFreeSyms(.d))
+  if (length(.t) != !.tad) {
+    return(NULL)
+  }
+  .f <- symengine::D(.d, .z)
+  if (!.tad) {
+    .f <- -.f
+    if (paste(symengine::expand(symengine::D(.d, symengine::S(.t)) - .f)) != "0") {
+      return(NULL)
+    }
+  }
+  .m <- suppressWarnings(as.numeric(as.character(.f)))
+  if (is.na(.m) || .m == 0) {
+    return(NULL)
+  }
+  .clock <- if (.tad) .z else symengine::S(.t) - .z
+  .g <- symengine::expand(.clock - .d / .f)
+  ## tlast0()/tfirst0() are 0 before the first dose, where `t > tlast0() + g` switches at g; tad0() is 0 until then
+  .last <- symengine::Function(
+    if (!.tad) {
+      .fn
+    } else if (.fn == "tad0") {
+      "tlast"
+    } else {
+      "tfirst"
+    }
+  )
+  list(
+    root = .last(symengine::get_args(.c)[[1L]]) + .g,
+    g = .g,
+    clock = if (.tad) as.character(.c) else paste0("(", .t, "-", as.character(.c), ")"),
+    sign = sign(.m)
+  )
+}
+
 # The tlast()/tfirst() calls of the right-hand side whose dose time moves with
 # a calcSens parameter through a modeled alag().  Their sensitivities are the
 # dose-time slots `rx__tls_<i>__` the solver sets at each dose (_rxTlS() in
@@ -1017,6 +1085,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
         return(FALSE)
       }
       .hold <- .rxEventSensDelayHold(.l)
+      ## a state it reads moves with the parameters (its slot is 0 where it does not)
+      if (.rxEventSensReads(.hold$sym, state)) {
+        return(TRUE)
+      }
       any(vapply(
         params,
         function(.p) {
@@ -1081,10 +1153,31 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(calls = .ret, ns = .ns, params = params)
 }
 
-# d(expr)/d(call) for a tlast()/tfirst() call
+# The comparisons and logical functions in a symengine expression (the outermost ones)
+.rxTlCmp <- function(e) {
+  if (is.numeric(e)) {
+    return(list())
+  }
+  if (symengine::get_type(e) == "FunctionSymbol" && symengine::get_name(e) %in% .rxSEstepFun) {
+    return(list(e))
+  }
+  unlist(lapply(as.list(symengine::get_args(e)), .rxTlCmp))
+}
+
+# d(expr)/d(call) for a tlast()/tfirst() call.  A comparison is constant between its
+# switches (the jump there is a separate term, .rxEventSensMtime()), so its derivative is 0
 .rxTlD <- function(expr, call) {
   .z <- symengine::Symbol("rx_tlZ_")
-  symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  .cmp <- .rxTlCmp(expr)
+  .cz <- lapply(seq_along(.cmp), function(.i) symengine::Symbol(paste0("rx_tlC", .i, "_")))
+  for (.i in seq_along(.cmp)) {
+    expr <- symengine::subs(expr, .cmp[[.i]], .cz[[.i]])
+  }
+  .d <- symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+  for (.i in seq_along(.cmp)) {
+    .d <- symengine::subs(.d, .cz[[.i]], .cmp[[.i]])
+  }
+  .d
 }
 
 # First-order slot symbol of call `.c` for parameter index p (0-based); with
@@ -1100,6 +1193,20 @@ rxExpandGrid <- function(x, y, type = 0L) {
     2L * (tl$ns + 1L) * .np + c$k * .np * np2 + p * np2 + q
   }
   symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
+}
+
+# Does a right-hand side read dosenum()/podo()/dose() while a dose time moves
+# with a calcSens parameter?
+.rxMovedDoseReads <- function(model, state, params) {
+  .f <- lapply(state, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  any(grepl("(^|[^A-Za-z0-9_.])(dosenum|podo0?|dose0?)\\(", vapply(.f, function(.e) paste(.e), ""))) &&
+    ## (the tlast() of some compartment then moves too)
+    !is.null(.rxTlSensInfo(
+      model,
+      state,
+      params,
+      lapply(.rxSEres(state), function(.s) symengine::Function("tlast")(symengine::Symbol(.s)))
+    ))
 }
 
 # Add the moving dose time to the sensitivity right-hand sides `.se` (rows of
@@ -1186,6 +1293,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
   prune = getOption("rxode2.sensPrune", FALSE),
   share = FALSE
 ) {
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$parHistD <- TRUE
+  on.exit(.rxSEstate$parHistD <- .oldHist, add = TRUE)
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -1226,7 +1336,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .malert("calculate sensitivities")
     rxProgress(dim(.grd)[1])
-    on.exit(.rxProgressExit())
+    on.exit(.rxProgressExit(), add = TRUE)
     lapply(c(.grd$ddtS, .grd$ddS2), function(x) {
       assign(x, symengine::Symbol(x), envir = model)
     })
@@ -1303,6 +1413,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
         )
       }
       .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+    }
+    ## and they change dosenum()/podo()/dose() at the moved time, for which the
+    ## third order has no jump
+    if (!missing(vars3) && .rxMovedDoseReads(model, .state, vars)) {
+      stop(
+        "third-order sensitivities are not supported for a right-hand side using ",
+        "dosenum()/podo()/dose() with a modeled alag()",
+        call. = FALSE
+      )
     }
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
@@ -1450,7 +1569,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   .malert("calculate adjoint sensitivities")
   rxProgress(length(states) * (length(.state) + length(vars)))
-  on.exit(.rxProgressExit())
+  on.exit(.rxProgressExit(), add = TRUE)
   .ret <- character(0)
   for (.k in states) {
     ## costate block: for each state i, -sum_j (df_j/dy_i) * lambda_{k,j}

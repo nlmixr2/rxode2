@@ -274,6 +274,173 @@
 
 .rxState$lastIni <- NULL
 .rxState$lastIniQ <- NULL
+# token of the stashed ini(), so an error exit of its caller drops only it
+.rxState$lastIniToken <- NULL
+# what returnValue() gives in an on.exit() of a function exiting by error
+.rxIniNoReturn <- new.env(parent = emptyenv())
+
+#' Drop the stashed ini() when a function on its call chain errors
+#'
+#' Without this a model function that errors between `ini({})` and
+#' `model({})` leaves its ini for the next model without one (#2703).  A
+#' caller that returns with the ini still unclaimed hands the check on to
+#' its own caller.
+#'
+#' @param value `returnValue()` of the exiting caller
+#' @param token the token of the ini() the caller stashed
+#' @param callers the frames above the exiting caller, innermost first
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOnError <- function(value, token, callers) {
+  # a nested ini() that lost its handler must not supersede this one (#2800);
+  # model() warns of it, as signaling here could mask the caller's own error
+  if (.rxIniPruneOrphaned()) {
+    if (!is.null(.rxState$lastIniToken)) {
+      .rxState$lastIniToken$lost <- TRUE
+    } else if (!identical(value, .rxIniNoReturn)) {
+      # nothing is left to carry it: an empty stash owned by the frames above
+      # does, so it unwinds like any other
+      .lostTok <- new.env(parent = emptyenv())
+      .lostTok$lost <- TRUE
+      .lostTok$callers <- callers
+      .rxState$lastIniToken <- .lostTok
+      if (length(callers) > 0L) {
+        .rxIniOnExit(callers, .lostTok)
+      }
+    }
+  }
+  if (!identical(.rxState$lastIniToken, token)) {
+    # superseded or claimed: no handler is left to restore it later
+    token$dead <- TRUE
+    return(invisible())
+  }
+  if (identical(value, .rxIniNoReturn)) {
+    # restore the newest ini() this one replaced that still has a handler
+    .prev <- token$prev
+    while (!is.null(.prev) && isTRUE(.prev$dead)) {
+      .prev <- .prev$prev
+    }
+    .rxState$lastIni <- .prev$ini
+    .rxState$lastIniQ <- .prev$iniQ
+    .rxState$lastIniToken <- .prev
+  } else {
+    # the caller returned normally: the stash belongs to the frames above it
+    token$callers <- callers
+    if (length(callers) > 0L) {
+      .rxIniOnExit(callers, token)
+    }
+  }
+  invisible()
+}
+
+#' Is the stashed ini() orphaned: its innermost calling frame has exited?
+#'
+#' An intact `on.exit()` handler drops the stash or hands it to the frames
+#' above when that frame exits, so a gone innermost caller means the handler
+#' was lost (user code replaced it, or an earlier handler threw), even while
+#' an ancestor such as `test_that()` or `source()` is still active (#2786,
+#' #2800).  Without the handler a normal return cannot be told from an error,
+#' so the stash is dropped either way.  A top-level ini() has no caller frame
+#' and is never orphaned.
+#'
+#' @param token the token of a stashed ini()
+#' @return logical, `TRUE` when the innermost caller of the ini() has exited
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniOrphaned <- function(token) {
+  if (isTRUE(token$dead)) {
+    return(TRUE)
+  }
+  .callers <- token$callers
+  if (length(.callers) == 0L) {
+    return(FALSE)
+  }
+  !any(vapply(sys.frames(), identical, logical(1), .callers[[1L]]))
+}
+
+#' Drop orphaned stashes at the head of the stash
+#'
+#' Restores the newest live one they replaced.
+#'
+#' @return logical, `TRUE` when a dropped stash lost its handler
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniPruneOrphaned <- function() {
+  .tok <- .rxState$lastIniToken
+  if (is.null(.tok) || !.rxIniOrphaned(.tok)) {
+    return(FALSE)
+  }
+  .lost <- FALSE
+  while (!is.null(.tok) && .rxIniOrphaned(.tok)) {
+    .lost <- .lost || !isTRUE(.tok$dead)
+    .tok$dead <- TRUE
+    .tok <- .tok$prev
+  }
+  .rxState$lastIni <- .tok$ini
+  .rxState$lastIniQ <- .tok$iniQ
+  .rxState$lastIniToken <- .tok
+  .lost
+}
+
+#' Warn that an ini() stash which lost its handler was dropped
+#'
+#' Its caller may have returned normally and meant the ini() for the model.
+#'
+#' @param lost logical, whether a dropped stash lost its handler
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniWarnLost <- function(lost) {
+  if (lost) {
+    warning(
+      "dropped the ini({}) of a function that exited after replacing its ",
+      "on.exit() handler; use on.exit(add = TRUE) after ini({})",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
+#' Drop orphaned stashes, restoring the newest live one it replaced
+#'
+#' model() warns with `.rxIniWarnLost()` only after it consumed the stash, so
+#' a warning turned into an error cannot leave the stash behind.
+#'
+#' @return logical, `TRUE` when an ini() that lost its handler was dropped,
+#'   now or by an exit handler before the stash model() is about to claim
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniDropOrphaned <- function() {
+  .lost <- .rxIniPruneOrphaned()
+  .lost || isTRUE(.rxState$lastIniToken$lost)
+}
+
+#' Register `.rxIniDropOnError()` on the exit of the first of `callers`
+#'
+#' @param callers the frames of the call chain, innermost first
+#' @param token the token of the stashed ini()
+#' @return nothing, called for its side effect
+#' @noRd
+#' @author Matthew L. Fidler
+.rxIniOnExit <- function(callers, token) {
+  do.call(
+    base::on.exit,
+    list(
+      as.call(list(
+        .rxIniDropOnError,
+        as.call(list(base::returnValue, .rxIniNoReturn)),
+        token,
+        callers[-1L]
+      )),
+      add = TRUE,
+      # unwind the stashes of several ini() calls last in, first out
+      after = FALSE
+    ),
+    envir = callers[[1L]]
+  )
+  invisible()
+}
 
 #' Ini block for rxode2/nlmixr models
 #'
@@ -411,8 +578,31 @@ ini <- function(x, ..., envir = parent.frame(), append = NULL) {
       bquote(lotri::lotri(.(substitute(x)), cov = TRUE, rcm = TRUE)),
       envir = envir
     )
+    .token <- new.env(parent = emptyenv())
+    .token$ini <- .ini
+    .token$iniQ <- bquote(.(substitute(x)))
+    .token$prev <- .rxState$lastIniToken
     .rxState$lastIni <- .ini
-    .rxState$lastIniQ <- bquote(.(substitute(x)))
+    .rxState$lastIniQ <- .token$iniQ
+    .rxState$lastIniToken <- .token
+    # the frames calling ini(), innermost first
+    .parents <- sys.parents()
+    .callers <- list()
+    .p <- .parents[sys.nframe()]
+    while (.p > 0L) {
+      .callers[[length(.callers) + 1L]] <- sys.frame(.p)
+      # a function called through a pipe (magrittr, rlang::eval_bare()) can
+      # list itself as its parent: step to the frame below so the walk ends.
+      # In a lazy multi-step %>% that frame is the next step, which then holds
+      # the hand-off in place of the real caller
+      .p <- min(.parents[.p], .p - 1L)
+    }
+    # model() also checks these frames, so a handler lost to the user's own
+    # on.exit() cannot leave a stash behind (#2786)
+    .token$callers <- .callers
+    if (length(.callers) > 0L) {
+      .rxIniOnExit(.callers, .token)
+    }
     return(invisible(.ini))
   }
   UseMethod("ini")
@@ -509,6 +699,7 @@ model <- function(
         .udfEnvLocal(parent.env(envir))
       }
     }
+    .iniLost <- .rxIniDropOrphaned()
     .ini <- .rxState$lastIni
     .iniQ <- .rxState$lastIniQ
     if (is.null(.ini)) {
@@ -532,6 +723,8 @@ model <- function(
     }
     .rxState$lastIni <- NULL
     .rxState$lastIniQ <- NULL
+    .rxState$lastIniToken <- NULL
+    .rxIniWarnLost(.iniLost)
     # user functions the model function defines or encloses live in the model
     # (its meta), are found first and are converted to C for this model only
     # (#1416)
@@ -541,6 +734,7 @@ model <- function(
     if (!is.environment(.closure)) {
       .closure <- parent.env(envir)
     }
+    .udfModelRebind(envir, .closure)
     .udfFuns <- .udfModelFuns(substitute(x), envir, .closure)
     for (.i in ls(.udfFuns, all.names = TRUE)) {
       assign(.i, get(.i, envir = .udfFuns), envir = .meta)

@@ -428,9 +428,13 @@
   if (.ns == 0L || anyNA(.ord[states]) || !identical(unname(.ord[states]), seq_len(.ns))) {
     return(NULL)
   }
-  # (state, param) jumps (modeled alag/F/rate/dur, an mtime() switch) need
-  # the dense layout
-  if (length(unlist(.rxEventSensProp(mv))) || isTRUE(as.integer(mv$nMtime) > 0L)) {
+  # (state, param) jumps (modeled alag/F/rate/dur, an mtime() switch, a threshold
+  # on the dose clock) need the dense layout
+  if (
+    length(unlist(.rxEventSensProp(mv))) ||
+      isTRUE(as.integer(mv$nMtime) > 0L) ||
+      grepl("rx_tswc_", mv$model["normModel"], fixed = TRUE)
+  ) {
     return(NULL)
   }
   .lin <- .rxLinCmt(mv)
@@ -495,7 +499,7 @@
     return(NULL)
   }
   .ret <- .rxEventSensSymLayoutStride(.m2, states, sensParams)
-  if (is.null(.ret) && .rxSensMap2Pruned(.m2, states)) {
+  if (is.null(.ret) && (.rxSensMap2Pruned(.m2, states) || .rxSensMap2After(.m2, states, sensParams))) {
     .ret <- .rxEventSensSymLayoutPruned(.m2, states, sensParams)
   }
   .ret
@@ -509,6 +513,21 @@
     character(1)
   )
   any(.key != .key[1L])
+}
+
+# Is it a symmetric second-order block (the pairs of the first parameters with all, each stored once) that other states
+# separate from the first-order one?
+.rxSensMap2After <- function(m2, states, sensParams) {
+  .q <- unique(m2$q)
+  .key <- vapply(
+    split(m2, seq_len(nrow(m2))),
+    function(.x) paste(.x$state, paste(sort(c(.x$p, .x$q)), collapse = " ")),
+    ""
+  )
+  min(m2$sensCmt) > length(states) * (1L + length(sensParams)) + 1L &&
+    all(.q %in% sensParams) &&
+    !anyDuplicated(.key) &&
+    nrow(m2) == length(states) * (length(.q) * length(sensParams) - length(.q) * (length(.q) - 1L) / 2)
 }
 
 # The pruned second-order layout: list(c(kept pairs, table), map), the table as in
@@ -827,7 +846,7 @@
     warning(
       "event sensitivities: alag(",
       attr(.lag, "cmt"),
-      ") depends on a state or a delay(); the moving-time jump is not supported, so the sensitivities ",
+      ") depends on a state or a delay() and the moving-time jump cannot serve it, so the sensitivities ",
       "of this model do not include the effect of alag()/f()/rate()/dur() at the doses",
       call. = FALSE
     )
@@ -836,17 +855,20 @@
   mode
 }
 
-#' Does a modeled alag() depend on the states?
+#' Does a modeled alag() depend on the states in a way the jump cannot serve?
 #'
-#' A state-dependent lag is evaluated at the dose's own time (or the initial
-#' state), so its d(tau)/dp needs the sensitivities at that time; the jump
-#' runtime only has them at the arrival time, so such models use "fd".  A lag
-#' that reads delay() is read from the history, so it uses "fd" only at the
-#' orders the jump refuses for the right-hand side.
+#' A state-dependent lag is read at the dose's own time (or the initial state).
+#' The solve keeps the state of that read, and the derivatives of alag() read
+#' it again at the arrival (rxEsLag()), so d(alag)/dp has the sensitivities at
+#' the time the lag was read.  Not served (so the model uses "fd"): third
+#' order; an f() of that compartment that reads the time, a covariate or the
+#' history, whose rows move with the lag at the arrival's state; and a delay()
+#' in alag() whose duration reads a state, or at an order the jump refuses for
+#' the right-hand side.
 #'
 #' @param obj rxode2 model (or model variables)
 #' @param map result of `.rxEventSensMap(obj)`
-#' @return `TRUE` (attribute `cmt`: the lagged state) when any modeled alag() depends on a state
+#' @return `TRUE` (attribute `cmt`: the lagged state) when the jump cannot serve a modeled alag()
 #' @author Matthew L. Fidler
 #' @noRd
 .rxEventSensStateLag <- function(obj, map) {
@@ -876,15 +898,46 @@
     ) {
       return(structure(TRUE, cmt = .cmt))
     }
-    .sym <- .hold$sym
-    for (.s in map$states) {
-      .d <- tryCatch(symengine::D(.sym, .rxSEres(.s)), error = function(e) NULL)
-      if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
-        return(structure(TRUE, cmt = .cmt))
-      }
+    if (.rxEventSensReads(.hold$sym, map$states) && !.rxEventSensStateLagOk(.model, .cmt, map)) {
+      return(structure(TRUE, cmt = .cmt))
     }
   }
   FALSE
+}
+
+#' Does a symbolic expression change with one of the states?
+#' @param sym symengine expression.
+#' @param states State names.
+#' @return `TRUE` or `FALSE`.
+#' @noRd
+.rxEventSensReads <- function(sym, states) {
+  for (.s in states) {
+    .d <- tryCatch(symengine::D(sym, .rxSEres(.s)), error = function(e) NULL)
+    if (!is.null(.d) && !(rxFromSE(.d) %in% c("0", "0.0"))) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
+#' Can the jump serve a state-dependent alag() of this compartment?
+#' @param model Loaded symbolic model.
+#' @param cmt Compartment name of the alag().
+#' @param map result of `.rxEventSensMap(obj)`
+#' @return `FALSE` at third order, or when the compartment's f() moves with its arrival.
+#' @noRd
+.rxEventSensStateLagOk <- function(model, cmt, map) {
+  if (!is.null(map$map3)) {
+    return(FALSE)
+  }
+  .fn <- paste0("rx_f_", cmt, "_")
+  if (!exists(.fn, envir = model, inherits = FALSE)) {
+    return(TRUE)
+  }
+  .f <- get(.fn, envir = model)
+  length(.rxEventSensFArriveSyms(.f, .rxSEres(c(map$states, map$sensParams)))) == 0L &&
+    length(.rxTlCalls(.f)) == 0L &&
+    !grepl("\\b(delay|rxDelayD[23]?)\\(", as.character(.f), perl = TRUE)
 }
 
 #' Can the jump move a dose at the orders the model carries?
@@ -1207,6 +1260,105 @@
     vapply(symengine::free_symbols(sym), as.character, character(1)),
     error = function(e) character(0)
   )
+}
+
+#' Follow the variables that lag() keeps as symbols
+#'
+#' A variable that lag()/first()/... read, or that is assigned from them
+#' (`z = first(k)`), stays a symbol in the symengine model, so a derivative
+#' taken through it would be 0 without a message.  Its definition is put in its
+#' place.  Refused: a reassigned one, and the history of a variable that is not
+#' constant (`lag(z)` with `z = 2 * k`), which has no derivative here.
+#'
+#' @param model symengine model environment
+#' @param sym symengine expression that is going to be differentiated
+#' @param by symbols it is differentiated by (`t` is never one); by default
+#'   `model$..followBy`, or else every symbol
+#' @return `sym` with those symbols replaced by their definitions
+#' @noRd
+.rxSEfollow <- function(model, sym, by = get0("..followBy", envir = model, inherits = FALSE)) {
+  .def <- get0("..laggedDef", envir = model, inherits = FALSE)
+  if (length(.def) == 0L || !inherits(sym, "Basic")) {
+    return(sym)
+  }
+  .no <- function(v) {
+    stop(
+      "sensitivities cannot differentiate through '",
+      v,
+      "', which lag()/first()/diff() read: ",
+      "it is reassigned, or the history of a variable that is not constant",
+      call. = FALSE
+    )
+  }
+  # rx_lagv1_z, rx_diffv1_z: an earlier value of z, or the diff() of one
+  .snapRe <- "^rx_(lag|lead|diff)0?v[0-9]+_"
+  .moves <- function(v, seen = character(0)) {
+    .seen <- c(seen, v)
+    any(vapply(
+      .def[names(.def) == v],
+      function(d) {
+        .basic <- get0(d, envir = model, inherits = FALSE)
+        .free <- .rxEventSensFreeSyms(.basic)
+        # a definition through other kept variables moves with what they move with
+        .kept <- setdiff(intersect(sub(.snapRe, "", .free), names(.def)), .seen)
+        length(if (is.null(by)) setdiff(.free, "t") else intersect(.free, by)) > 0L ||
+          any(vapply(.kept, .moves, logical(1), seen = .seen))
+      },
+      logical(1)
+    ))
+  }
+  # asked before every replacement: it reaches into the history calls too
+  .re <- "(?<![A-Za-z0-9_.])(lag|lead|diff|first|last)0?\\(([A-Za-z0-9_.]+)"
+  .checkHist <- function(sym) {
+    .txt <- as.character(sym)
+    for (.v in unique(sub(".*\\(", "", unlist(regmatches(.txt, gregexpr(.re, .txt, perl = TRUE)))))) {
+      .v <- sub(.snapRe, "", .v)
+      if (.v %in% names(.def) && .moves(.v)) .no(.v)
+    }
+  }
+  # lag(z) reads z by name: such calls are set aside while z is replaced
+  .hist <- character(0)
+  .histCall <- function(txt) {
+    .fn <- symengine::Function(sub("\\(.*", "", txt))
+    .arg <- trimws(strsplit(sub("^[^(]*\\((.*)\\)$", "\\1", txt), ",", fixed = TRUE)[[1]])
+    if (length(.arg) == 1L) {
+      return(.fn(symengine::Symbol(.arg)))
+    }
+    .fn(symengine::Symbol(.arg[1]), symengine::S(.arg[2]))
+  }
+  .hideHist <- function(sym) {
+    .txt <- as.character(sym)
+    .calls <- unique(unlist(regmatches(.txt, gregexpr(paste0(.re, "(, *-?[0-9.]+)?\\)"), .txt, perl = TRUE))))
+    .hist <<- unique(c(.hist, .calls))
+    for (.c in .calls) {
+      sym <- symengine::subs(sym, .histCall(.c), symengine::Symbol(paste0("rx__histCall", match(.c, .hist), "__")))
+    }
+    sym
+  }
+  # the last definition first: it reads only earlier ones, so each is replaced once
+  .done <- character(0)
+  repeat {
+    .checkHist(sym)
+    sym <- .hideHist(sym)
+    .free <- .rxEventSensFreeSyms(sym)
+    for (.v in c(sub(.snapRe, "", grep(.snapRe, .free, value = TRUE)), intersect(.free, .done))) {
+      if (.moves(.v)) .no(.v)
+    }
+    .z <- setdiff(names(.def)[names(.def) %in% .free], .done)
+    if (length(.z) == 0L) {
+      break
+    }
+    .z <- .z[length(.z)]
+    .done <- c(.done, .z)
+    if (sum(names(.def) == .z) == 1L) {
+      .basic <- get0(.def[[.z]], envir = model, inherits = FALSE)
+      sym <- symengine::subs(sym, symengine::Symbol(.z), .basic)
+    }
+  }
+  for (.i in seq_along(.hist)) {
+    sym <- symengine::subs(sym, symengine::Symbol(paste0("rx__histCall", .i, "__")), .histCall(.hist[.i]))
+  }
+  sym
 }
 
 #' Total derivative of one dosing-parameter expression wrt a parameter
@@ -1688,9 +1840,7 @@
 
 #' rxFromSE() text of a derivative of the right-hand side
 #'
-#' A comparison or logical function (if/else) is locally constant, so its
-#' derivative is 0 away from its switching point; rxFromSE() would give
-#' rxode2's tanh-smoothed step instead.
+#' The derivative of every comparison is 0 here, also of an estimated threshold.
 #'
 #' @param x symengine expression.
 #' @return `rxFromSE` text; `"0"` when the expression is zero once those
@@ -1698,8 +1848,13 @@
 #' @noRd
 .rxEventSensFromSE <- function(x) {
   .old <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
   .rxSEstate$stepZeroD <- TRUE
-  on.exit(.rxSEstate$stepZeroD <- .old)
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .old
+    .rxSEstate$parHistD <- .oldHist
+  })
   .x <- rxFromSE(x) # NSE: a plain variable
   if (.x == "0" || .x == "0.0") {
     return("0")
@@ -1967,6 +2122,37 @@
   sym
 }
 
+#' Does an f() read the arrival so that the history its alag() reads is missing?
+#'
+#' The shift d of an f() row does not carry the history an alag() reads.  A
+#' tad() of the dose itself is 0 there, so it is left to move with nothing; `t`,
+#' another dose's tad(), tafd(), or a tad() beside a tlast()/tfirst(), has no
+#' such rule and stops.
+#'
+#' @param sym symbolic f() expression.
+#' @param follow,model the symbolic model and its follower.
+#' @param nm Compartment name.
+#' @param lagged Compartments whose f() moves with their alag().
+#' @return `TRUE` when the history calls of the f() are to be left alone.
+#' @noRd
+.rxEventSensFLagHist <- function(sym, follow, model, nm, lagged) {
+  if (!(nm %in% lagged) || length(.rxTlCalls(follow(get(paste0("rx_lag_", nm, "_"), envir = model)))) == 0L) {
+    return(FALSE)
+  }
+  .calls <- names(.rxTlCalls(sym))
+  .arrive <- grepl("^(tad|tafd)0?\\(", .calls)
+  .own <- vapply(.calls, .rxEventSensOwnTlast, NA, nm = nm, funs = c("tad", "tad0"))
+  if ("t" %in% .rxEventSensFreeSyms(sym) || any(.arrive & !.own) || (any(.own) && !all(.own))) {
+    stop(
+      "event sensitivities are not supported for an alag() that reads the dose history together with an f() of ",
+      "the same compartment that reads t, tafd(), the tad() of another compartment, or tad() beside ",
+      "tlast()/tfirst(); use eventSens = \"fd\"",
+      call. = FALSE
+    )
+  }
+  any(.own)
+}
+
 #' alag() text of each compartment whose f() reads the time, the dose history
 #' or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
@@ -2103,6 +2289,17 @@
   if (is.null(map)) {
     return(NULL)
   }
+  # these are read at events: every comparison (also inside max() or abs()) has
+  # its locally constant derivative, not the smoothed one
+  # history functions of a parameter have its derivative (.rxSEparHistD())
+  .oldStep <- .rxSEstate$stepZeroD
+  .oldHist <- .rxSEstate$parHistD
+  .rxSEstate$stepZeroD <- TRUE
+  .rxSEstate$parHistD <- TRUE
+  on.exit({
+    .rxSEstate$stepZeroD <- .oldStep
+    .rxSEstate$parHistD <- .oldHist
+  })
   # numeric defaults (`lg <- 0.3`) stay symbolic so their derivatives survive
   # lazy: the costly symbolic load runs only if a modeled alag/F/rate/dur reads it
   delayedAssign(".model", .rxLoadPrune(obj, doConst = FALSE))
@@ -2120,6 +2317,7 @@
   ## a parameter) up to the model's highest sensitivity order.  The alag() in D
   ## reads its parameters as alag() does (rxEsAtDose_v)
   .fExclude <- .rxSEres(c(.states, .params))
+  .follow <- function(sym) .rxSEfollow(.model, sym, by = .fExclude)
   .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
   .fOrd <- if (!is.null(map$map3)) {
     3L
@@ -2132,13 +2330,12 @@
   ## time).  At third order (`slots` = FALSE) f() takes the dose's own tlast()/tad0()
   ## from the shift of the arrival, and only the other dose times from slots
   .symOf <- function(symName, nm, kind, slots = TRUE) {
-    .sym <- get(symName, envir = .model)
+    .sym <- .follow(get(symName, envir = .model))
     if (kind != "f") {
+      ## (an alag() that reads a moving dose time is refused at third order, `slots` = FALSE)
       return(list(sym = .sym, tz = .tlZ(.sym, kind)))
     }
-    ## the shift d below is differentiated with the history of the dose's own
-    ## time, so an alag() that reads the history moves only t in f()
-    .lagHist <- nm %in% names(.fLag) && length(.rxTlCalls(get(paste0("rx_lag_", nm, "_"), envir = .model))) > 0L
+    .lagHist <- .rxEventSensFLagHist(.sym, .follow, .model, nm, names(.fLag))
     .calls <- if (.lagHist) list() else .rxTlCalls(.sym)
     .tz <- if (!.lagHist) .rxEventSensTlZ(.model, .sym, .states, .params, ownOf = if (!slots) nm)
     if (!is.null(.tz)) {
@@ -2150,7 +2347,7 @@
     if (!(nm %in% names(.fLag))) {
       return(list(sym = .sym, tz = .tz))
     }
-    .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
+    .l <- .rxEventSensLagAtDose(.follow(get(paste0("rx_lag_", nm, "_"), envir = .model)), .fExclude)
     .dl <- .l - symengine::S("rxEsLagZero")
     .d <- symengine::S("rxEsFArrive") * .dl
     .sym <- if (slots) {
@@ -2194,10 +2391,10 @@
     list(sym = .sym, tz = .tz)
   }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  ## an alag() that reads tlast()/tfirst() also moves with the earlier doses'
-  ## lag (.rxEventSensTlZ())
+  ## an alag(), rate() or dur() that reads tlast()/tfirst() also moves with the
+  ## earlier doses' lag (.rxEventSensTlZ())
   .tlZ <- function(sym, kind) {
-    if (kind == "lag") .rxEventSensTlZ(.model, sym, .states, .params)
+    if (kind != "f") .rxEventSensTlZ(.model, sym, .states, .params)
   }
   .tlD <- function(sym, tz, kind, p, q = NULL) {
     if (is.null(tz)) {
@@ -2454,26 +2651,12 @@
         .e <- data.frame(k = integer(0), expr = character(0), stringsAsFactors = FALSE)
         return(structure(.e, rxFtFd = TRUE))
       }
-      # tad0()/tafd0() stay calls in symengine and read t: d/dt of each is 1
-      # once the dose landed, 0 before it (tadOn()/tafdOn(), see .rxEventSensCExpr)
-      .tc <- .rxTlCalls(.fSym)
-      .tc <- .tc[grepl("^(tad0|tafd0)\\(", names(.tc))]
+      .tc <- .rxEventSensTadDt(.fSym)
       if (!("t" %in% .rxEventSensFreeSyms(.fSym)) && length(.tc) == 0L) {
         next
       }
       .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
-      for (.nm in names(.tc)) {
-        .d <- .rxEventSensFromSE(.rxTlD(.fSym, .tc[[.nm]]))
-        if (.d == "0") {
-          next
-        }
-        # rxFromSE() maps a reserved state name (rx_SymPy_Res_e) back; the
-        # branch keeps a d(f)/d(tad0) singular at 0 (tad0^0.5) from giving
-        # Inf*0 before the first dose
-        .call <- .tc[[.nm]]
-        .on <- sub("^(tad|tafd)0", "\\1On", rxFromSE(.call)) # NSE: a plain variable
-        .x <- paste0(.x, " + (", .on, " != 0.0 ? (", .d, ") : 0.0)")
-      }
+      .x <- paste(c(.x, .tc), collapse = " + ")
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)
         .e <- c(.e, .x)
@@ -2572,12 +2755,18 @@
   for (.k in c("f", "f2", "f3", "fq")) {
     .ret[[.k]] <- .rxEventSensFLag(.ret[[.k]], .fLag)
   }
-  # only a model with mtime() needs the symbolic model here
+  # only a model with mtime(), or with a switch on the dose clock that can move (a modeled
+  # alag(), or a threshold with a parameter), needs the symbolic model here
   .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
-  if (is.null(.mv) || !isTRUE(as.integer(.mv$nMtime) > 0L)) {
+  .txt <- if (is.null(.mv)) "" else .mv$model[["normModel"]]
+  .clock <- (length(map$lagCmt) > 0L || grepl("rx_tswc_", .txt, fixed = TRUE)) &&
+    grepl("(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst)0?[(]", .txt)
+  if (!.clock && !isTRUE(as.integer(.mv$nMtime) > 0L)) {
     return(.ret)
   }
-  .ret$mt <- .rxEventSensMtime(obj, map, .model)
+  .ret$mt <- .rxEventSensMtime(obj, map, .model, function(sym, p, q = NULL) {
+    .tlD(sym, .rxEventSensTlZ(.model, sym, .states, .params), "lag", p, q)
+  })
   .rxEventSensMtimeInline(.ret, .model)
 }
 
@@ -2622,6 +2811,79 @@
   txt
 }
 
+#' The time derivative of a right-hand side through its tad0()/tafd0() calls
+#'
+#' They stay calls in symengine and read t: d/dt of each is 1 once the dose
+#' landed, 0 before it (`tadOn()`/`tafdOn()`, see `.rxEventSensCExpr()`).
+#'
+#' @param f symengine right-hand side
+#' @return character vector of terms, empty when there is none
+#' @noRd
+.rxEventSensTadDt <- function(f) {
+  .tc <- .rxTlCalls(f)
+  .tc <- .tc[grepl("^(tad0|tafd0)\\(", names(.tc))]
+  .ret <- character(0)
+  for (.call in .tc) {
+    .d <- .rxEventSensFromSE(.rxTlD(f, .call))
+    if (.d == "0") {
+      next
+    }
+    # rxFromSE() maps a reserved state name (rx_SymPy_Res_e) back; the
+    # branch keeps a d(f)/d(tad0) singular at 0 (tad0^0.5) from giving
+    # Inf*0 before the first dose
+    .on <- sub("^(tad|tafd)0", "\\1On", rxFromSE(.call)) # NSE: a plain variable
+    .ret <- c(.ret, paste0("ifelse(", .on, " != 0.0, ", .d, ", 0.0)"))
+  }
+  .ret
+}
+
+#' The switches of the right-hand side at a fixed time after a dose
+#'
+#' A switch at the dose itself (`tad() > 0`, `t > tlast()`) has the dose's jump
+#' and is none of these.
+#'
+#' @param model symengine environment
+#' @param states state names
+#' @param params sensitivity parameters
+#' @param second second-order sensitivities (none with delay())
+#' @return list `root`: the distinct switch times `tlast(x) + g`; `refused`: the
+#'   comparisons that move with `params` and have no such root
+#' @noRd
+.rxClockSwitches <- function(model, states, params, second = FALSE) {
+  .st <- .rxSEres(states)
+  .root <- .refused <- list()
+  .rhs <- lapply(states, function(.s) get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE))
+  .delay <- second && any(grepl("\\b(delay|rxDelayD[23]?)\\(", vapply(.rhs, paste, "", collapse = ""), perl = TRUE))
+  .walk <- function(e) {
+    if (is.numeric(e)) {
+      return(invisible())
+    }
+    .a <- symengine::get_args(e)
+    if (
+      symengine::get_type(e) == "FunctionSymbol" &&
+        symengine::get_name(e) %in% c("rxGeq", "rxGt", "rxLeq", "rxLt") &&
+        length(.rxTlCalls(e)) > 0L
+    ) {
+      .r <- .rxClockRoot(.a[[1L]] - .a[[2L]])
+      if (is.null(.r) || .delay || any(.rxEventSensFreeSyms(.r$g) %in% c("t", .st))) {
+        .e <- .rxClockThaw(model, e)
+        if (.rxClockMoves(model, states, params, .e)) .refused[[as.character(.e)]] <<- .e
+      } else if (paste(.r$g) != "0") {
+        .root[[as.character(.r$root)]] <<- .r$root
+      }
+      return(invisible())
+    }
+    for (.i in seq_along(.a)) {
+      .walk(.a[[.i]])
+    }
+    invisible()
+  }
+  for (.f in .rhs) {
+    if (!is.null(.f)) .walk(.f)
+  }
+  list(root = unname(.root), refused = unname(.refused))
+}
+
 #' Moving-time tables of the mtime() declarations
 #'
 #' An mtime() whose time tau depends on a sensitivity parameter is an event at a
@@ -2633,14 +2895,18 @@
 #'
 #' @param obj model
 #' @param map `.rxEventSensMap()` result
+#' The switches on the dose clock (`tad() > 1`) follow the mtime() ones: each is
+#' an event at `tlast() + g` after every dose (`_esClockArm()`).
+#'
 #' @param model symengine environment of `obj`
-#' @return list `(n, d1, d2, val, ft, par)`, `NULL` when no mtime() moves
+#' @param tlD derivative of an expression whose dose times move (`.rxEventSensDerivs()`)
+#' @return list `(n, d1, d2, val, ft, par)`, `NULL` when no switch moves
 #' @noRd
-.rxEventSensMtime <- function(obj, map, model) {
+.rxEventSensMtime <- function(obj, map, model, tlD) {
   .mv <- rxModelVars(obj)
   .n <- as.integer(.mv$nMtime)
-  if (length(.n) == 0L || is.na(.n) || .n == 0L) {
-    return(NULL)
+  if (length(.n) == 0L || is.na(.n)) {
+    .n <- 0L
   }
   .vars <- model$..mtimeOrd
   if (length(.vars) != .n) {
@@ -2650,7 +2916,9 @@
   .states <- map$states
   .params <- map$sensParams
   .q2 <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
-  .rhs <- lapply(.vars, function(.v) get(paste0("rx__mtimeRhs_", .v, "__"), envir = model))
+  .rhs <- lapply(.vars, function(.v) {
+    .rxSEfollow(model, get(paste0("rx__mtimeRhs_", .v, "__"), envir = model), by = .rxSEres(c(.states, .params)))
+  })
   .d1 <- .d2 <- .val <- NULL
   .mtUsed <- character(0)
   for (.k in seq_along(.vars)) {
@@ -2695,10 +2963,8 @@
       }
     }
   }
-  if (is.null(.d1)) {
-    return(NULL)
-  }
-  if (length(model$..mtimeCmpExpr) > 0L) {
+  .moves <- !is.null(.d1)
+  if (.moves && length(model$..mtimeCmpExpr) > 0L) {
     stop(
       "event sensitivities: '",
       model$..mtimeCmpExpr[1L],
@@ -2709,14 +2975,40 @@
     )
   }
   if (!is.null(map$map3)) {
-    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
+    # third order: the comparison's derivative is 0 (one warning, .rxTimeSwitchCheck())
     return(NULL)
   }
-  if (length(.mv$indLin) > 0L) {
+  if (.moves && length(.mv$indLin) > 0L) {
     stop(
       "event sensitivities: an mtime() that moves with a sensitivity parameter is not supported with matExp()/indLin()",
       call. = FALSE
     )
+  }
+  .clk <- if (length(.mv$indLin) == 0L) .rxClockSwitches(model, .states, .params, length(.q2) > 0L)$root
+  .mv1 <- vapply(.clk, function(.r) any(vapply(.params, function(.p) tlD(.r, .p) != "0", NA)), NA)
+  ## the switches on the dose clock that do not move have no event, but may fall on one that does
+  .clkFix <- .clk[!.mv1]
+  .clk <- .clk[.mv1]
+  for (.r in .clk) {
+    .k <- nrow(.val)
+    if (is.null(.k)) {
+      .k <- 0L
+    }
+    .val <- rbind(.val, data.frame(k = .k, expr = rxFromSE(.r), stringsAsFactors = FALSE))
+    .mtUsed <- unique(c(.mtUsed, setdiff(.rxEventSensFreeSyms(.r), .rxSEres(.states))))
+    for (.p in .params) {
+      .d1 <- rbind(.d1, data.frame(k = .k, param = .p, expr = tlD(.r, .p), stringsAsFactors = FALSE))
+      for (.q in .q2) {
+        .d2 <- rbind(.d2, data.frame(k = .k, p = .p, q = .q, expr = tlD(.r, .p, .q), stringsAsFactors = FALSE))
+      }
+    }
+  }
+  if (is.null(.d1)) {
+    return(NULL)
+  }
+  .d1 <- .d1[.d1$expr != "0", , drop = FALSE]
+  if (!is.null(.d2)) {
+    .d2 <- .d2[.d2$expr != "0", , drop = FALSE]
   }
   .ft <- NULL
   .mp <- .mv$params
@@ -2745,32 +3037,31 @@
         )
       }
       .f <- get(.fn, envir = model)
-      .ftxt <- rxFromSE(.f)
-      .bad <- regmatches(.ftxt, regexpr("\\b(tad|tafd|tlast|tfirst|dose|podo)0?\\(|\\bdelay\\(", .ftxt, perl = TRUE))
-      if (length(.bad) > 0L) {
+      if (grepl("\\bdelay\\(", rxFromSE(.f), perl = TRUE)) {
         stop(
-          "event sensitivities: second order at a moving mtime() does not support ",
-          .bad,
-          ") in the right-hand side",
+          "event sensitivities: second order at a moving mtime() does not support delay() in the right-hand side",
           call. = FALSE
         )
       }
       .fv <- .rxEventSensFreeSyms(.f)
       .used <- unique(c(.used, .fv))
-      if (!("t" %in% .fv)) {
+      .tad <- .rxEventSensTadDt(.f)
+      if (!("t" %in% .fv) && length(.tad) == 0L) {
         next
       }
       .dt <- .rxEventSensDropCmpD(as.character(symengine::D(.f, symengine::S("t"))))
       # simplify the terms with a factor 0; a text symengine cannot parse is translated as it is
       .dt <- tryCatch(.rxSEparse(.dt), error = function(e) .dt)
       .x <- rxFromSE(.dt) # NSE: a plain variable
+      .x <- paste(c(.x, .tad), collapse = " + ")
       if (!(.x %in% c("0", "0.0"))) {
         .ft <- rbind(.ft, data.frame(j = .j - 1L, expr = .x, stringsAsFactors = FALSE))
       }
     }
   }
   list(
-    n = .n,
+    n = nrow(.val),
+    clock = length(.clk) > 0L,
     d1 = .d1,
     d2 = .d2,
     val = .val,
@@ -2778,7 +3069,13 @@
     par = .flag(.used),
     mtPar = .flag(.mtUsed),
     npar = length(.mv$params),
-    fix = .rxEventSensFixedSwitch(model, .states, .vars)
+    fix = .rxEventSensFixedSwitch(
+      model,
+      .states,
+      .vars,
+      vapply(.clk, function(.r) rxFromSE(.r), ""),
+      vapply(.clkFix, function(.r) rxFromSE(.r), "")
+    )
   )
 }
 
@@ -2796,9 +3093,11 @@
 #' @param model symengine environment
 #' @param states state names
 #' @param mtVars mtime() variable names
+#' @param clock switch times on the dose clock that have their own event
+#' @param clockFix switch times on the dose clock that do not move
 #' @return data frame `(expr)` of switch-time expressions, `NULL` when none
 #' @noRd
-.rxEventSensFixedSwitch <- function(model, states, mtVars) {
+.rxEventSensFixedSwitch <- function(model, states, mtVars, clock = character(0), clockFix = character(0)) {
   .cmp <- c("rxGeq", "rxGt", "rxLeq", "rxLt")
   .time <- c("t", "time", "rx_time_pk")
   .skip <- c(.time, .rxSEres(states))
@@ -2853,14 +3152,12 @@
     .walk(.e)
   }
   .out <- unique(.out)
-  if (length(.out) == 0L) {
-    return(NULL)
-  }
   .se <- function(.x) {
     .s <- .rxSEparse(.x)
     rxFromSE(.s)
   }
-  data.frame(expr = vapply(.out, .se, character(1), USE.NAMES = FALSE), stringsAsFactors = FALSE)
+  .out <- setdiff(c(vapply(.out, .se, character(1), USE.NAMES = FALSE), clockFix), clock)
+  if (length(.out) > 0L) data.frame(expr = .out, stringsAsFactors = FALSE)
 }
 
 #' Refuse a time comparison with an expression of a moving mtime() variable
@@ -2900,7 +3197,8 @@
 #' as `t >= rx_tsw_<k>_`.  A switch that moves with a sensitivity parameter is
 #' declared `mtime(rx_tsw_<k>_)~g`, so the solver stops there and the
 #' moving-time jump applies; any other is a plain `rx_tsw_<k>_~g`, the same
-#' value the comparison read before.
+#' value the comparison read before, and so is a threshold on the dose clock
+#' (`rx_tswc_<k>_`), whose switch is an event after each dose.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
@@ -2918,7 +3216,7 @@
     function(.i) {
       .e <- model$..tswVal[[.i]]
       .txt <- rxFromSE(.e)
-      if (any(.rxEventSensFreeSyms(.e) %in% .p)) {
+      if (!startsWith(.v[.i], "rx_tswc_") && any(.rxEventSensFreeSyms(.e) %in% .p)) {
         paste0("mtime(", .v[.i], ")~", .txt)
       } else {
         paste0(.v[.i], "~", .txt)
@@ -2928,13 +3226,67 @@
   )
 }
 
+#' The switches on the dose clock that move with a parameter
+#'
+#' `tad() > 1` moves with a modeled alag(), `tad() > exp(tp)` with `tp` too
+#' (#3251).
+#'
+#' @param served leave out the ones that have their jump (`.rxEventSensMtime()`)
+#' @inheritParams .rxClockSwitches
+#' @return their text
+#' @noRd
+.rxClockMoving <- function(model, states, params, second = FALSE, served = FALSE) {
+  .sw <- .rxClockSwitches(model, states, params, second)
+  .e <- c(.sw$refused, if (!served) Filter(function(.r) .rxClockMoves(model, states, params, .r), .sw$root))
+  unique(vapply(
+    .e,
+    function(.x) {
+      .x <- .rxClockThaw(model, .x)
+      rxFromSE(.x)
+    },
+    ""
+  ))
+}
+
+## `e` with the thresholds held in an internal variable (.rxToSEThreshold()) written out
+.rxClockThaw <- function(model, e) {
+  for (.i in which(model$..tswOrd %in% .rxEventSensFreeSyms(e))) {
+    e <- symengine::subs(e, symengine::Symbol(model$..tswOrd[.i]), model$..tswVal[[.i]])
+  }
+  e
+}
+
+.rxClockMoves <- function(model, states, params, e) {
+  e <- .rxClockThaw(model, e)
+  any(.rxEventSensFreeSyms(e) %in% .rxSEres(params)) || !is.null(.rxTlSensInfo(model, states, params, list(e)))
+}
+
+#' Warn about a switch on the dose clock that moves and has no jump
+#'
+#' @inheritParams .rxClockMoving
+#' @return the switches, invisibly
+#' @noRd
+.rxDoseClockSwitchCheck <- function(model, states, params, second, served) {
+  .e <- .rxClockMoving(model, states, params, second, served)
+  if (length(.e) > 0L) {
+    warning(
+      "sensitivities: the switch of the right-hand side at ",
+      paste0("'", .e, "'", collapse = ", "),
+      " moves with a sensitivity parameter or a modeled alag() and has no jump; ",
+      "the sensitivities to it are wrong there",
+      call. = FALSE
+    )
+  }
+  invisible(.e)
+}
+
 #' Warn about a switch at a moving time that has no exact sensitivity
 #'
 #' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against
 #' the sensitivity parameters: a comparison reading time in another shape than
 #' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
 #' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
-#' smoothed step derivative (as before `timeSwitch`); one warning names them.
+#' derivative of 0, so the jump is left out; one warning names them.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
@@ -2959,7 +3311,7 @@
       what,
       ": no exact switch time for ",
       paste0("'", .e, "'", collapse = ", "),
-      "; its sensitivity uses the smoothed step and is approximate ",
+      "; its sensitivity leaves out the jump there and is approximate ",
       "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )
@@ -3013,20 +3365,111 @@
   lapply(derivs, .fix)
 }
 
-#' Rewrite indexed nlmixr2 parameters into their codegen locals
+#' Translate expressions in rxode2 syntax to C with the model parser
 #'
-#' Maps nlmixr2's indexed `THETA[n]`/`ETA[n]` to the codegen locals
-#' `_THETA_n_`/`_ETA_n_`, or to the plain `THETA_n_`/`ETA_n_` when the model
-#' declares that name itself.
+#' The event sensitivity lines are pasted into the model's C file, so they need
+#' the C that the parser writes for model lines (C's abs() takes an int, its
+#' gamma() is lgamma(), it has no `%%` or `^`, and the dose history functions,
+#' max() of several values and the like are renamed).  Each expression is parsed
+#' as one model line and its C read back, so there is no second list of names.
 #'
-#' @param expr Character vector of C expressions, one per assignment line.
+#' @param expr Character vector of expressions in rxode2 syntax.
+#' @param stateCmt Named 1-based compartment numbers of the model states.
+#' @return Character vector of C expressions.
+#' @noRd
+.rxEventSensCParse <- function(expr, stateCmt = integer(0)) {
+  if (length(expr) == 0L) {
+    return(expr)
+  }
+  # the parser takes blanks around tad( state ) as part of the name
+  expr <- gsub("\\s+\\)", ")", gsub("\\(\\s+", "(", expr))
+  # tadOn()/tafdOn() are no model functions (.buildRhsT() writes them for the C
+  # macros): parse them as names and put the macro call back
+  .re <- "(?<![A-Za-z0-9_.])(tadOn|tafdOn)\\(\\s*[^()]*\\)"
+  .on <- unique(unlist(regmatches(expr, gregexpr(.re, expr, perl = TRUE))))
+  for (.i in seq_along(.on)) {
+    expr <- gsub(.on[.i], paste0("rx__on", .i, "__"), expr, fixed = TRUE)
+  }
+  .u <- unique(expr)
+  # the states in compartment order, so tad(state) gets the model's number
+  .st <- character(0)
+  if (length(stateCmt) > 0L) {
+    .st <- paste0("rx__gap", seq_len(max(stateCmt)))
+    .st[stateCmt] <- names(stateCmt)
+  }
+  .txt <- paste(c(sprintf("d/dt(%s)=0", .st), sprintf("rx__esC%d=%s", seq_along(.u), .u)), collapse = "\n")
+  # in an own directory: the parser writes further files beside the C file
+  .dir <- tempfile("rxEs")
+  dir.create(.dir)
+  on.exit(unlink(.dir, recursive = TRUE))
+  .file <- file.path(.dir, "es.c")
+  .fail <- function(...) {
+    stop("event sensitivities cannot use this in f()/alag()/rate()/dur(): ", ..., call. = FALSE)
+  }
+  .envir <- if (is.environment(.udfEnv$envir)) .udfEnv$envir else globalenv()
+  # no suppressMessages() here: it would leave the C printing silenced
+  # (rxParseSuppressMsg())
+  tryCatch(
+    rxode2parse(.txt, code = .file, envir = .envir),
+    error = function(e) .fail(conditionMessage(e), "\n", paste(.u, collapse = "\n"))
+  )
+  # delay() takes the time as _tPK in the parameter functions
+  .code <- gsub("(?<![A-Za-z0-9_.])_tPK(?![A-Za-z0-9_.])", "t", readLines(.file), perl = TRUE)
+  .ret <- vapply(
+    seq_along(.u),
+    function(.i) {
+      .re <- sprintf("^\\s*rx__esC%d=(.*);\\s*$", .i)
+      .l <- unique(sub(.re, "\\1", grep(.re, .code, value = TRUE)))
+      if (length(.l) != 1L) {
+        .fail(.u[.i])
+      }
+      .l
+    },
+    character(1)
+  )
+  # what only the model's own functions have: R user functions and the values
+  # of other records
+  .udf <- regmatches(.ret, regexpr('(?<=_udf\\(")[^"]+', .ret, perl = TRUE))
+  if (length(.udf) > 0L) {
+    .fail("the R user function '", .udf[1], "()'; give it C code with rxFun()")
+  }
+  .rec <- "(?<![A-Za-z0-9_.])(lag0?|lead0?|diff0?|first|last)_[A-Za-z0-9_]+"
+  # a name in the expression itself (a variable, a rxFun() function) is not such a
+  # call; the parser writes its dots as _DoT_
+  .vars <- unlist(regmatches(.u, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .u)))
+  .new <- setdiff(
+    unlist(regmatches(.ret, gregexpr(.rec, .ret, perl = TRUE))),
+    gsub(".", "_DoT_", .vars, fixed = TRUE)
+  )
+  if (length(.new) > 0L) {
+    .fail(sub("_.*", "()", .new[1]), ", which reads another record")
+  }
+  # compartment numbers are defines of the whole model's file
+  .ret <- gsub("(?<![A-Za-z0-9_.])__DDT([0-9]+)__(?![A-Za-z0-9_.])", "\\1", .ret, perl = TRUE)
+  .ret <- gsub("(double)(_solveData->subjects[_cSub].dosenum)", "((double)_ind->dosenum)", .ret, fixed = TRUE)
+  for (.i in seq_along(.on)) {
+    .fn <- sub("\\(.*", "", .on[.i])
+    .arg <- trimws(sub("^[^(]*\\((.*)\\)$", "\\1", .on[.i]))
+    .c <- if (nzchar(.arg)) paste0("_", .fn, "1(", stateCmt[[.arg]] - 1L, ")") else paste0("_", .fn, "0()")
+    .ret <- gsub(paste0("rx__on", .i, "__"), .c, .ret, fixed = TRUE)
+  }
+  .ret[match(expr, .u)]
+}
+
+#' Rewrite derivative expressions into the event sensitivity C
+#'
+#' .rxEventSensCParse(), then nlmixr2's indexed `THETA[n]`/`ETA[n]` to the plain
+#' `THETA_n_`/`ETA_n_` when the model declares that name itself, and
+#' `rxEsFArrive` to its C condition.
+#'
+#' @param expr Character vector of expressions, one per assignment line.
 #' @param plainParams Parameter names the model declares plainly (no leading
 #'   underscore).
 #' @param stateCmt Named 1-based compartment numbers of the model states, used
 #'   to map `tlast(state)` etc. to the C helper `_tlast1(cmt0)`.
 #' @param delayCmt Same for every state a delay() may read, the sensitivity
 #'   compartments included.
-#' @return `expr` with every indexed parameter rewritten.
+#' @return `expr` in C.
 #' @noRd
 .rxEventSensCExpr <- function(
   expr,
@@ -3034,42 +3477,15 @@
   stateCmt = integer(0),
   delayCmt = stateCmt
 ) {
-  # THETA[n]/ETA[n] map to the codegen locals _THETA_n_/_ETA_n_ unless the
-  # model declares the plain name THETA_n_ itself (then use it, no leading _).
-  .rw <- function(expr, kind) {
-    # expr is a vector of assignment lines; collect tokens from every element
-    # (not just the first) or indices unique to later lines leak into the C.
-    .toks <- unique(unlist(regmatches(expr, gregexpr(paste0(kind, "\\[[0-9]+\\]"), expr))))
-    for (.tok in .toks) {
-      .n <- sub(paste0(kind, "\\[([0-9]+)\\]"), "\\1", .tok)
-      .plain <- paste0(kind, "_", .n, "_")
-      .repl <- if (.plain %in% plainParams) .plain else paste0("_", .plain)
-      expr <- gsub(.tok, .repl, expr, fixed = TRUE)
-    }
-    expr
-  }
-  # tadOn()/tafdOn() of the f() rows (.rxEventSensFHist()), mapped next
+  # tadOn()/tafdOn() of the f() rows (.rxEventSensFHist()), mapped by the parse
   expr <- gsub("\\brxEsOn_(tad|tafd)_(.*?)_rxEsOn\\b", "\\1On(\\2)", expr, perl = TRUE)
-  # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
-  # the lookbehind keeps a user function such as pk.tad() intact
-  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tadOn|tafdOn|tlast0?|tfirst0?|dose0?|podo0?)"
-  expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
-  for (.st in names(stateCmt)) {
-    expr <- gsub(
-      paste0(.fns, "\\(\\s*\\Q", .st, "\\E\\s*\\)"),
-      paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
-      expr,
-      perl = TRUE
-    )
+  # delayCmt declares the sensitivity states too: delay() may read them
+  expr <- .rxEventSensCParse(expr, delayCmt)
+  # the parser writes THETA[n]/ETA[n] as _THETA_n_/_ETA_n_; a model that declares
+  # the plain name THETA_n_ itself has no leading _
+  for (.plain in grep("^(THETA|ETA)_[0-9]+_$", plainParams, value = TRUE)) {
+    expr <- gsub(paste0("(?<![A-Za-z0-9_.])_", .plain), .plain, expr, perl = TRUE)
   }
-  # delay(state, T) and rxDelayD*(state, T) are _rxDelay*(_ind, <cmt0>, t, T) in codegen
-  .w <- grepl("(delay|rxDelayD[23]?)\\(", expr)
-  if (length(delayCmt) > 0L && any(.w)) {
-    expr[.w] <- vapply(expr[.w], .rxEventSensDelayC, character(1), stateCmt = delayCmt, USE.NAMES = FALSE)
-  }
-  # dosenum() is no C function: codegen reads the subject's dose count
-  expr <- gsub("(?<![A-Za-z0-9_.])dosenum\\(\\s*\\)", "((double)_ind->dosenum)", expr, perl = TRUE)
-  expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time), a data-duration infusion of a record
@@ -3117,73 +3533,7 @@
     expr,
     perl = TRUE
   )
-  expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
-  # a parameter or state named like a function (gamma) is _rxNotFun_gamma in codegen
-  for (.nm in intersect(c(plainParams, names(delayCmt)), .rxSupportedFuns())) {
-    expr <- gsub(
-      paste0("(?<![A-Za-z0-9_.])", .nm, "(?![A-Za-z0-9_.]|\\s*\\()"),
-      paste0("_rxNotFun_", .nm),
-      expr,
-      perl = TRUE
-    )
-  }
-  # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
-  # (a name may start with dots; a number such as .5 is not one)
-  .m <- gregexpr("(?<![A-Za-z0-9_.])(?:[A-Za-z_]|\\.++[A-Za-z_])[A-Za-z0-9_.]*", expr, perl = TRUE)
-  regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)
-  # rxFromSE() writes powers as Rx_pow(); a derivative template's text can
-  # still carry `^` (x^1.5 of a sqrt() switch time), which is XOR in C
-  .w <- grepl("^", expr, fixed = TRUE)
-  expr[.w] <- vapply(expr[.w], .rxEventSensCPow, character(1), USE.NAMES = FALSE)
   expr
-}
-
-#' Rewrite `delay(state, T)` calls in a C expression as `_rxDelay()` calls
-#'
-#' Also `rxDelayD()`, `rxDelayD2()` and `rxDelayD3()`; a call whose first argument
-#' is not a named state is left alone.
-#'
-#' @param x One C expression.
-#' @param stateCmt Named 1-based compartment numbers of the model states.
-#' @return `x` with each delay call written as the generated-code call.
-#' @noRd
-.rxEventSensDelayC <- function(x, stateCmt) {
-  .re <- "(?<![A-Za-z0-9_.])(delay|rxDelayD[23]?)\\("
-  .from <- 1L
-  repeat {
-    .m <- regexec(.re, substring(x, .from), perl = TRUE)[[1]]
-    if (.m[1] < 0L) {
-      return(x)
-    }
-    .s <- .from + .m[1] - 1L # start of the function name
-    .fun <- regmatches(substring(x, .from), list(.m))[[1]][2]
-    .o <- .s + nchar(.fun) # the "("
-    .ch <- strsplit(substring(x, .o), "", fixed = TRUE)[[1]]
-    .depth <- cumsum((.ch == "(") - (.ch == ")"))
-    .close <- which(.depth == 0L)[1]
-    if (is.na(.close)) {
-      return(x)
-    }
-    .inner <- paste(.ch[seq_len(.close - 1L)[-1L]], collapse = "")
-    .ich <- strsplit(.inner, "", fixed = TRUE)[[1]]
-    .id <- cumsum((.ich == "(") - (.ich == ")"))
-    .comma <- which(.ich == "," & .id == 0L)[1]
-    if (is.na(.comma)) {
-      .from <- .o + 1L
-      next
-    }
-    .st <- trimws(paste(.ich[seq_len(.comma - 1L)], collapse = ""))
-    .tau <- .rxEventSensDelayC(paste(.ich[-seq_len(.comma)], collapse = ""), stateCmt)
-    if (!(.st %in% names(stateCmt))) {
-      .from <- .o + 1L
-      next
-    }
-    .cf <- if (.fun == "delay") "_rxDelay" else paste0("_", .fun)
-    .new <- sprintf("%s(_ind, %d, t, (double)(%s))", .cf, stateCmt[[.st]] - 1L, trimws(.tau))
-    .end <- .o + .close - 1L
-    x <- paste0(substring(x, 1L, .s - 1L), .new, substring(x, .end + 1L))
-    .from <- .s + nchar(.new)
-  }
 }
 
 #' Record the delay() history of the states the event-sensitivity code reads
@@ -3203,97 +3553,6 @@
     mv$stateProp[.i] <- bitwOr(mv$stateProp[.i], 262144L) # propDelay, src/tran.h
   }
   mv
-}
-
-#' Rewrite every `a^b` in a C expression as `Rx_pow(a, b)`
-#'
-#' Right to left, so `a^b^c` is `Rx_pow(a, Rx_pow(b, c))` as R parses it; the
-#' operands are an identifier or number, a parenthesized group, or a call
-#' (an exponent may carry a sign).
-#'
-#' @param x One C expression.
-#' @return `x` without `^`.
-#' @noRd
-.rxEventSensCPow <- function(x) {
-  # a signed exponent (1e-3) is one operand
-  x <- gsub("(?<![A-Za-z0-9_.])([0-9]*\\.?[0-9]+[eE][-+][0-9]+)", "(\\1)", x, perl = TRUE)
-  .id <- function(ch) grepl("[A-Za-z0-9_.]", ch)
-  repeat {
-    .ch <- strsplit(x, "", fixed = TRUE)[[1]]
-    .p <- rev(which(.ch == "^"))
-    if (length(.p) == 0L) {
-      return(x)
-    }
-    .p <- .p[1]
-    .n <- length(.ch)
-    # left operand: (...) or a token, a call's name in front of its (...)
-    .a <- .p - 1L
-    while (.a >= 1L && .ch[.a] == " ") {
-      .a <- .a - 1L
-    }
-    .le <- .a
-    if (.a >= 1L && .ch[.a] == ")") {
-      .d <- 0L
-      repeat {
-        if (.ch[.a] == ")") {
-          .d <- .d + 1L
-        }
-        if (.ch[.a] == "(") {
-          .d <- .d - 1L
-        }
-        if (.d == 0L) {
-          break
-        }
-        .a <- .a - 1L
-      }
-      .a <- .a - 1L
-    }
-    while (.a >= 1L && .id(.ch[.a])) {
-      .a <- .a - 1L
-    }
-    .ls <- .a + 1L
-    # right operand: an optional sign, then a token and/or (...)
-    .b <- .p + 1L
-    while (.b <= .n && .ch[.b] == " ") {
-      .b <- .b + 1L
-    }
-    .rs <- .b
-    if (.b <= .n && .ch[.b] %in% c("-", "+")) {
-      .b <- .b + 1L
-    }
-    while (.b <= .n && .id(.ch[.b])) {
-      .b <- .b + 1L
-    }
-    if (.b <= .n && .ch[.b] == "(") {
-      .d <- 0L
-      repeat {
-        if (.ch[.b] == "(") {
-          .d <- .d + 1L
-        }
-        if (.ch[.b] == ")") {
-          .d <- .d - 1L
-        }
-        if (.d == 0L) {
-          break
-        }
-        .b <- .b + 1L
-      }
-      .b <- .b + 1L
-    }
-    .re <- .b - 1L
-    if (.ls > .le || .rs > .re) {
-      stop("cannot translate '^' in: ", x, call. = FALSE)
-    }
-    x <- paste0(
-      substr(x, 1L, .ls - 1L),
-      "Rx_pow(",
-      substr(x, .ls, .le),
-      ", ",
-      substr(x, .rs, .re),
-      ")",
-      substr(x, .re + 1L, nchar(x))
-    )
-  }
 }
 
 #' Mark C body lines of an alag() derivative that read the dose history
@@ -3423,7 +3682,8 @@
   ## and one per model parameter (1 when a moving modeled time reads it)
   .linesMt <- character(0)
   ## then one flag per mtime() (1 when a switch that is not a record, from
-  ## .rxEventSensFixedSwitch(), falls within 128 ulps of the moving tau_k)
+  ## .rxEventSensFixedSwitch(), falls within 128 ulps of the moving tau_k, or
+  ## 4096 with a dose clock: _esMtJump() reads both sides of tau_k that far off)
   .linesMtFix <- function(mt, o9) {
     if (is.null(mt$fix) || nrow(mt$fix) == 0L) {
       return(character(0))
@@ -3433,9 +3693,10 @@
     .g <- .cx(mt$fix$expr)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
-        "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
+        "  if (fabs((%s) - (%s)) <= %d.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
         .g,
         .tau[.i],
+        if (mt$clock) 4096L else 128L,
         .tau[.i],
         as.integer(o9 + .k[.i])
       )
@@ -3449,8 +3710,13 @@
     .o4 <- .o3 + .ns
     .o5 <- .o4 + .np2
     .o6 <- .o5 + .n
-    .l <- function(i, e) sprintf("  _dMtSave[%d] = %s;", as.integer(i), .cx(e))
+    ## (reading a dose-time slot here is not alag() or f() reading the history)
+    .l <- function(i, e) {
+      if (length(e)) sprintf("  _dMtSave[%d] = %s;", as.integer(i), gsub("_rxTlS(", "_rxTlSL(", .cx(e), fixed = TRUE))
+    }
     .linesMt <- c(
+      ## the number of switches (_esMtN())
+      sprintf("  if (_dMtSave[-1] == 2.0) {\n    _dMtSave[0] = %d;\n    return;\n  }", .n),
       .l(.mt$d1$k * .np + .pIdx[.mt$d1$param], .mt$d1$expr),
       if (!is.null(.mt$d2)) .l(.o2 + .mt$d2$k * .np * .np2 + .pIdx[.mt$d2$p] * .np2 + .qIdx[.mt$d2$q], .mt$d2$expr),
       if (!is.null(.mt$ft)) .l(.o3 + .mt$ft$j, .mt$ft$expr),
@@ -3494,11 +3760,11 @@
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
     f3 = c(
       ## rxEsLag() also evaluates these rows (for the alag() ones): a dose-time slot
-      ## read by f() must not count as alag() reading the history
+      ## read by f(), rate() or dur() must not count as alag() reading the history
       gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$f3, 0L), fixed = TRUE),
       .lines3(info$derivs$lag3, 1L),
-      .lines3(info$derivs$rate3, 2L),
-      .lines3(info$derivs$dur3, 3L),
+      gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$rate3, 2L), fixed = TRUE),
+      gsub("_rxTlS(", "_rxTlSL(", .lines3(info$derivs$dur3, 3L), fixed = TRUE),
       .trail3
     ),
     fq = .linesQ(info$derivs$fq, "_dFQSave"),

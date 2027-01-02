@@ -4,6 +4,13 @@
 #include "odeinter.h"
 #include "odeintDense.h"
 
+// The time of the first record at or after position i that restarts the dense
+// stepper (any but a passed observation), else of the last record
+static inline double rxBsDenseEnd(rx_solve *rx, rx_solving_options_ind *ind, int i, rxCovSteps &cov) {
+  while (i + 1 < ind->n_all_times && rxPassObs(rx, ind, i, cov)) i++;
+  return ind->timeThread[ind->ix[i]];
+}
+
 extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
   // delay() models solve on the dense segment driver, which records the
@@ -34,18 +41,22 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
 
   typedef boost::numeric::odeint::bulirsch_stoer_dense_out<zero_copy_state> dense_stepper_type;
-  dense_stepper_type dense_stepper(ind->atol2[0], ind->rtol2[0]);
+  // control_interpolation: without it a step across a switch in the right-hand
+  // side (if (tad() > c)) is accepted (as in rxBsDenseSegment())
+  dense_stepper_type dense_stepper(ind->atol2[0], ind->rtol2[0], 1.0, 1.0, 0.0, true);
   bool stepper_initialized = false;
+  double denseEnd = 0.0; // the time of the record that restarts the dense stepper
 
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   rxode2_system sys(c_dydt, neq, ind);
   sys.cap_t_ = true;
   double *yp;
   
+  rxCovSteps covSteps;
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
+    if (ind->mainSorted == 0) { covSteps.reset(); rxResortMainTimeline(ind, i); }
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -102,11 +113,15 @@ extern "C" void ind_bs_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               sys.xout_ = xout;
               sys.sign_ = (dt > 0) ? 1 : -1;
               try {
-                  if (op->useDense && rxPassObs(getEvid(ind, ind->ix[i]))) {
+                  if (op->useDense && rxPassObs(rx, ind, i, covSteps)) {
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
                           stepper_initialized = true;
+                          denseEnd = rxBsDenseEnd(rx, ind, i, covSteps);
                       }
+                      // a step runs on past this observation: the model is held
+                      // at the end of the dense segment, not here
+                      sys.xout_ = denseEnd;
                       if (xout > xp) {
                           while (dense_stepper.current_time() < xout) {
                               dense_stepper.do_step(sys);

@@ -15,16 +15,12 @@ rxTest({
     .lcNode("10+Derivative(rxGt(z,0),z)")
   )
 
-  ## every text under one mode of the event-sensitivity switch and of unknown derivatives
-  .lcRun <- function(cache, zero, mode, txts = .lcTxt) {
+  ## every text under one unknown-derivative mode
+  .lcRun <- function(cache, mode, txts = .lcTxt) {
     withr::local_options(rxode2.symengineCache = cache)
     .st <- .rxSEstate
-    .old <- list(.st$stepZeroD, .st$fromNumDer)
-    on.exit({
-      .st$stepZeroD <- .old[[1]]
-      .st$fromNumDer <- .old[[2]]
-    })
-    .st$stepZeroD <- zero
+    .old <- .st$fromNumDer
+    on.exit(.st$fromNumDer <- .old)
     .st$fromNumDer <- c(error = 0L, forward = 1L, central = 2L)[[mode]]
     vapply(
       txts,
@@ -37,31 +33,21 @@ rxTest({
 
   test_that("the linCmtB() caches give the uncached translation byte for byte in every mode", {
     skip_if_not_installed("symengine")
-    .modes <- expand.grid(zero = c(FALSE, TRUE), mode = c("error", "forward", "central"), stringsAsFactors = FALSE)
+    .modes <- c("error", "forward", "central")
     rxode2::rxSymEngineCacheReset()
-    .ref <- lapply(seq_len(nrow(.modes)), function(i) .lcRun(FALSE, .modes$zero[i], .modes$mode[i]))
+    .ref <- lapply(.modes, function(m) .lcRun(FALSE, m))
     rxode2::rxSymEngineCacheReset()
     .st <- .rxSEstate
     # the modes in turn on one cache, then in reverse order: no mode may see another mode's answer
-    for (.ord in list(seq_len(nrow(.modes)), rev(seq_len(nrow(.modes))))) {
+    for (.ord in list(seq_along(.modes), rev(seq_along(.modes)))) {
       for (i in .ord) {
-        expect_identical(.lcRun(TRUE, .modes$zero[i], .modes$mode[i]), .ref[[i]])
+        expect_identical(.lcRun(TRUE, .modes[i]), .ref[[i]])
       }
     }
     # the second pass over the modes was served from the cache
     .h <- .st$linHits
-    expect_identical(.lcRun(TRUE, TRUE, "forward"), .ref[[which(.modes$zero & .modes$mode == "forward")]])
+    expect_identical(.lcRun(TRUE, "forward"), .ref[[2]])
     expect_gt(.st$linHits, .h)
-    # the event-sensitivity mode changes the answer where a comparison is derived
-    expect_false(identical(.ref[[1]][5], .ref[[2]][5]))
-    # (the unknown-derivative mode is reset by every rxFromSE() call, so it is exercised by
-    # the next test, through unknownDerivatives=, not by this matrix)
-    # restoring the switches leaves their type alone
-    .st <- .rxSEstate
-    .st$stepZeroD <- TRUE
-    .lcRun(TRUE, FALSE, "forward", .lcTxt[1])
-    expect_identical(.st$stepZeroD, TRUE)
-    .st$stepZeroD <- FALSE
   })
 
   test_that("rxFromSE() with a linCmtB() derivative is the same cached and uncached, also nested", {
