@@ -597,30 +597,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
 }
 
-# The dose-history calls in a symengine expression, named by their printed form: their
-# argument names a compartment, not its amount
-.rxSensHistCalls <- function(e, acc = list()) {
-  if (is.numeric(e)) {
-    return(acc)
-  }
-  if (symengine::get_type(e) == "FunctionSymbol") {
-    .nm <- as.character(e)
-    .fun <- sub("0?\\(.*$", "", .nm)
-    if (.fun %in% c("tlast", "tfirst", "tad", "tafd", "dose", "podo", "dosenum")) {
-      acc[[.nm]] <- e
-      return(acc)
-    }
-  }
-  .a <- symengine::get_args(e)
-  for (.i in seq_along(.a)) {
-    acc <- .rxSensHistCalls(.a[[.i]], acc)
-  }
-  acc
-}
-
 # `ini` with `value` for the amount of state `p`, leaving tafd0(p) and the like alone
 .rxSensIniPut <- function(ini, p, value) {
-  .calls <- .rxSensHistCalls(ini)
+  # their argument names a compartment, not its amount
+  .calls <- .rxTlCalls(ini, funs = c(.rxTlFuns, "tad", "tafd", "dose", "dose0", "podo", "podo0", "dosenum"))
   .z <- lapply(seq_along(.calls), function(.i) symengine::Symbol(paste0("rx_histC", .i, "_")))
   for (.i in seq_along(.calls)) {
     ini <- symengine::subs(ini, .calls[[.i]], .z[[.i]])
@@ -882,20 +862,21 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # tfirst()), and tad0()/tafd0() calls if symengine keeps them, in a symengine
 # expression, named by their printed form.  A constant right-hand side
 # (d/dt(x) <- 0) is stored as a plain number and has none.
-.rxTlCalls <- function(e, acc = list()) {
+.rxTlFuns <- c("tlast", "tlast0", "tfirst", "tfirst0", "tad0", "tafd0")
+.rxTlCalls <- function(e, acc = list(), funs = .rxTlFuns) {
   if (is.numeric(e)) {
     return(acc)
   }
   if (symengine::get_type(e) == "FunctionSymbol") {
     .nm <- as.character(e)
-    if (sub("\\(.*$", "", .nm) %in% c("tlast", "tlast0", "tfirst", "tfirst0", "tad0", "tafd0")) {
+    if (sub("\\(.*$", "", .nm) %in% funs) {
       acc[[.nm]] <- e
       return(acc)
     }
   }
   .a <- symengine::get_args(e)
   for (.i in seq_along(.a)) {
-    acc <- .rxTlCalls(.a[[.i]], acc)
+    acc <- .rxTlCalls(.a[[.i]], acc, funs)
   }
   acc
 }
