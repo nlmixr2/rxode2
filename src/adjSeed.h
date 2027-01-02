@@ -31,7 +31,9 @@ struct rk4sKern {
 // h2Dep = 3: the four kinds are there and none reads a state (moving event times, infusions).
 // Kinds 4 .. 11 (.rxAdjTimeMods()): F_t, F_tt, F_ttt of a bioavailability F, its flags, a number that is 0 where it
 // jumps in time; F_t (its gradient over the states too) and F_tt of an equation, and a number that is 0 where that
-// jumps
+// jumps.  Kinds 12 .. 15, of a contracted second-order set (adjContract.h): the fourth derivatives of the kinds 0 .. 3,
+// row kind RXADJ_MSTEP + c h2Nh^2 + a h2Nh + b with the entries (u, r), a <= b <= u <= r.  Kind 16, of the same set:
+// the third derivatives of the equations of x, rows 512 (state) + (state along which) with the entries (u, r)
 #define RXADJ_MROW (RXADJ_DROW + 16)
 #define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
@@ -51,13 +53,15 @@ struct rk4sAdjSt {
   // xBlk[d * pairNBase + v] = the base state that is block d's copy of base state v (-1: none); liblsodaadj
   // then sweeps adjoints of the model states alone
   std::vector<int> xBlk; int xNBlk = 0;
+  int pairCon = 0;      // hess = 4: the directions of a contracted second-order set (adjContract.h), 0 none
   std::vector<double> pairOut;
   // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
   t_dydt jacFn = NULL; int jacN = 0;
   std::vector<int> jacRow, jacCol;
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
-  // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
+  // over (base states, h2Nh parameters; r = the number of both: a first derivative over u)
+  // h2Dep: a dosing modifier reads one of those parameters
   // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate,
   // dx0; 4: the time
   // rows, flat, .rxAdjointTimeRows())
@@ -325,7 +329,7 @@ extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
-  A.xBlk.clear(); A.xNBlk = 0;
+  A.xBlk.clear(); A.xNBlk = 0; A.pairCon = 0;
   A.pairOut.clear();
 }
 // Pair quadratures: for direction pairs a <= b, the pair row gets the sum over reverse
@@ -337,6 +341,8 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
 // states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
 // the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
+// hess = 4 (after both): the last block is the sum of the second tangents along the first nDir directions with the
+// weights of rxode2AdjXComb(), and the seed sets are those of adjContract.h (the other arguments are not read).
 // hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
 static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
   A.xBlk.clear(); A.xNBlk = 0;
@@ -361,6 +367,7 @@ extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind
     rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
     return;
   }
+  if (hess == 4) { A.pairCon = nDir; return; }
   rk4sPairOff(A);
   if (nDir == 0 && hess == 2 && nBase > 0 && nOut > 0) {   // output seeds only (K sets without pairs)
     A.pairNBase = nBase; A.pairNOut = nOut; A.pairSeedCover = true;
@@ -696,9 +703,12 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
 // Seeded route of an engine whose own sweep runs one cover set per call: runSet(obsI, cv, g) sweeps the
 // set cv (nObs x nBase) into g (np); the scalar callback gives one set, the K-set driver passes of
 // sets, and with merge runSets(obsI, cvs, g) sweeps the sets without pairs together.  Sets ok[cSub].
+extern "C" void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
 template <class RunSet, class RunSets>
 static void rk4sSeedRun(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
                         rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
+  // (a combination that a callback asked for goes with its own pass: none is left behind by a pass that did not run)
+  struct NoComb { NoComb() { rxode2AdjXComb(0, 0, 0, NULL); } ~NoComb() { rxode2AdjXComb(0, 0, 0, NULL); } } noComb;
   if (rk4sAdj().seedKFn == NULL) rk4sSeedFixedSet(op, ind, cSub, nBase, np, pc, runSet);
   else rk4sSeedKSets(op, ind, cSub, nBase, np, pc, runSet, runSets, merge);
 }
@@ -1226,6 +1236,14 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
   }
   return 0;
 }
+// a contracted second-order set of the fixed covers (pairs$contract): per subject the q x q matrix that its weights are
+// half the inverse of
+static std::vector<double> _rxAdjKFixCon; static int _rxAdjKFixQ = 0;
+static void rxAdjKFixContract(int cSub) {
+  const size_t q = _rxAdjKFixQ;
+  if (q > 0 && _rxAdjKFixCon.size() >= q * q * (cSub + 1))
+    rxode2AdjXComb((int)q, (int)q + 1, (int)q, &_rxAdjKFixCon[q * q * cSub]);
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1244,6 +1262,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
   rxAdjKFixCopyCovers(pass, K, off, nObs, nBase, tot, cover);
   *pairSet = _rxAdjKFixPairSet[pass];
+  rxAdjKFixContract(cSub);
   if (outSeed && *pairSet == -2) return rxAdjKFixCopyAllSeeds(pass, K, off, nObs, tot, outSeed) < 0 ? -1 : K;
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
@@ -1363,13 +1382,21 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   return R_NilValue;
 }
 // the declared blocks of the base states (nBlk x nBase, -1: no copy) for .rxAdjointSeeded(jac = list(blk = )), after its
-// pairs; NULL clears them
-extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS) {
+// pairs; NULL clears them.  conS: NULL, or the matrices of a contracted second-order set (q q x subjects)
+extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS, SEXP conS) {
+  _rxAdjKFixCon.clear(); _rxAdjKFixQ = 0;
   if (Rf_isNull(blkS)) { rxode2AdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 3); return R_NilValue; }
   const int nBlk = Rf_nrows(blkS), nBase = Rf_ncols(blkS), *t = INTEGER(blkS);
   std::vector<int> tan((size_t)nBlk * nBase);
   for (int b = 0; b < nBlk; ++b) for (int c = 0; c < nBase; ++c) tan[(size_t)b * nBase + c] = t[b + c * nBlk];
   rxode2AdjPairSet(tan.data(), NULL, NULL, nBlk, nBase, nBase, 0, 0, 3);
+  if (Rf_isNull(conS)) return R_NilValue;
+  const int q = (int)(sqrt((double)Rf_nrows(conS)) + 0.5);
+  if (q < 1 || q * q != Rf_nrows(conS)) Rf_error("bad matrices of a contracted set");
+  rxMemAssign(adjointSweep, _rxAdjKFixCon, REAL(conS), REAL(conS) + Rf_xlength(conS));
+  _rxAdjKFixQ = q;
+  // (without pair rows: only the combinations of rxode2AdjXComb())
+  if (rk4sAdj().pairNDir > 0) rxode2AdjPairSet(NULL, NULL, NULL, q, nBase, 0, 0, 0, 4);
   return R_NilValue;
 }
 // The R-level pair hook asks for output seeds only (no pair directions, hess = 2, outputs present)

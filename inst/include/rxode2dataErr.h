@@ -68,6 +68,8 @@
 // the event sensitivities of a modeled rate()/dur() that changes while the infusion runs, for a
 // steady-state dose or a compartment without sensitivity states (_esReread())
 #define rxExtErrEsReread      1024  // (512 is used by #2583)
+// event sensitivities of a dose that alag() moves with a linearly interpolated covariate that changes (addlKeepsCov)
+#define rxExtErrEsLagCov      2048
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
