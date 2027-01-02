@@ -3956,9 +3956,21 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## ifelse(c, a, b) does not change with c), so symengine's Derivative()/Subs() tuples of them go away
 ## before any conversion
 .rxFromSEstepD <- function(txt) {
-  .x <- .rxSubsTupleExpand(.rxUnXi(txt), TRUE)
-  .l <- .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
-  .rxFromSE(.l)
+  .rxFromSE(.rxStepDropLang(.rxUnXi(txt)))
+}
+
+## The parsed `{` block of .rxUnXi()'d step-derivative text with those derivatives dropped and the
+## zero terms folded: built by src/seStepD.cpp, or (for text it declines) by .rxSubsTupleExpand() +
+## parse() + .rxZeroProp()
+.rxStepDropLang <- function(x) {
+  if (length(x) == 1L) {
+    .l <- .Call(`_rxode2_rxSEstepDrop`, as.character(x))
+    if (!is.null(.l)) {
+      return(.l)
+    }
+  }
+  .x <- vapply(x, .rxSubsTupleExpand, character(1), dropStepD = TRUE, USE.NAMES = FALSE)
+  .rxZeroProp(eval(parse(text = paste0("quote({", .x, "})"))))
 }
 
 #' Translate many symengine expressions at once
@@ -4300,10 +4312,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       return(.rxFromSEtxt(x))
     }
     .x <- .rxUnXi(x)
-    .d <- .rxSEhasStepD(.x)
-    .x <- vapply(.x, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
-    .q <- eval(parse(text = paste0("quote({", .x, "})")))
-    return(.rxFromSE(if (.d) .rxZeroProp(.q) else .q))
+    if (.rxSEhasStepD(.x)) {
+      return(.rxFromSE(.rxStepDropLang(.x)))
+    }
+    .x <- vapply(.x, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
+    return(.rxFromSE(eval(parse(text = paste0("quote({", .x, "})")))))
   } else if (is(substitute(x), "{")) {
     x <- deparse1(substitute(x))
     if (x[1] == "{") {
@@ -4343,12 +4356,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
                 .txt <- .rxUnXi(.txt)
                 ## Before parse(): a tuple-form Subs is not parsable R at all
                 ## (see .rxSubsTupleExpand).
-                .d <- .rxSEhasStepD(.txt)
-                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), dropStepD = .d, USE.NAMES = FALSE)
-                .val2 <- eval(parse(text = paste0("quote({", .txt, "})")))
-                if (.d) {
-                  .val2 <- .rxZeroProp(.val2)
+                if (.rxSEhasStepD(.txt)) {
+                  return(.rxFromSE(.rxStepDropLang(.txt)))
                 }
+                .txt <- vapply(.txt, .rxSubsTupleExpand, character(1), USE.NAMES = FALSE)
+                .val2 <- eval(parse(text = paste0("quote({", .txt, "})")))
                 .ret <- .rxFromSE(.val2)
                 return(.ret)
               }
