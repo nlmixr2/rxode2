@@ -370,6 +370,12 @@ rxTest({
       txt = "x(0) <- a\ny(0) <- b*x\nd/dt(x) <- -k*x\nd/dt(y) <- -k*y",
       ev = et(c(0, 0.5, 1, 2, 3)),
       p = c(k = 0.5, a = 2, b = 3)
+    ),
+    # ... through a 1e30-scaled guard
+    chainGuard = list(
+      txt = "x(0) <- a\ny(0) <- b*(1 + (x*1e30 <= 1e30))\nd/dt(x) <- -k*x\nd/dt(y) <- -k*y",
+      ev = et(c(0, 0.5, 1, 2, 3)),
+      p = c(k = 0.5, a = 2, b = 3)
     )
   )
 
@@ -595,5 +601,17 @@ rxTest({
     # no initial condition depends on a calcSens parameter: no extra lhs block
     expect_identical(.rxAdjointExpand("y(0) <- 2\nd/dt(y) <- -k*y", "k")$dx0Off, -1L)
     expect_gt(.rxAdjointExpand("y(0) <- y0\nd/dt(y) <- -k*y", "y0")$dx0Off, 0L)
+  })
+})
+
+rxTest({
+  test_that("the adjoint expansion defines a lagged covariate ahead of the d/dt that reads it", {
+    .ev <- as.data.frame(et(amt = 100) |> et(c(1, 6, 13)))
+    .ev$wt <- 70 + .ev$time
+    .m <- rxode2("cl <- exp(tcl)\nw <- lag0(wt)\nd/dt(cen) <- -cl*(1 + w/700)/5*cen")
+    .x <- .rxAdjointExpand(.m, "tcl")
+    .s <- function(m) rxSolve(m, c(tcl = 0), .ev, method = "liblsoda", atol = 1e-12, rtol = 1e-12)$cen
+    # (liblsoda takes up a changed lagged value within a step of its record)
+    expect_equal(.s(rxode2(.x$text)), .s(.m), tolerance = 1e-6)
   })
 })

@@ -330,7 +330,8 @@ static inline void scCgWriteTabs(void) {
 // Each leaf parameter's kind for this solve (rx->subjConstParKind): a
 // step-interpolated time-varying covariate (locf, nocb, midpoint) is a key
 // compared per call; one that changes at every call (smooth covariate,
-// residual variable) makes the units that read it per-call ones.  With
+// residual variable, a caller's private parameter past those of the solve)
+// makes the units that read it per-call ones.  With
 // rxode2.subjConstCovKey = FALSE a step covariate counts as per call too.
 static inline void scCgWriteMarks(void) {
   scCgWriteTabs();
@@ -339,7 +340,7 @@ static inline void scCgWriteMarks(void) {
           "  const int *_pk = _solveData->subjConstParKind;\n"
           "  for (int _j = 0; _j < %d; ++_j) {\n"
           "    if (_ch == NULL) {\n"
-          "      int _kind = (_pk == NULL) ? 2 : _pk[_rxScKPar[_j]];\n%s"
+           "      int _kind = (_pk == NULL || _rxScKPar[_j] >= _solveData->npars) ? 2 : _pk[_rxScKPar[_j]];\n%s"
           "      _sc[%d + _j] = (_kind == 1) ? 1.0 : (_kind == 2) ? -1.0 : 0.0;\n"
           "      if (_kind == 1) _sc[%d + _nKey++] = (double)_j;\n    }\n"
           "    // the key values: all of them on a full fill, the changed ones otherwise\n"
