@@ -519,18 +519,24 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
 #'
 #' @param txt expression text, in rxode2 syntax
 #' @param var symbol to differentiate with respect to
+#' @param numDer the caller's `unknownDerivatives=`: its "error" must reach a higher-order derivative too
+#' @param parent the caller's `parent=`, where the expression finds user functions
 #' @return derivative text in rxode2 syntax, or NULL when it cannot be taken
 #' @noRd
 #' @author Matthew L. Fidler
-.rxEtaDistD <- function(txt, var) {
+.rxEtaDistD <- function(txt, var, numDer = "forward", parent = parent.frame()) {
+  # (NULL: a translation that did not start in rxFromSE())
+  if (is.null(parent)) {
+    parent <- parent.frame()
+  }
   if (!requireNamespace("symengine", quietly = TRUE)) {
     return(NULL)
   }
-  .se <- try(rxToSE(txt), silent = TRUE)
+  .se <- try(rxToSE(txt, parent = parent), silent = TRUE)
   if (inherits(.se, "try-error")) {
     return(NULL)
   }
-  .sv <- try(rxToSE(var), silent = TRUE)
+  .sv <- try(rxToSE(var, parent = parent), silent = TRUE)
   if (inherits(.sv, "try-error")) {
     return(NULL)
   }
@@ -546,7 +552,7 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
   if (inherits(.dd, "try-error")) {
     return(NULL)
   }
-  .out <- try(rxFromSE(.dd), silent = TRUE)
+  .out <- try(rxFromSE(.dd, unknownDerivatives = numDer, parent = parent), silent = TRUE)
   if (inherits(.out, "try-error")) {
     return(NULL)
   }
@@ -618,7 +624,7 @@ assertRxUiNoEtaDist <- function(ui, extra = "") {
 #' `L <- t(chol(R))` has unit-norm rows when `diag(R) == 1`, so each row
 #' can be written with one unconstrained parameter per off diagonal:
 #'
-#'   L[i, j] = tanh(y[i, j]) * s[i, j - 1],  s[i, j] = s[i, j-1]*sqrt(1 - tanh(y[i,j])^2)
+#'   \code{L[i, j] = tanh(y[i, j]) * s[i, j - 1],  s[i, j] = s[i, j-1]*sqrt(1 - tanh(y[i,j])^2)}
 #'
 #' with `s[i, 0] = 1` and `L[i, i] = s[i, i - 1]`.  The row norm is one by
 #' construction, so `R = L L'` is always an exact correlation matrix no

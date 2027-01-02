@@ -625,7 +625,7 @@ struct rxAdjRecList {
   }
   // a modeled duration of 0: the solve gives it as a bolus
   bool asBolus(const rxAdjHit &h, int whI) const {
-    return whI == EVIDF_MODEL_DUR_ON && h.ss.rateOn == 0.0;
+    return whI == EVIDF_MODEL_DUR_ON && h.ss.rateOn == 0.0 && !(h.ss.dur > 0.0);   // (with one: f() = 0)
   }
   // entry i starts an infusion of this kind into c
   bool start(int i, const rxAdjHit &h, int c, int kind, int whI) {
@@ -636,7 +636,9 @@ struct rxAdjRecList {
     else {
       const int e = getInfusionStopDoseNumber(ind, rx, op, raw, c, whI);
       if (e >= 0) stop = ind->idose[e];
-      if (kind == rxTanModDur && stop >= 0 && getDose(ind, stop) == 0.0) return jump(i, raw, c, 0);   // (no duration)
+      // (no duration; a stop of -0 is a window of rate 0, f() = 0: _esZeroWin())
+      if (kind == rxTanModDur && stop >= 0 && getDose(ind, stop) == 0.0 && !_esZeroWin(getDose(ind, stop)))
+        return jump(i, raw, c, 0);
     }
     if (isCopy(on) || (stop >= 0 && isCopy(stop))) return false;
     R[i].c = c; R[i].sw = 1; R[i].win = (int)W.size(); R[i].lag = true;

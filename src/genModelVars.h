@@ -46,6 +46,46 @@ static inline int calcRecLag(void) {
   return 0;
 }
 
+static inline void paramSubThetaEtaToBufw(char *buf) {
+  int foundIt=0;
+  for (int j = 1; j <= tb.maxtheta;j++){
+    sPrint(&_bufw,"_THETA_%d_",j);
+    if (!strcmp(buf, _bufw.s)){
+      sPrint(&_bufw,"THETA[%d]",j);
+      foundIt=1;
+      break;
+    }
+  }
+  if (!foundIt){
+    for (int j = 1; j <= tb.maxeta;j++){
+      sPrint(&_bufw,"_ETA_%d_",j);
+      if (!strcmp(buf, _bufw.s)){
+        sPrint(&_bufw,"ETA[%d]",j);
+        foundIt=1;
+        break;
+      }
+    }
+  }
+  if (!foundIt){
+    sPrint(&_bufw, "%s", buf);
+  }
+  if (!strcmp("CMT", _bufw.s)) {
+    tb.hasCmt = 1;
+  }
+}
+
+// rxSolveVars() under the names of the parameters, which the solve matches
+static inline SEXP solveVarsAsParams(void) {
+  rxProtectGuard;
+  SEXP vars = rxP(rxSolveVars());
+  for (int i = 0; i < Rf_length(vars); ++i) {
+    paramSubThetaEtaToBufw((char*)CHAR(STRING_ELT(vars, i)));
+    SET_STRING_ELT(vars, i, Rf_mkChar(_bufw.s));
+  }
+  rxUPAll();
+  return vars;
+}
+
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
   SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,28));
@@ -125,6 +165,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 26, Rf_mkChar("clockDep"));
   SET_STRING_ELT(sLinCmtN, 27, Rf_mkChar("histRec"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
+  Rf_setAttrib(sLinCmt, Rf_install("solveVars"), rxP(solveVarsAsParams()));
   rxUPAll();
   return(sLinCmt);
 }
@@ -742,34 +783,6 @@ static inline int setLhsAndDualLhsParam(int islhs, SEXP lhs, SEXP params, int *i
     return 1;
   }
   return 0;
-}
-
-static inline void paramSubThetaEtaToBufw(char *buf) {
-  int foundIt=0;
-  for (int j = 1; j <= tb.maxtheta;j++){
-    sPrint(&_bufw,"_THETA_%d_",j);
-    if (!strcmp(buf, _bufw.s)){
-      sPrint(&_bufw,"THETA[%d]",j);
-      foundIt=1;
-      break;
-    }
-  }
-  if (!foundIt){
-    for (int j = 1; j <= tb.maxeta;j++){
-      sPrint(&_bufw,"_ETA_%d_",j);
-      if (!strcmp(buf, _bufw.s)){
-        sPrint(&_bufw,"ETA[%d]",j);
-        foundIt=1;
-        break;
-      }
-    }
-  }
-  if (!foundIt){
-    sPrint(&_bufw, "%s", buf);
-  }
-  if (!strcmp("CMT", _bufw.s)) {
-    tb.hasCmt = 1;
-  }
 }
 
 static inline void assertLhsAndDualLhsDiffNotLegal(int islhs, int i, char *buf) {
