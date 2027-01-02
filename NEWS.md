@@ -1,5 +1,51 @@
 # rxode2 (development version)
 
+## Bug fixes
+
+- `liblsodaadj`: with the adjoints of the Hessian rows formed as combinations of the log-determinant's
+  (`rxode2AdjXComb()`, as `nlmixr2est` asks for in the gradient of `est = "laplace"`), the parameter sums of a
+  steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
+  adjoints within the dosing interval.  `nlmixr2est` noticed the difference and used the forward gradient.
+
+- `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
+  or `f()` forcing beyond the infusion's stop in the backward pass, which now
+  ends a piece and restarts at each start and stop.  The sensitivities were less
+  accurate than the tolerances asked for, by how much depending on the
+  solver's steps (#3274).
+
+- The shared-expression writer of the sensitivity equations keeps
+  `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote
+  the naive `log(1.0 + exp(x))`, which is 0 for a very negative `x` and `Inf`
+  for a large one.
+
+- `dop853`, `lsoda`, `bdf`, `lsode`, the steady-state search and the `dop853s`, `ros4s`, `radauiia5s` methods
+  now use the loosened tolerance of a subject (`tolFactor`).  They read the tolerance of the solve, so solving a
+  failed subject again with a looser one (as `nlmixr2est` does) gave exactly the same solve.  Solves without a
+  loosened subject are unchanged.
+- `ss = 2` no longer counts the amount of a compartment turned off by
+  `evid = 2` twice (#3108).
+
+- `liblsoda` (the default), `lsoda`, `bdf`, `liblsodaadj` and `dense = TRUE` no
+  longer step over a covariate that changes between records. A short change (an
+  infusion rate given as a covariate, a dialysis flag, a weight followed closely
+  by another record) was missed or taken from the next record. These solvers now
+  stop where a covariate changes course, and restart after a jump, as at a dose
+  (`liblsoda` then starts with 0.03 of its last step, so that the errors of many
+  restarts do not add up).
+  Solutions of models with such covariates change within the tolerances or, where
+  a change was missed, by the size of that error. With a `"linear"` covariate
+  that changes at every record a `liblsoda` solve takes about 35% more instructions.
+  Only covariates that `d/dt()`, `rate()`, `dur()`, `f()` or `past()` read,
+  directly or through other variables and `if` blocks, stop the solver; one used
+  only in the output does not.  A covariate resampled from another subject also
+  stops the lsoda family at that subject's data times.
+  With `dense = TRUE`, a subject with such a change is solved record to record.
+  Where a ramp (`"linear"`, spline) starts, these solvers also stop in the middle
+  of its first interval.  A change at the last data time is found too, as the
+  solve goes past it to a lagged dose.
+- With `delay()`, the default solver and `dop853`, `dop5`, `bs` and `ros4` now keep
+  the history up to an `evid = 3` reset (#3262).
+
 ## Deprecations
 
 - The whole steady-state cycle now reads the covariates of the dose's own
@@ -20,6 +66,34 @@
   nlmixr2est still calls these, so they are removed after the next nlmixr2est release.  `rxInv()` stays.
 
 ## Internal
+
+- `rxSolve()` no longer hashes a whole character `cmt` column when one of its
+  first 2048 records names a compartment.
+
+- `rxMemoryEstimate()` summarizes a data set's observations and doses from its
+  id and `evid` columns rather than copying every column into a data.table.
+
+- `convertId_()` finds a repeated integer id with a hash rather than a
+  red-black tree, so finding a data set's distinct ids costs one hash lookup
+  per record.  The levels still follow the order the ids appear in.  The other
+  column types are unchanged, a double's NA included.
+
+- `etTrans()` no longer zero-fills its event columns (`ID`, `TIME`, `EVID`,
+  `AMT`, `II`, `DV`, `CMT`, `CENS` and `LIMIT`) before its fill loop writes
+  every row of each of them.
+- `rxSolve()` decides whether a character `cmt` column holds compartment
+  numbers from the distinct names rather than every record.  A model with
+  named compartments ran `as.integer()` over the whole column, discarded the
+  result and left the column alone, at least twice per solve.
+
+- The adjoints of `dop853` and `ros4` (`dop853s`, `ros4s`) are faster.
+  `rxode2AdjKeepCtl()` also keeps the steps of a plain `dop853` or `ros4` solve,
+  and the adjoint at the same point reverses those instead of solving again; all
+  kept steps together take at most 1 GB. `ros4s` sweeps all seed sets in one pass
+  on the declared blocks, also when some tangents are left out. A steady-state
+  period is reversed once per state, not once per period and seed set. Where a
+  model has eta tangents, the sensitivity in the error test of `dop853s` is that
+  of the plain states.
 
 - `etTrans()` reads a character `cmt` column once per compartment rather than
   once per record.  Each record built a `std::string` of its compartment name
@@ -76,6 +150,8 @@
   updating the omega estimates does not change the prior.  The density used to
   refuse it and the simulation ignored it; `invWishart(nu)` still uses the
   block's own values (#2847).
+- New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
+  observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.
 - `.rxModelDoseLines()`, `.rxModelDoseRecords()`, `.rxModelDoseData()`, `.rxModelDoseSplit()` and
   `.rxModelDoseHas()` are exported for packages that generate models from `rxS()`: they put back the doses a model
   gives itself (`bolus()`, `evid_()`, `reset()`, ...), which the symengine load drops, and list them as event records.
@@ -152,6 +228,16 @@
   shrinks from 2328 to 472 bytes, so a solve of many subjects touches far less per-context memory;
   a one-core solve of 20,000 one-compartment subjects and a warfarin `focei` fit are slightly
   faster.  Every coefficient is bitwise identical to the computed ones, and so is every solve.
+
+- `.rxAdjointExpand(contract = )` and `.rxAdjointSeeded(pairs = list(contract = ))`: `liblsodaadj` forms the pair rows
+  of a contracted second-order set (the trace term of an exact Laplace outer Hessian) from the products that the pair
+  rows of the first-order sets form anyway.  The solve then needs no tangents of the contracted state, and the
+  companion has its fourth derivatives over the model states and parameters only.
+  Every dosing record has its terms, also one whose `f()`, `alag()`, `rate()` or `dur()` reads the contracted
+  directions, in a steady state too.
+
+- The jumps of the event sensitivities find a symmetric second-order block that other states separate from the
+  first-order one.
 
 - `method = "liblsodaadj"`: tangent states `rx_as_<state>_<eta>` of a seeded adjoint's model are now moved at the dosing
   records by the event sensitivities (`eventSens = "jump"`), as `rx__sens_` states are, and the backward sweep transposes
@@ -340,6 +426,11 @@
 - Pointer-table slots 147-148, `rxLhsStoreSet()` and `rxLhsStoreGet()`, keep the lhs row that each record's
   `calc_lhs()` computes during the solve, so a package reading a solve's outputs (nlmixr2est's SAEM) need not
   evaluate the model again (#1713).
+- The lhs store also keeps the rows of a peer model's solve, with each record's `rx_yj_`, `rx_lambda_`,
+  `rx_hi_` and `rx_low_` after them, only when asked with `rxLhsStoreSet(rx, 2)` (which returns minus the
+  row width to say so).
+- `rxLhsStoreGet()` gives no rows for a subject whose `tteTime()`/`tteCount()` was read at one of its event
+  times while solving: there the solve counts the event and the output does not.
 
 - `method = "liblsoda"` solves a model with forward sensitivities (`calcSens`, `calcSens2`, or the tangent
   states of the adjoint sweep) with the same iteration matrix as before, but by its block lower-triangular
@@ -1037,6 +1128,12 @@
 
 ### Plotting
 
+- A derivative of order 3 of a function without a derivative rule (`rxD()`) is refused with the function's
+  name.  It was a difference of differences of differences with the step of a first derivative, which is rounding
+  noise (100% wrong); first and second derivatives are unchanged.
+- The adjoint expansion of a model with `w <- lag0(wt)` (or `lag()`, `diff0()`) read by `d/dt()` no longer
+  stops with "parameters required: w".
+
 - `geom_cens()` now transforms `limit` with the `y` axis; on a log axis the band
   was drawn over the wrong interval (#3188).
 
@@ -1064,6 +1161,10 @@
   given; the wipe now stops at what the subject was allocated.  The solve
   reports the failure as it always did.
 
+- A model whose text is exactly as long as the longest file path (1024 bytes on macOS,
+  4096 on linux) is no longer taken for a file name, which stopped with `empty buf for
+  FILE_to_parse` or `cannot open the connection` (#3161).
+
 - A table `etTrans()` translated for a model can be solved with an implicit method (`ros4`, `radauiia5`, ...):
   the model with the Jacobian uses it as it is.  It was translated again, which lost the covariates that are
   constant in each subject ("parameter(s) are required for solving"), or, when the parameters also held one,
@@ -1081,6 +1182,9 @@
   expanding `addl` no longer read the whole table once per subject.  With 2500 subjects one column assignment
   allocated about 10 GB of temporary memory, and in a long R session could end in
   "Cannot allocate memory" at the next process start.
+- `rxSolveFree()` clears the per-subject solver counters, which pointed into the memory it frees.  Code that
+  read them before the next solve read freed memory.
+
 - A user function with more than one statement, defined inside a model function, is no longer written as `NULL` in `ui$fun`.
   The function was lost when the model was printed, and fitting it with nlmixr2 failed with "function '...' or its
   derivatives are not supported in rxode2".
@@ -1235,6 +1339,7 @@
   that the record adds had no covariate values, so `cmt(0)` took those of the record before it (`locf`) (#1587).
 
 - A steady-state bolus (`ss = 1` or `ss = 2`) into a compartment with a `state(0) <- expression` initial condition no longer loses its first dose, which left a fixed dose count (`minSS == maxSS`) one dose short, also with `ssReset = TRUE` and in a `linCmt()` compartment; the sensitivity to `alag()` of a dose that moves (`ssAtDoseTime = FALSE`) now starts from the initial condition, which does not move, also for the dose given again after `ssReset = TRUE` (#2898).
+- Simulation of one endpoint with `ar()` keeps the residual standard deviation after a dose or `evid = 2` record; it was up to 1.41 times too large after a dose (#3087), and a first observation at a very negative time no longer gives `NaN`.
 - With `addlKeepsCov = TRUE` (or `nonmem = TRUE`) the stop record of an `addl` repeat's infusion has no covariate
   value, like the stop of the dose it repeats.  Before, the dose's covariates held from that stop on, so the solution
   differed from the same doses written out as rows, and the sensitivities to `f()` of a data rate were wrong (#3062).
@@ -1264,6 +1369,61 @@
 
 - Event sensitivities (`eventSens = "jump"`) of a modeled `dur()` where `f()` is exactly 0: the infusion was taken for a dose of duration 0, a bolus, so the derivative with respect to `f()` was that of a bolus and the second- and third-order ones were 0, steady state or not.  The solved states do not change (#2912).
 - A steady-state infusion with a data `dur` equal to `ii` and `f()` exactly 0 no longer fails to solve, or stops short of the steady state, when the dosed compartment is empty (#2967).
+- Event sensitivities of an `alag()` that reads a state have their jump (the columns were 0), with
+  `addlKeepsCov = TRUE` include the covariate step that moves with a lagged dose (an adjoint method and a
+  linear, spline or pchip covariate that changes there now stop with a message, and so do third-order
+  sensitivities), and a `rate()`, `dur()` or `f()` reading `tlast0()` beside a modeled `alag()` carries the
+  earlier doses' lag.  An `f()` reading `tafd()` beside an `alag()` that reads the dose history now stops with
+  a message (its derivative missed the lag).
+  Second-order sensitivities to an `alag()` read a covariate that steps at the dose as the equations do.
+  An adjoint method stops for an `f()` reading `tlast0()` / `tfirst0()` beside an estimated `alag()` (it
+  returned `NaN`).
+- Sensitivities to a modeled `alag()` with equations that read the dose clock (`tad()`, `tlast()`,
+  `tafd()`): the jump at the moved dose now reads them just after the dose (`tad() > 0` was taken as false
+  there) and an older dose from the left.  Event sensitivities (first order with a condition on the clock;
+  second order also for a continuous use such as `exp(-tad())`) and `liblsodaadj` were wrong without a
+  message (#3224).
+
+- The forward sensitivities now jump at a condition that switches a fixed time after a dose (`tad() > 1`,
+  `t > tlast(depot) + exp(tp)`, `tafd() > 2`) when a modeled `alag()` moves the dose or the threshold has a
+  parameter.  Before, the jump was missing and the sensitivities were wrong without a message.  First and
+  second order, for every dose of a regimen, steady state included; a third order, a threshold that reads a
+  state and `matExp()` models warn (#3251).  In the cycles of a steady state a switch at an estimated time
+  (`t > exp(tp)`, `mtime()`) has its jump too.
+
+- The adjoint methods decline every switch at a time that moves with a sensitivity parameter, with a message:
+  also `if (t > lag + 1)` and an `mtime()` that takes the parameter through a variable assigned with `~`,
+  whose sensitivities were wrong without one.
+
+- Event sensitivities: an `f()`, `alag()`, `rate()` or `dur()` expression is now translated to C by the model
+  parser.  Before, `abs()` was C's integer `abs()` and `gamma()` / `factorial()` were C's log-gamma, which gave
+  silently wrong sensitivities; `%%`, `dnorm()` and `is.na()` did not compile.  R user functions there, and a
+  derivative that still has to read another record, are refused with a message.
+
+- The derivative of `x %% y` to `y` is `-trunc(x/y)`; it was 0, so sensitivities of a model with an estimated
+  divisor were wrong.  As for `floor()`, this is the derivative between the jumps of `%%`: a jump that moves
+  with a parameter (`t %% p`) adds no term to the sensitivities.
+
+- Sensitivities: `first()`, `last()`, `lag()`, `lead()` and `diff()` of a parameter have their derivative
+  (1, and 0 for `diff()`); it was 0, or the model did not build.  A variable that `lag()` keeps as a symbol
+  is followed to its definition before an `f()`, `alag()`, `rate()`, `dur()` or `mtime()` expression is
+  differentiated; where that has no derivative it is an error.
+- `rxS()` loads `lag()`, `lead()`, `first()`, `last()` and `diff()` of a variable with a dotted name (`lag(z.a)`);
+  it was a parse error.
+- Sensitivities: comparisons in an event expression (also inside `max()`) have their locally constant
+  derivative, constants are folded with the model's `round()` and `%%`, the incomplete gamma derivatives
+  are right in the upper tail and for large shapes, and the GPU keeps a small shape positive.
+- `rxFromSE()` keeps the operands of `%%` together (`rxMod(x+1,3)` was written as `x+1%%3`).
+
+- `rxS()` no longer swaps the two arguments of `lowergamma()` and `uppergamma()`, so their sensitivities are
+  those of the model.  Their derivatives are analytic (`gammapDera()` in the shape, which now also
+  works for shapes of `1e-4` and below), not a finite difference of fixed width.
+
+- `rxFromSE()` parenthesizes a second or higher derivative that is a sum (`lowergamma()` in its shape), and the
+  derivative of `etaSinhAsinh()` to its `eps`; in a product only the first term was multiplied.
+
+- `mtime()` sensitivities read `tlast()`, `dose()`, `podo()` and `tfirst()` of a compartment (they did not
+  compile).
 - A dot in a parameter or variable name (`eta.cl`) no longer stops with a symengine parse error in the adjoint companions
   (`.rxAdjointExpand()` with `hvp` or `outputs`), the sensitivities of a model with `delay()`, and
   `rxSumProdModel(expand = TRUE)`; a model with `lag()` of such a variable builds with sensitivities as it does without
@@ -1316,6 +1476,22 @@
 
 - A variable that is declared twice with `mtime()` is one model time.  The second one was never set, and a solve could
   stop, in some sessions only, with "could not solve the system".
+
+- `rxFromSE(unknownDerivatives = "central")` returned the negative of the derivative.
+- Second and higher derivatives of the `llik*()` functions are exact.  The derivative of `llikExpDrate()`,
+  `llikPoisDlambda()` and the other first derivatives was a finite difference with a fixed step of 6e-6, which is
+  wrong when the parameter is small: a hand-written `ll(y) ~ llikExp(DV, rate)` with a small rate got a wrong
+  inner Hessian in nlmixr2est with `fast = TRUE`, without a message.  They now follow from one table of log
+  densities.
+- The `size` of `llikNbinom()` and `llikNbinomMu()`, which may be non-integer, has its exact derivative instead of
+  0, and so does the observation of the continuous densities (before: a finite difference).  The derivatives of a
+  count density truncate the count, as its value does.
+- `rxFromSE()` converts `tetragamma()` and `pentagamma()`.  A third derivative through `lgamma()` inside a registered
+  derivative stopped with "'tetragamma' not supported", so nlmixr2est fell back to finite differences.
+- `rxFromSE(unknownDerivatives = "error")` holds for second and higher derivatives too; they used to turn into a
+  finite difference.
+- `rxFromSE()` finds the caller's user functions after and inside a higher-order derivative; a function
+  named like an attached one (for example `mad()`) stopped with a wrong number of arguments.
 - With `rxControl(nonmem = TRUE)`, `rxOptExpr()` could change the solution of a model that reads `time` in a
   `d/dt()` line: the expression it moved into a temporary was read with the record time.  A temporary now gives
   each line that reads it that line's own time (#3132).
@@ -1357,6 +1533,14 @@
 - `linCmt()` models without ODEs: a steady-state (`ss=1`) replace or multiply
   record is now iterated to its steady state as in an ODE model, instead of
   using the closed form of an added dose, which gave wrong amounts.
+
+- A model function with only a `model({})` block no longer picks up the `ini({})` of an earlier model function whose `model({})` never ran (for example because it errored first), which failed with "in the ini block but not in the model block" (#2703).
+- Fitting a model with nlmixr2 no longer stops with "function '...' or its derivatives are not supported in rxode2"
+  when the model uses an R function that cannot be converted to C and is defined inside another function.  `rxToSE()`
+  and `rxFromSE()` now look up the model's own functions first, as the parser does (#3163).
+
+- A model rebuilt from `ui$fun` (as nlmixr2 does before fitting) keeps the variables its own R functions read from outside
+  the model function.  Solving or fitting it failed with "object '...' not found" (#3163).
 
 - A state named `E` (symengine's Euler constant) used in `tlast()`, `tfirst()`, `tad()`, `tafd()`, `dose()`, `podo()`, `delay()`, `transit()` and their `0` forms no longer turns into `M_E` in a model with sensitivities (`calcSens`), which made the sensitivity model fail to parse.
 - `rxPrune()` of an `alag()`, `f()`, `rate()` or `dur()` set inside `if`/`else` no longer reads the modifier on the right-hand side (a syntax error that also dropped the first branch); a hidden helper variable carries its value, so the branch not taken keeps the previous assignment or the default (`f()` 1, the others 0).
@@ -1875,9 +2059,8 @@
   It used to get a smoothed (`tanh`) step derivative.  A switch that does not
   move with a sensitivity parameter keeps its comparison.  Other comparisons
   that read time and move with a sensitivity parameter (`t - tb >= 0`,
-  `tad() >= tlag`) or a state-dependent switch time keep the smoothed step
-  derivative, with one warning naming them (the sensitivity there is
-  approximate).  Models without sensitivities are unchanged.
+  `tad() >= tlag`) or a state-dependent switch time leave out the jump, with
+  one warning naming them (the sensitivity there is approximate).  Models without sensitivities are unchanged.
 
 - Two switches at the same moving time are no longer counted twice.  The same
   time written two ways (`t >= exp(ltsw)` and `t >= sqrt(exp(2 * ltsw))`, or an
@@ -2226,6 +2409,14 @@
 
 ### Symbolic translation
 
+- The derivative of a comparison or logical function (`<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`, `||`, `!`) is now 0,
+  except for an estimated threshold: data compared with an expression of population parameters alone (`x <= p`,
+  `x <= exp(p)`), also inside `&&`, `||`, `!` or `ifelse()`.  That keeps the derivative of a smoothed (`tanh`) step,
+  so a gradient-based fit can move the threshold.  Before, every comparison of a plain variable was smoothed and every
+  comparison of an expression was not.  The derivatives of `max()` and `min()` are now exact near the switch.  Terms
+  that are 0 are dropped before the symengine text is translated, which makes higher-order derivatives of a guarded
+  expression faster to translate.
+
 - `rxFromSE()` keeps an operator expression grouped where a `Subs()` places it
   as an operand: the mixed second derivative of `linCmt()` with
   `v <- tv*exp(eta.v)` came back as `B/exp(eta.v)*tv` instead of
@@ -2340,12 +2531,12 @@
 - A model whose `f()`, `rate()` or `dur()` reads `dosenum()` now compiles with
   the default (jump) event sensitivities; the event-sensitivity code called
   `dosenum()` as an undeclared C function (#2522).
-- `cvodesadj` and `liblsodaadj` weight an infusion window by the `F*amt` the
-  forward solve read: after the dose is counted, at the dose's record.  An `f()`
-  that reads `dosenum()`, `tlast()`, `podo()`, `newind` or a covariate changing
-  at a record tied with the dose gave a wrong gradient for a modeled
-  `rate()`/`dur()` infusion, and for the `f()` parameter of a fixed-rate one
-  (#2505).
+- The adjoints (`cvodesadj`, `liblsodaadj` and the `rk4s` family) weight an
+  infusion window by the `F*amt` the forward solve read: after the dose is
+  counted, at the dose's record.  An `f()` that reads `dosenum()`, `tlast()`,
+  `podo()`, `newind` or a covariate changing at a record tied with the dose
+  gave a wrong gradient for a modeled `rate()`/`dur()` infusion, and for the
+  `f()` parameter of a fixed-rate one (#2505).
 - The adjoint's tangent copy of an infusion (an eta in `f()`, `rate()` or `dur()`) read the copy's `f()` at the window's
   stop for the bolus it gets there, while the infusion reads `f()` at its dose.  With an `f()` that reads `t` or a
   time-varying covariate the tangent states differed from rxode2's own sensitivities; the stop now reads `f()` at the
@@ -2423,6 +2614,9 @@
   modeled lag moves that dose time in its first- and second-order lag
   sensitivities.  Third-order sensitivities (`calcSens3`) of such an `alag()`
   now stop with an error instead of leaving that term out (#2537).
+- `liblsodaadj` now also reads the stop terms of a tangent copy (an eta in `f()`
+  of an infusion) at the window's dose, so a modeled `rate()` that depends on time
+  no longer gives a wrong gradient there (#2510).
 - With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
   a linearly interpolated covariate now carries the covariate's time slope, as
   the one-sided (right) derivative at that kink, for a bolus, an infusion with a
