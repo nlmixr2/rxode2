@@ -1069,7 +1069,7 @@ rxTest({
 
     f <- f()
     expect_equal(
-      tail(names(rxModelVars(f)), 9),
+      tail(names(rxModelVars(f)), 10),
       c(
         "lhsOrd",
         "splitBolus",
