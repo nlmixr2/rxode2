@@ -7660,6 +7660,12 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
         // another length cannot happen (a short one is wrapped back to nr
         // before this point), but fill exactly the matrix's rows either way:
         // never write past them, and never leave one unwritten.
+        // as<>() of a character column aborts R in a build without NDEBUG, as
+        // devtools::load_all() makes, instead of throwing this
+        if (TYPEOF(curCol) == STRSXP || !Rf_isVectorAtomic(curCol)) {
+          throw Rcpp::not_compatible("Not compatible with requested type: [type=%s; target=%s].",
+                                     Rf_type2char(TYPEOF(curCol)), Rf_type2char(REALSXP));
+        }
         NumericVector curNum = as<NumericVector>(curCol);
         R_xlen_t nCopy = (curNum.size() < nrM) ? (R_xlen_t)curNum.size() : nrM;
         std::copy_n(curNum.begin(), nCopy, outCol);
