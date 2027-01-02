@@ -43,4 +43,18 @@ rxTest({
     )
     expect_identical(.etFixCmtForSolve(data.frame(time = 1:3)), data.frame(time = 1:3))
   })
+  test_that(".etFixCmtForSolve reads past the prefix of a long cmt column", {
+    .df <- function(cmt) data.frame(time = seq_along(cmt), cmt = cmt)
+    .num <- rep(c("1", "2"), 2000)
+    # a name only after the prefix still leaves the column alone
+    .late <- .df(c(.num, "depot"))
+    expect_identical(.etFixCmtForSolve(.late), .late)
+    .early <- .df(c("depot", .num))
+    expect_identical(.etFixCmtForSolve(.early), .early)
+    expect_identical(.etFixCmtForSolve(.df(.num))$cmt, rep(c(1L, 2L), 2000))
+    # sentinels and NA filling the prefix do not rule the conversion out
+    expect_identical(.etFixCmtForSolve(.df(c(rep("(obs)", 3000), "2")))$cmt, c(rep(1L, 3000), 2L))
+    expect_identical(.etFixCmtForSolve(.df(c(rep("(default)", 3000), "2")))$cmt, c(rep(1L, 3000), 2L))
+    expect_identical(.etFixCmtForSolve(.df(c(rep(NA, 3000), "2")))$cmt, c(rep(NA, 3000), 2L))
+  })
 })
