@@ -83,10 +83,10 @@ rxTest({
     expect_match(rxNorm(.m), "rx_tsw_1_~exp(ltsw)", fixed = TRUE)
   })
 
-  test_that("a switch time with no exact jump keeps the smoothed step and warns", {
+  test_that("a switch time with no exact jump warns that the jump is left out", {
     expect_warning(
       .m <- rxode2(.tswModel("kx <- 0.3 * (t - exp(ltsw) >= 0)"), calcSens = .ps),
-      "'t - exp(ltsw) >= 0'; its sensitivity uses the smoothed step and is approximate",
+      "'t - exp(ltsw) >= 0'; its sensitivity leaves out the jump there and is approximate",
       fixed = TRUE
     )
     expect_equal(rxModelVars(.m)$nMtime, 0L)
@@ -106,10 +106,10 @@ rxTest({
     )
     expect_length(.w, 1L)
     expect_match(.w, "'t >= exp(ltsw) * 0.01 * center', 'sin(t - exp(ltsw)) > 0'", fixed = TRUE)
-    # third order has no exact jump: the smoothed step, one warning naming the switch
+    # third order has no exact jump: it is left out, with one warning naming the switch
     expect_warning(
       .m3 <- rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw))"), calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
-      "'t >= exp(ltsw)'; its sensitivity uses the smoothed step and is approximate",
+      "'t >= exp(ltsw)'; its sensitivity leaves out the jump there and is approximate",
       fixed = TRUE
     )
     expect_equal(rxModelVars(.m3)$nMtime, 0L)

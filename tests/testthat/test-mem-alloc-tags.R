@@ -118,6 +118,7 @@
       names(.cross),
       names(rxMemoryTteComponents_(1L, 1L, 1)),
       names(rxMemoryLhsStoreComponents_(1L, 1L, 1)),
+      names(rxMemoryLagStateComponents_(1, 1, 1L)),
       "fixed"
     ),
     c("sizeofInd", "rxLlikSaveSize")

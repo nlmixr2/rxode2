@@ -76,7 +76,12 @@ NULL
   .pre <- list()
   for (.i in seq_along(x)[-1]) {
     # a compartment name is no value; the same name as an amount is one (`bolus(a, a)`)
-    .isCmt <- identical(.i, .cmt) && is.name(x[[.i]]) && !(as.character(x[[.i]]) %in% assigned)
+    # (`-a` turns the compartment off)
+    .c <- x[[.i]]
+    if (is.call(.c) && length(.c) == 2L && identical(.c[[1]], quote(`-`))) {
+      .c <- .c[[2]]
+    }
+    .isCmt <- identical(.i, .cmt) && is.name(.c) && !(as.character(.c) %in% assigned)
     if (.isCmt || !any(all.vars(x[[.i]]) %in% c(assigned, env$state))) {
       next
     }
