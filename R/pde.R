@@ -96,7 +96,7 @@ rxPde <- function(model) {
     return(NULL)
   }
   .text <- model
-  if (!grepl("\n", model, fixed = TRUE) && file.exists(model)) {
+  if (.rxIsModelFile(model)) {
     .text <- paste(readLines(model, warn = FALSE), collapse = "\n")
   }
   if (!.rxPdeMaybe(.text)) {
