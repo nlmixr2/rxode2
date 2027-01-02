@@ -162,9 +162,14 @@
   running total is still taken in subject order, so the count does not depend on
   the thread count.
 
-- `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9002); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
+- `linCmt()` models are solved by the one-kernel rxode2lincmt (>= 0.1.1.9003); install both together.  Second-order `linCmtB()` reads (`which1 = -20/-21`) are served by an inline function from the record block rxode2lincmt publishes.  With an rxode2lincmt of another layout these reads are calls, as before.  `rxSolve(linCmtSensPhi=)` has no effect with it.  `linCmtDeltaMemo()` is removed and the counters `linCmtSeqStats()` reports are those of the kernel.
 
 ## New features
+
+- `rxS(linCmtLag = TRUE)` gives the first and second derivatives of a `linCmt()` solution with respect to the
+  parameters of a modeled `alag()`.  They hold for one lag per subject; a lag that changes within a subject is
+  an error.  A parameter that is also in `rate()` or `dur()` gets the lag's part only.  The default, `FALSE`,
+  leaves the lag out as before.
 
 - New `etTransEvid()` gives the `EVID` that `etTrans()` reads each record of a data set as, so which records are
   observations and which are doses can be asked instead of copied.  `etTrans()` decides with the same code.

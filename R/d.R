@@ -1335,35 +1335,82 @@ rm(.n)
     paste0("dSwish(", x, ")")
   }
 )
+# What a linCmtB() call reads, from its arguments: compartments, depot, which1,
+# which2 and the number of amounts
+.rxLinCmtBread <- function(args) {
+  .n <- as.numeric(args[4:7])
+  list(nc = .n[1], oral0 = .n[2], w1 = .n[3], w2 = .n[4], m = .n[1] + .n[2])
+}
+
+# (row, slot) of the raw amount-Jacobian entry which1 (>= ncmt + oral0): row
+# 0 is the depot (only its ka entry is carried), slot is the full-theta slot;
+# NULL past the carried layout.
+.rxLinCmtBjacRowSlot <- function(w1, nc, oral0) {
+  .n <- 2 * nc + oral0
+  .j <- w1 - nc - oral0
+  if (.j < nc * .n) {
+    c(oral0 + .j %/% .n, .j %% .n)
+  } else if (oral0 == 1 && .j == nc * .n) {
+    c(0, 2 * nc)
+  }
+}
+
+# Derivative of a linCmtB() read with respect to its last argument, the delay
+# L shared by every dose (the solve ignores it; cp(t; L) = H(t - L)): the
+# concentration (-1, -1) becomes the lag read (-3, -3), a concentration
+# gradient (-2, k) becomes -12, an amount row -3, a Jacobian entry
+# (row, slot) -13, and the lag read itself -14 (second order only).
+.rxLinCmtBlag <- function(...) {
+  .args <- unlist(list(...))
+  .rd <- .rxLinCmtBread(.args)
+  if (.rd$w1 == -1 && .rd$w2 == -1) {
+    .a <- c("-3", "-3")
+  } else if (.rd$w1 == -2 && .rd$w2 >= 0) {
+    .a <- c("-12", paste(.rd$w2))
+  } else if (.rd$w1 == -3 && (.rd$w2 == -3 || (.rd$w2 >= 0 && .rd$w2 < .rd$m))) {
+    .a <- c("-14", paste(.rd$w2))
+  } else if (.rd$w2 == -2 && .rd$w1 >= 0 && .rd$w1 < .rd$m) {
+    .a <- c("-3", paste(.rd$w1))
+  } else if (.rd$w2 == -2 && .rd$w1 >= .rd$m) {
+    .rs <- .rxLinCmtBjacRowSlot(.rd$w1, .rd$nc, .rd$oral0)
+    if (is.null(.rs)) {
+      return("0")
+    }
+    .a <- c("-13", paste(.rs[1] * 7 + .rs[2]))
+  } else {
+    stop("bad 'linCmtB' derivative (third order is not supported)", call. = FALSE)
+  }
+  .args[6:7] <- .a
+  paste0("linCmtB(", paste(.args, collapse = ","), ")")
+}
+
 # Second derivative of a linCmtB() first-order read with respect to the
 # full-theta slot t (p1 0, v1 1, p2 2, p3 3, p4 4, p5 5, ka 2*ncmt): a raw
 # amount-Jacobian entry (which1 >= m, which2 = -2) becomes the amount Hessian
 # read which1 = -20, which2 = row*49 + slot*7 + t; a concentration-gradient
 # read (which1 = -2) becomes the concentration Hessian read which1 = -21,
-# which2 = slot*7 + t (rxode2lincmt#17).  Third order is not available.
+# which2 = slot*7 + t (rxode2lincmt#17).  A lag read (which1 = -3) becomes the
+# mixed lag read -12 (concentration) or -13 (amount row).  Third order is not
+# available.
 .rxLinCmtBd2 <- function(args, t) {
-  .nc <- as.numeric(args[4])
-  .oral0 <- as.numeric(args[5])
-  .w1 <- as.numeric(args[6])
-  .w2 <- as.numeric(args[7])
-  .m <- .nc + .oral0
-  .n <- 2 * .nc + .oral0
-  if (.w1 == -2 && .w2 >= 0) {
+  .rd <- .rxLinCmtBread(args)
+  if (.rd$w1 == -2 && .rd$w2 >= 0) {
     args[6] <- "-21"
-    args[7] <- paste(.w2 * 7 + t)
-  } else if (.w2 == -2 && .w1 >= .m) {
-    .j <- .w1 - .m
-    if (.j < .nc * .n) {
-      .r <- .oral0 + .j %/% .n
-      .s <- .j %% .n
-    } else if (.oral0 == 1 && .j == .nc * .n) {
-      .r <- 0 # depot row: only its ka entry is carried
-      .s <- 2 * .nc
-    } else {
+    args[7] <- paste(.rd$w2 * 7 + t)
+  } else if (.rd$w2 == -2 && .rd$w1 >= .rd$m) {
+    .rs <- .rxLinCmtBjacRowSlot(.rd$w1, .rd$nc, .rd$oral0)
+    if (is.null(.rs)) {
       return("0") # past the carried layout: not a state of this model
     }
     args[6] <- "-20"
-    args[7] <- paste(.r * 49 + .s * 7 + t)
+    args[7] <- paste(.rs[1] * 49 + .rs[2] * 7 + t)
+  } else if (.rd$w1 == -3 && .rd$w2 == -3) {
+    # the lag read of the concentration, then by slot t
+    args[6] <- "-12"
+    args[7] <- paste(t)
+  } else if (.rd$w1 == -3 && .rd$w2 >= 0 && .rd$w2 < .rd$m) {
+    args[6] <- "-13"
+    args[7] <- paste(.rd$w2 * 7 + t)
   } else {
     stop("bad 'linCmtB' derivative (third order is not supported)", call. = FALSE)
   }
@@ -1586,9 +1633,10 @@ rm(.n)
       return(.rxLinCmtBd2(.args, 2 * .nc))
     }
     return(paste0("linCmtB(", paste(.args, collapse = ","), ")"))
-  }
+  },
   # linCmtB(rx__PTR__, t, linCmt, ncmt, oral0, which1, which2 ,trans,
-  #         p1, v1, p2, p3, p4, p5, ka)
+  #         p1, v1, p2, p3, p4, p5, ka, lag)
+  .rxLinCmtBlag # lag
 )
 
 

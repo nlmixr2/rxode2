@@ -11,6 +11,7 @@ rxS(
   envir = parent.frame(),
   pkTime = FALSE,
   timeSwitch = FALSE,
+  linCmtLag = FALSE,
   bindLagged = isTRUE(pkTime)
 )
 }
@@ -38,6 +39,17 @@ internal variable \verb{rx_tsw_<k>_} holding that expression, so a sensitivity
 model can declare it \code{mtime()} and add the exact jump at the switch (see
 \code{.rxTimeSwitchLines()}).  \code{"check"} only records such comparisons.  Only
 for callers that write those declarations into the model they build.}
+
+\item{linCmtLag}{When \code{TRUE}, the modeled delay of a \code{linCmt()} model is a
+trailing, solve-ignored argument of \code{linCmtB()}, so that its derivatives
+with respect to the parameters of the delay exist.  They hold for one
+delay per subject: a model that reads them is refused when the delay
+depends on time or, while solving, on a covariate that changes within a
+subject.  Only the lag is covered: a parameter that is also in \code{rate()} or
+\code{dur()} of a \code{linCmt()} dose gets the lag's part of its derivative.
+\code{TRUE} implies \code{promoteLinSens = TRUE}.
+\code{FALSE} (the default) leaves the delay out; it is right for a
+caller that adds the derivative of the delay itself.}
 
 \item{bindLagged}{When \code{TRUE}, a variable read by \code{lag()}, \code{lead()} or
 \code{diff()} is bound to its defining expression (so a derivative through it
