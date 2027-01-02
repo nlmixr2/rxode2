@@ -2,6 +2,10 @@
 
 ## Bug fixes
 
+- `method = "cvodesadj"` and `"abs"` now refuse a model with eta tangent states (`rx_as_*`) and an eta in
+  `alag()`, `f()`, `rate()` or `dur()`: they have no jump for those tangents and returned wrong gradients (an eta only in `rate()` / `dur()`: only for a
+  subject with a modeled infusion).
+
 - A model with a condition such as `ifelse(sin(2*pi*(t - exp(tlag))/24) > 0, ...)` is no longer refused with "the
   model's pruned sensitivities were built for other modeled ...", which stopped an `nlmixr2` fit of it: the
   comparison of its expressions failed where the condition overflows at one of the numbers it tries.
@@ -11,11 +15,39 @@
   steady-state dose (`ss = 1`, `ss = 2`, boluses and infusions) left out what the contracted state adds to these
   adjoints within the dosing interval.  `nlmixr2est` noticed the difference and used the forward gradient.
 
+- `method = "cvodesadj"` now gives the terms of a dose that `alag()` moves as
+  `liblsodaadj` does.  The columns of the parameters were wrong, without a
+  message, when `f()` read `t` or a covariate (the amount landed moves with the
+  lag), when `alag()` read a covariate (its derivative is now taken where the
+  solve read it), and for the `f()`, `rate()` and `dur()` of an infusion, which
+  are now differentiated at the time the solve read them.  A lagged dose that
+  lands where `f()` is not smooth in time is now declined.  An infusion reads
+  `f()` at its data time unless it has a fixed duration: where it lands is then
+  no reason to decline, and dose times that its `f()` reads there (`tafd()`,
+  ...) move with their lags.  An `f()` of 0 keeps its column for a data rate or
+  duration.  Doses that reach a `delay()` together keep their own `alag()`
+  derivative.  An infusion whose stop lands before its start (`alag()` read
+  with other covariates at the two records) is declined.
+
+- `method = "cvodesadj"` no longer takes a term of a dose that the solve did not
+  apply (a lagged dose that a reset cancels), and ends at a reset a modeled
+  `rate()` / `dur()` infusion that was running.  The stop of a cancelled one no
+  longer closes a later infusion.  The columns after the reset were wrong,
+  without a message.
+
 - `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
   or `f()` forcing beyond the infusion's stop in the backward pass, which now
   ends a piece and restarts at each start and stop.  The sensitivities were less
   accurate than the tolerances asked for, by how much depending on the
   solver's steps (#3274).
+
+- `rxSolveAdjoint()` differentiates `f()` and `alag()` at every dose of an
+  `addl` record, not only at the first.
+
+- `rxSolveAdjoint()` no longer returns 0 for the sensitivity to an `alag()`
+  parameter when the arrival time is within round-off of a point of its grid (a
+  dose at 0 with `alag = 3 * 0.1`), and reads the model just before an arrival
+  there and not `denseBy` earlier (#3269).
 
 - The shared-expression writer of the sensitivity equations keeps
   `log1pexp()` and `log1p()` when the model writes the 1 as `1.0`; it wrote

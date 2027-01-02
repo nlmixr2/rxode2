@@ -127,11 +127,21 @@ struct rxAdjTanUse {
       "every state needs one, in a model built with eventSens = \"jump\"";
   }
 };
-// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can)
-static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np) {
+// a record with a modeled rate() or dur() (rate = -1 or -2), which an eta there moves
+static bool rxAdjHasModeled(rx_solving_options_ind *ind) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    int ev = getEvid(ind, i), wh, c, wh100, whI, wh0; getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+    if (isDose(ev) && (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON)) return true;
+  }
+  return false;
+}
+// why an engine that reverses no jump of the eta tangents (abs, cvodesadj) cannot serve the subject (NULL: it can).
+// With an eta in a dosing modifier (op->adjoint & 16; & 64: in rate() or dur() only) they move at the doses, whether
+// the model was built to move them in the solve or not
+static inline const char *rxAdjTanNone(const rx_solving_options *op, rx_solving_options_ind *ind) {
   if ((op->adjoint & 4) == 0) return NULL;
-  const rxAdjTanLay L(nBase, np, (op->adjoint & 16) != 0);
-  if (!(L.on() && L.nP > 0) && !rxAdjHasMult(ind, true)) return NULL;
+  const bool etaDose = (op->adjoint & 16) != 0 && ((op->adjoint & 64) == 0 || rxAdjHasModeled(ind));
+  if (!etaDose && !rxAdjHasMult(ind, true)) return NULL;
   return "the eta tangents move at these dosing records, and this method has no jump for them";
 }
 // The solve holds the jumps of the tangents of the other compartments back until its next step (esPendingJump: an

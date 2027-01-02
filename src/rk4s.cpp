@@ -12240,7 +12240,7 @@ static inline void rk4sRefuseSsIntoLinCmt(bool adj, int wh0, int cmt, rx_solving
 
 // a delay() model's reversal has no jump for the eta tangents
 static const char *rk4sDdeTanWhy(const rx_solving_options *op, rx_solving_options_ind *ind) {
-  return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind, op->adjNbase, op->adjNp) : NULL;
+  return op->hasDelay && op->adjoint != 0 ? rxAdjTanNone(op, ind) : NULL;
 }
 // whether the sweep of the solve has pair rows, and whether alag() has rows that read what it was called with
 static bool rk4sPairsAsked(const rx_solving_options *op) {
