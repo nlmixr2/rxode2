@@ -2458,6 +2458,25 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The second-order event sensitivities of a bolus whose `f()` reads a state are
+  now right; the second derivatives of `f()` were read after the dose had already
+  changed the first-order sensitivities (#2810).
+- The event sensitivities of a bolus, replace or multiply dose whose `f()` reads a
+  state are now right in the direction of a parameter-dependent `alag()`; they
+  missed how the state at the dose changes with the lag (#2810).
+- The first- and second-order event sensitivities of a fixed-duration infusion
+  (not at steady state) whose `f()` reads a state are now right: its stop reads `f()`'s derivatives at
+  the state its start read them at, and both include how that state changes with a
+  parameter-dependent `alag()` (#2810).
+- The stop of a steady-state fixed-duration infusion (no longer than `ii`) whose
+  `f()` reads a state now removes the first-order sensitivity forcing its start
+  added, also with a lag that runs the infusion over `ii` (#2810).
+- The second-order event sensitivities of a bolus now keep the second derivative
+  of an `alag()` whose first derivatives are all 0 (#2810).
+- The first- and second-order event sensitivities of a modeled infusion whose
+  `rate()`, `dur()` or `f()` reads a state are now right when a
+  parameter-dependent `alag()` moves its start; they missed how the state at the
+  start changes with the lag (#2779).
 - Forward event sensitivities (`eventSens = "jump"`) of a constant steady-state
   infusion (`AMT = 0`, `SS = 1`) with a modeled `rate()` or `alag()`, and of a
   steady-state infusion lasting exactly `ii` whose stop is moved by `f()`,
@@ -2471,6 +2490,10 @@
   start read them.  Before, the stop removed a different forcing than the start
   added, so the dosed compartment's sensitivity stayed off 0 after the infusion
   (#2641).
+- The pushed infusions of a steady-state modeled `rate()`/`dur()`, or of a steady-state
+  fixed duration whose `f()` reads a state, read their event-sensitivity tables at the state
+  their start read them at.  The stops read their own state, which left a residual sensitivity
+  after the infusion (#2777).
 - With the default (jump) event sensitivities, an `alag()` that reads the dose
   history (`podo0()`, `dose0()`, `dosenum()`, ...) now reads the history from
   before its dose, as the solve does when it times the dose; it read the history
@@ -3146,7 +3169,6 @@
 - A lagged steady-state dose whose modeled `dur()` is 0 (a bolus) now gives as
   many doses as a plain lagged bolus; it gave one too few, which changed the
   result when `minSS == maxSS` or `maxSS` was reached (#2891).
-
 - A steady-state fixed-duration infusion shorter than `ii` (`dur` in the data)
   whose `f()` reads a state now gives the same states with and without
   `calcSens`, and with an `alag()` those of the same regimen given as repeated

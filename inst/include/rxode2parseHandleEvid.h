@@ -2999,7 +2999,7 @@ static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int ne
   return y;
 }
 
-// reads the third-order f() rows of tr at the state yF
+// The f() rows of the third-order table tr, read at yF.
 static inline void _esEv3FRows(_esEv3Tr *tr, int id, double xout, double *yF) {
   double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(tr->ns, tr->np, tr->n3), sizeof(double));
   if (bF == NULL) return;
