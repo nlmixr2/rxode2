@@ -6253,6 +6253,17 @@ static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE
   if (*rateOff == 0.0) *rateOff = -0.0;
 }
 
+// The rates of a steady-state modeled infusion read again once its cycles are
+// solved: each cycle's start re-reads a state-dependent rate()/dur() into its
+// stop record, so the pushed starts and stops use the steady-state rate, not
+// the one read before the cycles (rxode2#2636)
+static inline void ssModeledRatesReread(rx_solving_options_ind *ind, bool isModeled,
+                                        int infB, double *rateOn, double *rateOff) {
+  if (!isModeled || infB < 0 || infB + 1 >= ind->ndoses) return;
+  *rateOn = -getDose(ind, ind->idose[infB + 1]);
+  *rateOff = -*rateOn;
+}
+
 // The rates of a steady-state fixed-duration infusion read again after a start:
 // f() may read a state, so the pushed windows use the rate that start added (filed
 // under its stop, dose infE), not the one read before the cycles (rxode2#2864)
@@ -6320,17 +6331,6 @@ static inline void ssModeledStopReread(rx_solve *rx, rx_solving_options_ind *ind
                                        double *yp, int keepStop) {
   if (!keepStop && !(_rxEsActive == 1 && rx->nonmem)) return;
   if (updateModeledRates(rx, ind, i, yp, ind->InfusionRate)) ind->mainSorted = 0;
-}
-
-// The rates of a steady-state modeled infusion read again once its cycles are
-// solved: each cycle's start re-reads a state-dependent rate()/dur() into its
-// stop record, so the pushed starts and stops use the steady-state rate, not
-// the one read before the cycles (rxode2#2636)
-static inline void ssModeledRatesReread(rx_solving_options_ind *ind, bool isModeled,
-                                        int infB, double *rateOn, double *rateOff) {
-  if (!isModeled || infB < 0 || infB + 1 >= ind->ndoses) return;
-  *rateOn = -getDose(ind, ind->idose[infB + 1]);
-  *rateOff = -*rateOn;
 }
 
 // Names the stop record the start of a lagged steady-state infusion files its rate
