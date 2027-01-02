@@ -438,7 +438,10 @@ and \code{podo} (amount of the last dose; see \code{podo()} and \code{podo0()}
 below).
 \item \code{tend()}, the largest time among the current subject’s records (doses
 and observations, including \code{addl} repeats).
-\item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
+\item Special constants like \code{pi}, \code{NA}, \code{NaN} and \code{Inf}, and the \code{M_}
+\href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{mathematical constants of the R C interface}
+listed in the reserved names below, like \code{M_PI}, \code{M_E} and \code{M_LN2}.
+Other R objects, like \code{LETTERS}, are not available by name.
 \item Model parameters (e.g., \code{ka} rate of absorption, \code{CL} clearance, etc.)
 \item Others, as created by assignments as part of the model specification;
 these are referred as \emph{LHS} (left-hand side) variable.
@@ -461,10 +464,7 @@ assigned, or used as a state but can be accessed in the rxode2 code:
 \item \code{amt}
 \item \code{dur}
 \item \code{rate}
-\item \code{Rprintf}
-\item \code{print}
-\item \code{printf}
-\item \code{id}
+\item \code{id} (only in string comparisons, like \code{id == "1"})
 }
 
 However the following variables are cannot be used in a model
@@ -473,6 +473,12 @@ specification:
 \item \code{evid}
 \item \code{ii}
 }
+
+The names \code{print}, \code{printf} and \code{Rprintf} are also reserved. They are not
+event table items or variables, but statements that print while the model
+is solved. Each takes a format string first, for example
+\code{printf("central: \%f\\n", central)}. By default they print only when the
+\code{d/dt()} is calculated (see the \code{fullPrint} argument of \code{rxode2()}).
 
 Sometimes rxode2 generates variables that are fed back to rxode2.
 Similarly, nlmixr2 generates some variables that are used in nlmixr
