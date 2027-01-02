@@ -543,6 +543,7 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
   # still moves within the step and still has to take the iterating driver.
   .cmtSe <- c(.statesSe, vapply(.rxLinCmt(.mv), .toSe, character(1), USE.NAMES = FALSE))
   .parSe <- vapply(unique(c(calcSens, calcSens2, calcSens3)), .toSe, character(1))
+  .rxDoseClockSwitchCheck(.env, .states, unique(c(calcSens, calcSens2, calcSens3)), FALSE, served = FALSE)
   if (!is.null(.rxTlSensInfo(.env, .states, .parSe[calcSens]))) {
     stop(
       "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",

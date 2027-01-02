@@ -57,7 +57,10 @@ must dose the tangent states as well (a tangent state that should jump and
 does not gives wrong pair rows).  Rows that cannot be formed are \code{NaN},
 with a warning that says why.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
-Hessian (one call per stage).}
+Hessian (one call per stage).  \code{contract} (\code{"liblsodaadj"}, with \code{all} and \code{jac$blk}, whose last block is the
+state of \code{.rxAdjointExpand(contract = )}): the rows of a contracted second-order set; per subject (a column) the
+q x q matrix that its weights are half the inverse of (without an inverse that set has no row, with a warning).
+The sets are then those of \code{src/adjContract.h}; the ones after the contracted one have no rows (\code{NA}).}
 
 \item{passes}{optional K-set route: a list of backward passes over ONE
 forward solve, each a list of cover sets (each as \code{cover});
@@ -73,7 +76,9 @@ Hessian over the leading \code{hess} states): the pair set's stages whose
 costate is zero beyond those states use it.}
 
 \item{jac}{list(model, row, col, val, h2): the Jacobian companion (\code{jacComp}), the small-block reversal of
-\code{"liblsodaadj"}}
+\code{"liblsodaadj"}.  With \code{blk} (the tangents along q directions, then the contracted state) and no \code{pairs}, \code{comb}
+(as \code{pairs$contract}) has the model states' adjoints of the first q sets formed as combinations of those that set
+q + 2 (the contracted state's) has on the tangents, instead of swept}
 
 \item{check}{list(tan, par): the a-posteriori check of the \code{"liblsodaadj"} reversal.  \code{tan} is an nEta x nBase
 integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
