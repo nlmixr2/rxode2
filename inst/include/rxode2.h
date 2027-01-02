@@ -953,6 +953,7 @@ typedef struct rxEsShape {
   t_dydt es_owner; // the model the shape was loaded for (see rxEsIsForeign())
   t_dydt es_jacSrc; // saved shape: the model an implicit method's Jacobian model (es_dydtEs) stands for, or NULL
   t_calc_jac es_calcJac; // its analytic Jacobian, for handle_evid (matExp()/indLin() jumps)
+  int es_NPar;           // its parameter count: the stride of the d(.)/dp_j blocks of its dLagJac and dMt tables; -1: not registered
 } rxEsShape;
 #if defined(__cplusplus)
   extern "C" rxEsShape _rxEsG;
@@ -993,6 +994,7 @@ typedef struct rxEsShape {
 #define dydtEs (_rxEsCur->es_dydtEs)
 #define _rxEsOwner (_rxEsCur->es_owner)
 #define calcJacEs (_rxEsCur->es_calcJac)
+#define _rxEsNPar (_rxEsCur->es_NPar)
 
 #if defined(__cplusplus)
   extern "C" rx_solve rx_global;

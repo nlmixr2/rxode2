@@ -1545,8 +1545,12 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
 static inline int _esRhsQOk(double *G, int ns, int np2);
 
-// Number of model parameters (the d(f_k)/dp_j block of the dLagJac table).
+// Parameter count of the model whose dLagJac / dMt runs (the d(.)/dp_j blocks of their tables).  Not the pool's
+// (rx->npars): a peer solved in the pool may have more parameters, or fewer.  Their indices are the pool's, as a
+// peer's parameters are the first ones of the pool's (or its own, after them).
 static inline int _esNPar(void) {
+  if (_rxEsNPar >= 0) return _rxEsNPar;
+  // a model compiled before it registered its count
   return rx_global.npars > 0 ? rx_global.npars : 0;
 }
 
@@ -6305,8 +6309,8 @@ static inline size_t _esMtTimeOff(int nMt) {
 }
 
 // Doubles of the dMt table with its leading slot
-static inline size_t _esMtTabSize(const rx_solve *rx, int nMt) {
-  return _esMtTimeOff(nMt) + 2 * (size_t)nMt + 2 + 2 * (size_t)rx->npars +
+static inline size_t _esMtTabSize(int nMt) {
+  return _esMtTimeOff(nMt) + 2 * (size_t)nMt + 2 + 2 * (size_t)_esNPar() +
     (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState;
 }
 
@@ -6329,7 +6333,7 @@ static inline bool _esClockTab(rx_solve *rx, rx_solving_options_ind *ind, int ne
                                double *yp, std::vector<double> &b, int *nMt) {
   *nMt = _esMtN(ind, neq, t, yp);
   if (*nMt <= _esClockFrom(rx, ind)) return false;
-  rxMemAssign(fixed, b, _esMtTabSize(rx, *nMt), 0.0);
+  rxMemAssign(fixed, b, _esMtTabSize(*nMt), 0.0);
   b[0] = ind->idx < 0 ? 1.0 : 0.0;
   _esMtTab(rx, ind, *nMt, t, yp, b.data() + 1);
   return true;
@@ -6352,8 +6356,7 @@ static inline int _esMtDt(int id, double t, double *y, int neq, const double *v,
   const int nMt = _esMtN(ind, neq, t, y), np = _rxEsNParam;
   if (nMt <= 0 || _rxEsNParam2 <= 0) return 0;
   std::vector<double> b, jv;
-  const rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  rxMemAssign(fixed, b, _esMtTabSize(rx, nMt), 0.0);
+  rxMemAssign(fixed, b, _esMtTabSize(nMt), 0.0);
   rxMemAssign(fixed, jv, _rxEsNState, 0.0);
   if (!_esJv(id, t, y, _rxEsNState, neq, v, jv.data(), NULL, ind)) return 0;
   b[0] = 1.0;
@@ -6367,7 +6370,7 @@ static inline int _esMtDt(int id, double t, double *y, int neq, const double *v,
   }
   const double *ft = b.data() + 1 + (size_t)nMt * np * (1 + _rxEsNParam2);
   const double *reads = b.data() + 1 + _esMtTimeOff(nMt) + nMt + 1 + (size_t)np * _rxEsNParam2 * _rxEsNState;
-  if (_esMtReadsSlope(ind->op ? ind->op : &op_global, reads, rx->npars)) return 0;
+  if (_esMtReadsSlope(ind->op ? ind->op : &op_global, reads, _esNPar())) return 0;
   for (int k = 0; k < _rxEsNState; k++) out[k] = ft[k] + jv[k];
   return 1;
 }
@@ -6485,9 +6488,9 @@ static inline void _esClockArm(rx_solve *rx, rx_solving_options_ind *ind, int ne
   int nMt;
   if (ind->doSS || !_esClockTab(rx, ind, neq, t, yp, b, &nMt)) return;
   const double *tab = b.data() + 1, *tau = tab + _esMtTimeOff(nMt);
-  const double *mtReads = tau + nMt + 1 + (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState + rx->npars;
+  const double *mtReads = tau + nMt + 1 + (size_t)_rxEsNParam * _rxEsNParam2 * _rxEsNState + _esNPar();
   // a covariate that changes may move a switch past its event, where _esMtJump() would not see it
-  if (_esMtCovVaries(rx->op, ind, mtReads, rx->npars) && _esClockMovesAny(rx, ind, nMt, t, yp, b)) {
+  if (_esMtCovVaries(rx->op, ind, mtReads, _esNPar()) && _esClockMovesAny(rx, ind, nMt, t, yp, b)) {
     _esMtRefuse(ind, rx->op);
     return;
   }
@@ -6518,7 +6521,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = _esMtN(ind, neq, xout, yp);
   if (k < 0 || k >= nMt) return;
   _esWithPending due(ind, yp, neq);
-  int npar = rx->npars;
+  int npar = _esNPar();
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
     o9 = o8 + npar, o10 = o9 + npar, nb = o10 + nMt;

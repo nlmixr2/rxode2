@@ -2,6 +2,26 @@
 
 ## Bug fixes
 
+- An `alag()` that reads a state or the dose history and is 0 when the records
+  are first sorted (`alag(center) = 0.02*depot`, `0.4*tad0(depot)`) is no longer
+  ignored: it is read again at the time of its dose, as a non-zero one is
+  (#3271).  Read there as negative, such a lag stops the solve with a message
+  naming it, since the integration cannot go back (`liblsoda` and `lsoda`
+  failed with "could not solve the system"; `-0.02*depot` was ignored).
+
+- The sensitivities of an initial condition that reads `tafd0()` or `tad0()` of a
+  dose with an estimated `alag()` (applied again at a reset) follow the moved
+  dose; they were 0.  With an expression for that compartment's own initial
+  condition (`depot(0) = a`) they failed to compile or were 0 too.
+
+- The event sensitivities of a model solved in a pool sized by another model
+  (`nlmixr2est` solves several models in one) size and read their tables by that
+  model's own number of parameters, not the pool's.  With `alag()` and a
+  covariate in a `d/dt()` equation a model with more parameters than the pool
+  wrote past the end of a buffer (a crash in `malloc()`); one with another
+  number of parameters silently dropped the covariate's slope from the
+  second-order sensitivities.  The same holds for a moving `mtime()`.
+
 - A model with a condition such as `ifelse(sin(2*pi*(t - exp(tlag))/24) > 0, ...)` is no longer refused with "the
   model's pruned sensitivities were built for other modeled ...", which stopped an `nlmixr2` fit of it: the
   comparison of its expressions failed where the condition overflows at one of the numbers it tries.

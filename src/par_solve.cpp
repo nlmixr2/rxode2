@@ -1890,6 +1890,30 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
   return R_NilValue;
 }
 
+// A compiled model's own parameter count, which it registers as <prefix>npars.  -1 for a model compiled before it did:
+// _esNPar() then reads the pool's count, which may not be set yet when the model is loaded.
+struct rxEsNParReq {
+  const char *lib;
+  char nm[300];
+  int npar;
+};
+static SEXP rxEsNParGet(void *data) {
+  rxEsNParReq *q = (rxEsNParReq *) data;
+  q->npar = ((int (*)(void)) R_GetCCallable(q->lib, q->nm))();
+  return R_NilValue;
+}
+static SEXP rxEsNParOld(SEXP err, void *data) {
+  return R_NilValue;
+}
+static int rxEsModelNPar(const char *lib, const char *prefix) {
+  rxEsNParReq q;
+  q.lib = lib;
+  snprintf(q.nm, 300, "%snpars", prefix);
+  q.npar = -1;
+  R_tryCatchError(rxEsNParGet, &q, rxEsNParOld, NULL);
+  return q.npar;
+}
+
 // C-callable (R_RegisterCCallable) for downstream packages (e.g. nlmixr2est's
 // FOCEi) that solve a sensitivity model directly through ind_solve() without
 // going through R's rxSolve()/.rxSetEventSensDims().  Points rxode2's event
@@ -1931,6 +1955,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   _rxEsNState = nState;
   _rxEsNParam = nParam;
   _rxEsNParam2 = nParam2;
+  _rxEsNPar = rxEsModelNPar(lib, prefix);
   // the pruned jump layout registered for this model, if any
   rxEsPrEntry *e = _rxEsPrFind(prefix);
   _rxEsPrInstall(e);
@@ -1977,7 +2002,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when rxEsShape changes.
-#define RX_ES_SHAPE_MAGIC 0x72455337  /* "rES7" */
+#define RX_ES_SHAPE_MAGIC 0x72455338  /* "rES8" */
 
 // dydt of the model rxSolve_() replaced with its Jacobian model (same layout),
 // so a caller still solving with the original dydt keeps the analytic Jacobian
@@ -2646,6 +2671,7 @@ void rxUpdateFuns(SEXP trans){
     dLagQEs = (t_dLag) R_GetCCallable(lib, s_dLagQ);
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
+    _rxEsG.es_NPar = rxEsModelNPar(lib, s_prefix);
     dydtEs = dydt_global;
     _rxEsG.es_jacSrc = NULL;
     calcJacEs = calc_jac;
@@ -2797,12 +2823,94 @@ static inline void snapModeledStops(rx_solving_options_ind *ind, int startI) {
   }
 }
 
+// 1 (the dose's time is rewritten under ssAtDoseTime) or 2 for a compartment with
+// a modeled alag(), else 0; see rxLoadAlagCmt()
+static inline int rxAlagCmtOf(int cmt) {
+  int c = (cmt < 0) ? -cmt : cmt;
+  return (_globals.galagCmt != NULL && c >= 1 && c <= _globals.galagCmtN)
+    ? _globals.galagCmt[c - 1] : 0;
+}
+
+static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xout);
+static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
+                                     int whI, int wh0);
+
+static inline bool rxIsSsFlg(int wh0) {
+  return wh0 == EVID0_SS0 || wh0 == EVID0_SS || wh0 == EVID0_SS20 || wh0 == EVID0_SS2 ||
+    wh0 == EVID0_SS3 || wh0 == EVID0_SS30 || wh0 == EVID0_SSINF3 || wh0 == EVID0_SSINF;
+}
+
+// Whether the re-read of alag() at this record's time can still move it
+static inline bool rxLagStopMoves(rx_solving_options_ind *ind, int raw, int cmt, int wh0) {
+  return rxAlagCmtOf(cmt + 1) && wh0 != EVID0_SS0 && wh0 != EVID0_SS20 &&
+    wh0 != EVID0_OFF && wh0 != EVID0_ONDOSE &&
+    lagRefreshDue(ind, raw, ind->timeThread[raw]);
+}
+
+// for rxLagStopFirst(): 2 a dose the re-read at this time can still move (3 when
+// it is a steady-state dose), -1 a reset or another steady-state dose, 1 another
+// dose given at its own time, 0 any other record.  No record passes -1 or 3
+static inline int rxLagStopKind(rx_solving_options_ind *ind, int raw, int *cmt) {
+  int ev = ind->evid[raw];
+  if (ev == 3) return -1;
+  if (!isCmtDose(ev)) return 0;
+  int wh, wh100, whI, wh0;
+  getWh(ev, &wh, cmt, &wh100, &whI, &wh0);
+  const bool ss = rxIsSsFlg(wh0);
+  if (rxLagStopMoves(ind, raw, *cmt, wh0)) return ss ? 3 : 2;
+  if (ss) return -1;
+  return isDoseTimedByOther(ind, raw, whI, wh0) ? 0 : 1;
+}
+
+// whether a dose into cmt can go from sorted position j to before the stop at
+// position stop: not past a movable dose into its own compartment
+static inline bool rxLagStopPasses(rx_solving_options_ind *ind, int stop, int j, int cmt) {
+  int cmt2;
+  for (int k = stop + 1; k < j; ++k) {
+    if (rxLagStopKind(ind, ind->ix[k], &cmt2) == 2 && cmt2 == cmt) return false;
+  }
+  return true;
+}
+
+// rxLagStopFirst() for the records ix[a..b-1] of one time
+static inline void rxLagStopTime(rx_solving_options_ind *ind, int a, int b) {
+  int *ix = ind->ix;
+  int stop = b - 1, first = a, cmt;
+  while (stop >= a && ind->evid[ix[stop]] != 8) --stop;
+  while (first < stop && rxLagStopKind(ind, ix[first], &cmt) < 2) ++first;
+  if (first >= stop) return;
+  std::rotate(ix + first, ix + stop, ix + stop + 1);
+  for (int j = first + 1; j <= stop; ++j) {
+    int kind = rxLagStopKind(ind, ix[j], &cmt);
+    if (kind == -1 || kind == 3) return;
+    if (kind == 1 && rxLagStopPasses(ind, first, j, cmt)) {
+      std::rotate(ix + first, ix + j, ix + j + 1);
+      ++first;
+    }
+  }
+}
+
+// An alag() that reads a state or the dose history is read again at the hidden
+// stop (evid 8) at its dose's data time: one that is 0 at first leaves the dose
+// there.  Records of one time keep their order, except that this stop comes
+// before the doses the read can still move.  The read still sees the doses of
+// other compartments given at that time, as it does after them, but none is
+// taken past a reset or a steady-state dose.
+static inline void rxLagStopFirst(rx_solving_options_ind *ind, int startI) {
+  const double *time = ind->timeThread;
+  for (int a = startI, b; a < ind->n_all_times; a = b) {
+    for (b = a + 1; b < ind->n_all_times && time[ind->ix[b]] == time[ind->ix[a]]; ++b) {}
+    rxLagStopTime(ind, a, b);
+  }
+}
+
 // Re-sorts ind->ix[startI..n_all_times-1] using ind->timeThread for times.
 // timeThread must be current for all raw indices at positions >= startI.
 static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
   snapModeledStops(ind, startI);
   double *time = ind->timeThread;
   int    *evid = ind->evid;
+  const bool lagStops = (rx_global.needSort & needSortAlagState) != 0;
   if (tieOrderData_global) {
     // rxControl(tieOrder="data"): ties keep etTrans()'s order (the data's
     // row order); records pushed while solving come after them
@@ -2812,6 +2920,7 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
            if (ta != tb) return ta < tb;
            return a < b;
          });
+    if (lagStops) rxLagStopFirst(ind, startI);
     return;
   }
   SORT(ind->ix + startI, ind->ix + ind->n_all_times,
@@ -2831,6 +2940,7 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
          if (ea != eb) return ea > eb;
          return a < b;
        });
+  if (lagStops) rxLagStopFirst(ind, startI);
 }
 
 // Re-sorts the main timeline from sorted record startI once modeled times
@@ -3130,9 +3240,7 @@ static inline double _rxPushDoseTime(double _doseTime, double _curTime,
 // table reads, so a pushed steady-state dose expands identically
 // (rxode2#1349).  A compartment outside the table reads as "no alag".
 static inline int _rxPushHasAlag(int _cmt) {
-  int _alagCmt = (_cmt < 0) ? -_cmt : _cmt;
-  return (_globals.galagCmt != NULL && _alagCmt >= 1 && _alagCmt <= _globals.galagCmtN)
-    ? _globals.galagCmt[_alagCmt - 1] : 0;
+  return rxAlagCmtOf(_cmt) == 1;
 }
 
 // Whether a steady-state dose (ss given) would be a plain dose (flg0 regular)
@@ -3455,6 +3563,22 @@ static inline int lagRefreshPending(rx_solve *rx, rx_solving_options_ind *ind,
   return 0;
 }
 
+// A lag this little below 0 is a state's solver error or the rounding of the dose's time
+static inline double rxNegLagTol(double rawTime) {
+  return 1e-6 + 4.0 * DBL_EPSILON * fabs(rawTime);
+}
+
+// Fail the solve for an alag(cmt) that is negative at its dose, keeping the first
+// error (the subjects share op across threads)
+static inline void rxNegLagStop(rx_solving_options *op, int cmt) {
+  int newBadSolve = 1;
+#pragma omp atomic write
+  op->badSolve = newBadSolve;
+  int newNaTime = rxErrNaTimeNegLag + 10 * cmt;
+#pragma omp critical
+  { if (op->naTime == 0) op->naTime = newNaTime; }
+}
+
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
                                           rx_solving_options_ind *ind,
                                           double *yp, int nextI,
@@ -3483,6 +3607,12 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       getLag(ind, ind->id, cmt, rawTime, yp);
     if (!ISNA(newTime)) lagTimed(ind, raw, -1, yp);
+    // the integration is at the dose's time already: a lag that is negative here
+    // cannot be honored (one below it by a state's rounding error is 0)
+    if (!ISNA(newTime) && newTime < rawTime) {
+      if (rawTime - newTime > rxNegLagTol(rawTime)) rxNegLagStop(op, cmt);
+      newTime = rawTime;
+    }
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
