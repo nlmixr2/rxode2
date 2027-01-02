@@ -4121,7 +4121,7 @@ static inline int _esTlLag(_esTl *s) {
   }
   s->ind->esTlUsed = 0;
   return _esLagMoves(s->L + c * np, np, s->LQ + c * np2, s->L2 + c * np * np2, np2) &&
-    !_rxEsUseCalcJac && !s->ind->doSS &&
+    !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
 
@@ -4321,18 +4321,18 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
 static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
                                 rx_solving_options_ind *ind) {
   int w = ind->wh0;
-  if (ind->inLhs || dydtEs == NULL || dLagEs == NULL || _rxEsUseCalcJac ||
+  if (ind->inLhs || dLagEs == NULL ||
       !(w == EVID0_SS0 || w == EVID0_SS || w == EVID0_SS20 || w == EVID0_SS2 ||
         w == EVID0_SSINF)) {
     return;
   }
   double *f = (double*) rxMemCalloc(fixed, (size_t)neq, sizeof(double));
   if (f == NULL) return;
-  int nj[2] = {neq, id};
   ind->esTlUsed = 0;
-  _esDydt(nj, xout, yp, f);
+  // the full right-hand side (matExp()/indLin() models included)
+  int ok = _esRhsFull(id, xout, yp, neq, f, ind);
   free(f);
-  if (ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
+  if (ok && ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
 }
 
 // The dose-time part of handle_evid() for a forward-sensitivity solve, run
