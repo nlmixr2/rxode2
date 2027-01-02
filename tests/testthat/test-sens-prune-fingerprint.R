@@ -10,6 +10,10 @@ rxTest({
       "cl <- exp(tcl + eta.cl)*(1 + 0.1*cos(2*pi*t/24))",
       "cl <- pi*exp(tcl + eta.cl)",
       "cl <- pi^2*exp(tcl + eta.cl)",
+      ## a shared tad() is reloaded with another name of the time
+      "cl <- exp(tcl + eta.cl)*(1 + tad())",
+      "cl <- exp(tcl + eta.cl)*(1 + tad(depot))",
+      "cl <- exp(tcl + eta.cl)*(1 + tafd())",
       ## rxOptExpr() moves the condition to its own line
       "if (SEX == 1) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
       "if ((SEX == 1)*(RACE == 1)) { cl <- exp(tcl + eta.cl) } else { cl <- 1.3*exp(tcl + eta.cl) }",
