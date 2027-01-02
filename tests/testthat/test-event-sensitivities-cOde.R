@@ -137,15 +137,30 @@ rxTest({
     expect_equal(s$rx__sens_central_BY_tlag__, .ex, tolerance = 1e-5)
   })
 
-  test_that("a state-dependent alag() falls back to finite differences", {
-    # The lag is evaluated at the dose's own time, so d(tau)/dp needs the
-    # sensitivities there, not at the arrival time the jump runtime sees.
+  test_that("a state-dependent alag() has its jump, from the sensitivities at the time the lag was read", {
     m <- rxode2("
       d/dt(y) <- -ky * y
       alag(x) <- tau * (1 + y)
       d/dt(x) <- -k * x
     ", calcSens = c("ky", "k", "tau"), eventSens = "jump")
-    expect_equal(m$eventSens, "fd")
+    expect_equal(m$eventSens, "jump")
+    e <- et(amt = 1, cmt = "y") |>
+      et(amt = 10, cmt = "x", time = 2) |>
+      et(c(1, 3.3, 5, 8))
+    p <- c(ky = 0.3, k = 0.2, tau = 0.5)
+    solve <- function(p) rxSolve(m, p, e, method = "dop853", atol = 1e-12, rtol = 1e-12)
+    s <- solve(p)
+    for (q in names(p)) {
+      hi <- lo <- p
+      hi[q] <- hi[q] + 1e-5
+      lo[q] <- lo[q] - 1e-5
+      expect_equal(
+        s[[paste0("rx__sens_x_BY_", q, "__")]],
+        (solve(hi)$x - solve(lo)$x) / 2e-5,
+        tolerance = 1e-6,
+        info = q
+      )
+    }
     m2 <- rxode2("
       d/dt(y) <- -ky * y
       alag(x) <- tau
