@@ -105,7 +105,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       size_t nev = ev.size();
       int e = getEvid(ind, ind->ix[i]);
       if (isObs(e)) continue;
-      if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-9) continue;
+      if (!isSameTime(ind->timeThread[ind->ix[i]], t)) continue;   // as the forward solve groups them
       if (e == 3) { if (reset) { ev.push_back({3, -1, 1.0}); ev.back().ini = rk4sResetsTo(ind, i + 1); } continue; }
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
@@ -141,12 +141,11 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   };
   size_t nCalls = abAdjCalls.size();
   std::vector<std::vector<abJump> > callEv(nCalls);
-  // base state after the call-start events: the call's first recorded point (0 if none)
-  std::vector<double> zeroY(nBase, 0.0);
+  // base state after the call-start events: the call's first recorded point, or its end state (it took no step)
   std::vector<const double *> callY(nCalls);
   for (size_t c = 0; c < nCalls; ++c) {
     const abRecCall &C = abAdjCalls[c];
-    callY[c] = C.stepEnd > C.stepBegin ? abAdjSteps[C.stepBegin].y.data() : zeroY.data();
+    callY[c] = C.stepEnd > C.stepBegin ? abAdjSteps[C.stepBegin].y.data() : C.yEnd.data();
     cx.apply(C.cx);   // a modeled f() reads the record state after the events
     callEv[c] = abEventsAt(C.t0, ind->n_all_times, c >= 1, callY[c]);
   }
@@ -372,7 +371,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     if (!isObs(getEvid(ind, ind->ix[i]))) continue;
     double ti = ind->timeThread[ind->ix[i]];
     int cObs = -1;
-    for (int c = (int)abAdjCalls.size() - 1; c >= 0; --c) { if (fabs(abAdjCalls[c].t1 - ti) < 1e-9) { cObs = c; break; } }
+    for (int c = (int)abAdjCalls.size() - 1; c >= 0; --c) { if (isSameTime(abAdjCalls[c].t1, ti)) { cObs = c; break; } }
     double *out = getSolve(i);
     // the events at ti the observation reads: those in the records before it, in the
     // order tieOrder set, not every record at ti; out is the state after them
