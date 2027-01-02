@@ -2825,6 +2825,14 @@
   `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
+- The right-hand side's `dose()`/`podo()` of an infusion with a rate or
+  duration from the data is now its amount, as the lhs and the documentation
+  have it; it was the infusion rate.  The right-hand side also no longer takes
+  the rate of an infusion it does not enter into the dose history (a lagged
+  steady state's cycles, or a second infusion starting at the same time), so
+  before a lagged steady-state infusion arrives `dose()` agrees with the lhs
+  too.  `transit()` likewise takes such an infusion's amount, not its rate
+  (#2592).
 
 - An infusion with its rate in the data (`rate=`) into a compartment whose
   `f()` reads a state now solves: `f()` is read when the infusion starts, as

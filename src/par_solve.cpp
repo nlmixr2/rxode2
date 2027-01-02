@@ -1293,7 +1293,7 @@ thread_local int _esSSRateOffCmt = -1;
 // non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
 thread_local int _esSSFOffCmt = -1;
 thread_local int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
-thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
+thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion, the raw rate of a fixed-rate one
 thread_local double _esSSFDur = 0.0;
 thread_local double _esSSFT0 = 0.0;
 thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies to
@@ -1558,8 +1558,10 @@ static inline void esSSRegSet(rx_solving_options_ind *ind, esSSReg *r, int infBi
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
   r->fCmt = (whI == EVIDF_INF_RATE && dFEs != NULL && f != 0.0) ? cmt : -1;
   r->rec = ind->idose[infBixds];
-  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f()
-  r->amt = whI == EVIDF_INF_DUR ? getDose(ind, ind->idose[infBixds]) : ind->curDoseS[cmt];
+  // a fixed duration keeps its raw rate amt/dur, so the forcing does not divide by f();
+  // a fixed rate keeps its raw rate too (dose() holds the amount, #2592)
+  r->amt = (whI == EVIDF_INF_DUR || whI == EVIDF_INF_RATE) ? getDose(ind, ind->idose[infBixds]) :
+    ind->curDoseS[cmt];
   r->f = f;
   r->fdur = f != 0.0 ? dur / f : 0.0;
   // a lagged fixed duration's windows read f() at its lagged start, as armSSOffs() does
