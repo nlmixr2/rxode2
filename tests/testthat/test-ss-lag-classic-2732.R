@@ -1,0 +1,172 @@
+rxTest({
+  # Co-timed lagged ss infusions written as hand-encoded classic evids (each
+  # group: ss record, INFRM, start, stop in data order) keep their own
+  # companions, whatever their ss flags, as the same doses written as data
+  # rows do (rxode2#2732)
+  .mod <- function(kind) {
+    .extra <- switch(kind, mrate = "rate(central) <- 20;", mdur = "dur(central) <- 3;", "")
+    eval(parse(
+      text = sprintf(
+        "function() { ini({ cl <- 1; v <- 10 }); model({ alag(central) <- 2; %s d/dt(central) <- -cl/v*central }) }",
+        .extra
+      )
+    ))
+  }
+  .obs <- data.frame(
+    id = 1,
+    time = seq(0.5, 30, by = 0.5),
+    amt = 0,
+    ss = 0,
+    ii = 0,
+    evid = 0,
+    cmt = "central",
+    rate = 0
+  )
+  .dose <- function(kind, amt, ss) {
+    data.frame(
+      id = 1,
+      time = 0,
+      amt = amt,
+      ss = ss,
+      ii = 24,
+      evid = 1,
+      cmt = "central",
+      rate = switch(kind, drate = 20, ddur = amt / 3, mrate = -1, mdur = -2)
+    )
+  }
+  # the classic records etTrans() makes of one dose row
+  .hand <- function(m, d) {
+    .x <- as.data.frame(etTrans(rbind(d, .obs[1, ]), m))
+    .x <- .x[.x$EVID >= 100, ]
+    data.frame(id = 1, time = .x$TIME, amt = .x$AMT, ii = .x$II, evid = .x$EVID, cmt = "central")
+  }
+  .solve <- function(m, d, obs, ...) {
+    suppressMessages(suppressWarnings(
+      rxSolve(m, rbind(d, obs), returnType = "data.frame", ...)$central
+    ))
+  }
+  .handObs <- .obs[, c("id", "time", "amt", "ii", "evid", "cmt")]
+  for (.kind in c("drate", "ddur", "mrate", "mdur")) {
+    .m <- suppressMessages(.mod(.kind))
+    test_that(paste("hand-encoded co-timed lagged ss twins keep their own records:", .kind), {
+      for (.f in list(c(1, 2), c(2, 1), c(2, 2), c(1, 1), c(3, 2), c(2, 3))) {
+        for (.tie in c("evid", "data")) {
+          .a <- .dose(.kind, 100, .f[1])
+          .b <- .dose(.kind, 40, .f[2])
+          .want <- .solve(.m, rbind(.a, .b), .obs, tieOrder = .tie)
+          .got <- .solve(.m, rbind(.hand(.m, .a), .hand(.m, .b)), .handObs, tieOrder = .tie)
+          expect_equal(.got, .want, tolerance = 1e-5, label = paste(.f, collapse = "/"))
+        }
+      }
+      # two subjects, each with its own twins, their rows interleaved
+      .a <- .dose(.kind, 100, 1)
+      .b <- .dose(.kind, 40, 2)
+      .two <- function(d1, d2, obs) {
+        d2$id <- 2
+        .o2 <- obs
+        .o2$id <- 2
+        .d <- rbind(d1, d2)
+        .d <- .d[order(c(seq_len(nrow(d1)), seq_len(nrow(d2)) + 0.5)), ]
+        rbind(.d, obs, .o2)
+      }
+      .want <- suppressMessages(suppressWarnings(
+        rxSolve(.m, .two(rbind(.a, .b), rbind(.b, .a), .obs), returnType = "data.frame")$central
+      ))
+      .got <- suppressMessages(suppressWarnings(
+        rxSolve(
+          .m,
+          .two(rbind(.hand(.m, .a), .hand(.m, .b)), rbind(.hand(.m, .b), .hand(.m, .a)), .handObs),
+          returnType = "data.frame"
+        )$central
+      ))
+      expect_equal(.got, .want, tolerance = 1e-5)
+    })
+  }
+  # a time-sorted table: a plain infusion's stop between the ss start and its
+  # stop is not the ss record's; it solves as when the plain infusion is a
+  # data row, which the translator pairs itself
+  test_that("hand-encoded lagged ss stop is not taken from a plain infusion", {
+    .m <- suppressMessages(.mod("drate"))
+    .row <- function(time, evid, amt, ii = 0, rate = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", rate = rate)
+    }
+    .o <- transform(.handObs, rate = 0)
+    for (.f in c(10119, 10109)) {
+      .ss <- rbind(.row(4, .f, 20, 24), .row(4, 10108, -20, 24), .row(4, 10101, 20))
+      .hand <- rbind(.row(0, 10101, 20), .ss, .row(6, 10101, -20), .row(7, 10101, -20))
+      .data <- rbind(.row(0, 1, 120, rate = 20), .ss, .row(7, 10101, -20))
+      expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    }
+    # a plain start repeated by addl, or carrying an ii, is still open
+    .o$addl <- 0
+    .rowA <- function(...) transform(.row(...), addl = 0)
+    .ss <- rbind(.rowA(10, 10109, 20, 24), .rowA(10, 10108, -20, 24), .rowA(10, 10101, 20))
+    .stops <- rbind(.rowA(13, 10101, -20), .rowA(16, 10101, -20))
+    .hand <- rbind(transform(.rowA(0, 10101, 20, 8), addl = 1), .rowA(5, 10101, -20), .ss, .stops)
+    .data <- rbind(transform(.rowA(0, 1, 100, 8, rate = 20), addl = 1), .ss, .stops[2, ])
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    .hand <- rbind(.rowA(8, 10101, 20, 24), .ss, .stops)
+    .data <- rbind(.rowA(8, 1, 100, rate = 20), .ss, .stops[2, ])
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+    # an ss stop carrying an ii still closes its start
+    .ssStop <- .rowA(16, 10101, -20, 24)
+    .later <- rbind(.rowA(50, 10101, 20), .rowA(55, 10101, -20))
+    .hand <- rbind(.ss, .ssStop, .later)
+    .data <- rbind(.ss, .ssStop, .rowA(50, 1, 100, rate = 20))
+    expect_equal(.solve(.m, .hand, .o), .solve(.m, .data, .o), tolerance = 1e-5)
+  })
+  # twins with different ii whose companions follow both ss records, in the
+  # other order: each start goes with the INFRM before it
+  test_that("hand-encoded lagged ss start goes to the ss record of its INFRM", {
+    .m <- suppressMessages(.mod("drate"))
+    .row <- function(time, evid, amt, ii = 0, rate = 0, ss = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", rate = rate, ss = ss)
+    }
+    .o <- .row(seq(0.5, 30, by = 0.5), 0, NA)
+    .hand <- rbind(
+      .row(0, 10119, 20, 24),
+      .row(0, 10119, 20, 12),
+      .row(0, 10108, -20, 12),
+      .row(0, 10101, 20),
+      .row(5, 10101, -20),
+      .row(0, 10108, -20, 24),
+      .row(0, 10101, 20),
+      .row(2, 10101, -20)
+    )
+    .data <- rbind(.row(0, 1, 40, 24, rate = 20, ss = 2), .row(0, 1, 100, 12, rate = 20, ss = 2))
+    for (.tie in c("evid", "data")) {
+      expect_equal(.solve(.m, .hand, .o, tieOrder = .tie), .solve(.m, .data, .o, tieOrder = .tie), tolerance = 1e-5)
+    }
+  })
+  # with doseAtRecord = TRUE a linked INFRM and start read the ss record's
+  # covariates, as a data row's companions do
+  test_that("hand-encoded lagged ss companions read the ss record's covariates", {
+    .m <- function() {
+      ini({
+        cl <- 1
+        v <- 10
+      })
+      model({
+        alag(central) <- 2
+        f(central) <- wt / 70
+        d / dt(central) <- -cl / v * central
+      })
+    }
+    .row <- function(time, evid, amt, ii = 0, wt = 70, rate = 0, ss = 0) {
+      data.frame(id = 1, time = time, amt = amt, ii = ii, evid = evid, cmt = "central", wt = wt, rate = rate, ss = ss)
+    }
+    .o <- .row(seq(0.5, 30, by = 0.5), 0, NA)
+    .hand <- rbind(
+      .row(0, 10109, 20, 24),
+      .row(0, 10108, -20, 24, wt = 80),
+      .row(0, 10101, 20, wt = 80),
+      .row(5, 10101, -20)
+    )
+    .data <- .row(0, 1, 100, 24, rate = 20, ss = 1)
+    expect_equal(
+      .solve(.m, .hand, .o, doseAtRecord = TRUE),
+      .solve(.m, .data, .o, doseAtRecord = TRUE),
+      tolerance = 1e-5
+    )
+  })
+})
