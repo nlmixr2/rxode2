@@ -238,6 +238,7 @@ struct lsAdjTlsT {
   std::vector<double> key;                  // the solve's rxAdjSolveKey (scratch)
   lsAdjProbe *probe = NULL;                 // the resting states to displace (the second forward of a subject)
   double lip = 0.0;                         // that forward's largest |J_cc| in the current segment (0: not known)
+  std::vector<rxModeledRereadEntry> rr;   // the re-reads of modeled infusions (rxode2#2085)
 };
 RX_TLS_OBJ(static, lsAdjTlsT, lsAdjTls);
 
@@ -1940,6 +1941,24 @@ static inline const double *lsAdjDoseDf(int cSub, rx_solving_options_ind *ind,
   return out.data();
 }
 
+// Whether re-read e could change the sensitivities (rxode2#2085): it changed the rate or end, or the dR/dtheta row read
+// where the solve read it is not the one read at the dose
+static bool lsAdjRereadMatters(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const rxModeledRereadEntry &e,
+                               std::vector<double> &A, double *lhs, int np) {
+  if (e.rNew != e.rOld || e.tOffNew != e.tOffOld) return true;
+  const int idx0 = ind->idx, ni0 = ind->_newind, pos = getSortedPosition(ind, e.on);
+  if (pos < 0) return true;
+  std::fill(A.begin(), A.end(), 0.0);
+  const size_t o = (size_t)op->adjDrateOff + (size_t)e.cmt * np;
+  ind->idx = pos; ind->_newind = pos == (rxNewindFirst(ind) == 2 ? 1 : 0) ? 1 : 2;
+  calc_lhs(cSub, ind->timeThread[e.on], A.data(), lhs);
+  rxAdjVec d0; rxAdjAssign(d0, lhs + o, lhs + o + np);
+  ind->idx = getSortedPosition(ind, e.rawJ); ind->_newind = e.ni;
+  calc_lhs(cSub, ind->timeThread[e.rawJ], A.data(), lhs);
+  ind->idx = idx0; ind->_newind = ni0;
+  return !std::equal(d0.begin(), d0.end(), lhs + o);
+}
+
 // the step of a time difference at t that ends short of the next breakpoint of the covariates' interpolation (a record
 // time or a midpoint between two); onBreak: t is one (a one-sided stencil t .. t + k h)
 static void lsAdjFtStep(rx_solving_options_ind *ind, double t, double scale, double *hOut, bool *onBreakOut) {
@@ -2332,7 +2351,9 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   lsAdjTlsT &T = lsAdjTls;
   const bool stash = rxStepRecWant() != 0;
   rxStepRec *K = NULL;
-  if (!stash && rxTteN() == 0 && rxStepKeepAsk(8, cSub)) {
+  T.rr.clear();   // (before the replay, which returns early: no log left by another solve of this thread)
+  // (a kept record has no re-read log: a solve that logs its re-reads (rxode2#2085) always runs forward)
+  if (!stash && rxTteN() == 0 && op->adjDrateOff < 0 && rxStepKeepAsk(8, cSub)) {
     lsKeepKey(T, rx, op, ind, nBase);
     K = rxStepKeepGet(cSub, RX_STEP_REC_LSODA, T.key.data(), T.key.size());
   }
@@ -2360,12 +2381,14 @@ static bool lsKeepForward(rx_solve *rx, rx_solving_options *op, struct lsoda_opt
   T.R->auxOn = true;
   T.A = static_cast<lsAux *>(T.R->aux.get());
   rxMemResize(adjointSweep, T.R->k, T.kHint);   // (its rows are written in place)
+  if (op->adjDrateOff >= 0) _rxRereadLog = &T.rr;
   {
     const lsAdjRecording on(T, ind);   // (ind_liblsoda0 installs the ctx hooks)
     const rxAdjLog::On applied(T.log, ind);
     T.lagLog.clear();
     ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
   }
+  _rxRereadLog = NULL;
   lsAdjSegClose(T);
   T.kHint = std::max(lsKPos(*T.R) + lsKPos(*T.R) / 16, T.kHint - T.kHint / 8);
   // this subject's failure, not op->badSolve, which any subject's sets
@@ -2678,14 +2701,54 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   // Each infusion window's dose: its time, the segment whose start state it reads,
   // and cmt.  Its dR/dp and dF/dp rows are read there before the sweep
   // (lsWinRows), as the forward solve read rate()/dur()/f(), not at the step (#2475).
-  // rec: its record's sorted position
-  struct lsAdjWin { double t; int seg, cmt, rec; };
+  // rec: its record's sorted position (the record whose dose type gives the row)
+  // pos, ni: a re-read's record (rxode2#2085) and the newind it was read with (pos < 0: the dose's own read at rec)
+  struct lsAdjWin { double t; int seg, cmt, rec, pos, ni; };
   std::vector<lsAdjWin, rxAdjAlloc<lsAdjWin, true> > lsWin;   // the heap kind
   auto lsWinAdd = [&](double t, int seg, int cmt, int rec) -> int {   // seg < 0: the last segment starting by t
     int s0 = seg;
     if (s0 < 0) { s0 = 0; for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg; }
-    lsWin.push_back({t, s0, cmt, rec});
+    lsWin.push_back({t, s0, cmt, rec, -1, -1});
     return (int)lsWin.size() - 1;
+  };
+  // a re-read of a modeled window (rxode2#2085): the window of the record rec, read at the record pos with newind ni
+  auto lsWinAddRr = [&](double t, int cmt, int rec, int pos, int ni) -> int {
+    int s0 = 0;
+    for (size_t sg = 0; sg < LSg.size() && LSg[sg].t0 <= t + 1e-8; ++sg) s0 = (int)sg;
+    lsWin.push_back({t, s0, cmt, rec, pos, ni});
+    return (int)lsWin.size() - 1;
+  };
+  // The terms of a re-read modeled window (rxode2#2085): its rate and end are chained through its re-reads (rk4sRereadStep),
+  // each piece's coefficients go to the segments starting in it: the dR rows of the reads that piece uses, the dose's dF row
+  // (in-window terms), and the same at the off boundary.  win: the dose's window; the re-reads' windows are added here.
+  auto lsRereadWin = [&](int win, int cmt, double tOn, double amt, double amtRaw, bool isDur, int rec,
+                         const std::vector<rxModeledRereadEntry> &E) {
+    rk4s_infus F; F.cmt = cmt; F.amt = amt; F.amtRaw = amtRaw; F.isDur = isDur; F.tOn = tOn;
+    F.R = 0.0; F.durMult = 1.0; F.onStep = F.offStep = 0;
+    std::vector<int> wOf(1, win);   // the window of each read (0: the dose's)
+    for (const rxModeledRereadEntry &e : E) {
+      rk4s_reread r; r.step = 0; r.s = e.tNow; r.rOld = e.rOld; r.tOffOld = e.tOffOld; r.rNew = e.rNew; r.tOffNew = e.tOffNew;
+      F.rr.push_back(r);
+      wOf.push_back(lsWinAddRr(ind->timeThread[e.rawJ], cmt, rec, e.j, e.ni));
+    }
+    std::vector<rk4sRereadCoef> co;
+    co.push_back(rk4sRereadStart(F));
+    for (size_t k = 1; k <= F.rr.size(); ++k) { co.push_back(co.back()); rk4sRereadStep(co.back(), F, F.rr[k - 1], k); }
+    const rk4sRereadCoef &cK = co.back();
+    const bool dF = op->adjDfOff >= 0;
+    for (lsAdjSeg &Sg : LSg) {
+      const double t0 = Sg.t0;
+      if (t0 >= tOn - 1e-8 && t0 < cK.tOff - 1e-8) {
+        size_t k = 0;
+        while (k < F.rr.size() && F.rr[k].s <= t0 + 1e-8) ++k;
+        const rk4sRereadCoef &c = co[k];
+        for (size_t b = 0; b <= k; ++b) if (c.cR[b] != 0.0) lsAdjAddB(Sg.winR, wOf[b], c.cR[b]);
+        if (dF && c.cF != 0.0) lsAdjAddB(Sg.winF, win, c.cF);
+      } else if (cK.R != 0.0 && fabs(t0 - cK.tOff) < 1e-8) {
+        for (size_t b = 0; b < co.size(); ++b) if (cK.eR[b] != 0.0) lsAdjAddB(Sg.offWR, wOf[b], cK.R * cK.eR[b]);
+        if (dF && cK.eF != 0.0) lsAdjAddB(Sg.offWF, win, cK.R * cK.eF);
+      }
+    }
   };
 
   // a reset or an ss = 1 dose at segment sg's start wipes the state there: a regular window's stop at that time moves
@@ -2867,6 +2930,16 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
   };
   bool hasInfusion = false;
   const bool mdWin = !winOn && op->adjDrateOff >= 0;
+  // the re-reads of the window started by raw record `raw`; rrChk: the re-reads of a window that is not differentiated
+  // through them (refused when one matters, lsAdjRereadMatters())
+  size_t rrWinN = 0;   // (the re-read windows with pieces)
+  std::vector<rxModeledRereadEntry> rrChk; std::vector<char> rrSeen(T.rr.size(), 0);
+  auto rrOf = [&](int raw) {
+    std::vector<rxModeledRereadEntry> r;
+    for (size_t q = 0; q < T.rr.size(); ++q)
+      if (T.rr[q].on == raw) { r.push_back(T.rr[q]); rrSeen[q] = 1; }
+    return r;
+  };
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
     if (isObs(ev) || !lsDoseRec(lsTanCmt, ev)) continue;
@@ -2941,6 +3014,21 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       double R = amt / dur0;
       double durMult = isDur ? amt : 1.0;
       const int win = lsWinAdd(tOn, -1, _cmt, i);
+      std::vector<rxModeledRereadEntry> rrE = rrOf(ind->ix[i]);
+      if (!rrE.empty()) {
+        // a re-read window: when a re-read matters, its pieces' terms replace the standard ones (lsRereadWin); a cut,
+        // steady-state, lagged or net-zero tangent window is not differentiated through them (refused when one matters)
+        bool piece = false;
+        if (cutOff || _wh0 != EVID0_REGULAR || op->adjDlagOff >= 0 || (offRow >= 0 && rxIiNetZero(getIi(ind, offRow))))
+          rrChk.insert(rrChk.end(), rrE.begin(), rrE.end());
+        else
+          for (const rxModeledRereadEntry &e : rrE) piece = piece || lsAdjRereadMatters(op, ind, cSub, e, A, lhs, np);
+        if (piece) {
+          lsRereadWin(win, _cmt, tOn, amt, amtRaw, isDur, i, rrE);
+          ++rrWinN;
+          continue;
+        }
+      }
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
         double t0s = LSg[sg].t0;
         if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
@@ -3094,6 +3182,14 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
     *fxo = fxD.data(); *fpo = fpD.data();
   };
   lsAdjPr pr; pr.init(sp, nBase);
+  // a re-read of no window, or one a cut / steady-state window kept, whose change matters is refused (rxode2#2085)
+  for (size_t q = 0; q < T.rr.size(); ++q) if (!rrSeen[q]) rrChk.push_back(T.rr[q]);
+  bool rrBad = false;
+  for (const rxModeledRereadEntry &e : rrChk) rrBad = rrBad || lsAdjRereadMatters(op, ind, cSub, e, A, lhs, np);
+  if (rrBad || (rrWinN > 0 && pr.on)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() the solve re-reads is not differentiated for this infusion");
+    return;
+  }
   lsAdjX xk;   // the sweep on adjoints of the model states alone: every solve (seeded sets, or the per-observation unit seeds)
   if (!sp.on)   // an expansion with a dense Jacobian lhs: the sweep reads it through the companion's tables
     sp.initDense(ind, cSub, nBase, np, [&](double t, const double *y, double *o) {
@@ -3535,7 +3631,8 @@ static void lsAdjSubject(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_
       const lsAdjWin &W = lsWin[w];
       const double *y0 = LSg[W.seg].y0.data();
       lsEnv.cur = -1; lsEnter(W.seg);   // its segment's on flags and dose history
-      const rxDoseReadAt rd(ind, W.rec);
+      const rxDoseReadAt rd(ind, W.pos >= 0 ? W.pos : W.rec);
+      if (W.pos >= 0) ind->_newind = W.ni;   // (a re-read: the newind the solve read it with)
       if (virt) { sp.eval(W.t, y0); sp.fill(lhs); }
       else {
         for (int q = 0; q < eff; ++q) A[q] = 0.0;
