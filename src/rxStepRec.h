@@ -9,10 +9,12 @@
    The solve is cut in segments, one per call of the solver over [x0, x1] (events lie between them): seg[j] says which
    steps (n0 .. n1 - 1) it took and yEnd[j * ny ..] is the state at x1.  A solver hook is: rxStepRecHandle() once
    per call, rxStepRecTrial(h) for the stage buffer of a trial, rxStepRecAccept(h, t, h) when the step is accepted (a
-   rejected trial writes nothing that survives), rxStepRecSegBegin / rxStepRecSegEnd around each call. */
+   rejected trial writes nothing that survives), rxStepRecSegBegin / rxStepRecSegEnd around each call (a NULL handle, no
+   record is open: nothing). */
 #ifndef RX_STEP_REC_H
 #define RX_STEP_REC_H
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 #include <vector>
 #include <cstddef>
@@ -33,7 +35,8 @@ struct rxStepRec {
   size_t ac = 0, sn0 = 0;                 // stage values of the accepted steps; the open segment's first step
   size_t jc = 0, kc = 0, tj = 0, tk = 0;  // accepted J and k values; the open trial's
   double sx0 = 0.0;                       // ... and its start
-  bool bad = false;                       // a solver call failed
+  bool bad = false;                       // a solver call failed, or the record passed cap
+  size_t cap = 0;                         // bytes of steps a kept record may hold (0: no limit)
   std::vector<double> t0, h, a, J, yEnd, yStart;   // yStart: the ny states at the start of each segment
   std::vector<double> sy0;                         // ... the open segment's
   std::vector<double, rxNoInit<double>> k;  // extras; liblsoda: step n's block [corrector iterates, states, metadata]
@@ -50,7 +53,7 @@ struct rxStepRec {
   void clear() {
     ac = sn0 = jc = kc = tj = tk = 0; sx0 = 0.0;
     t0.clear(); h.clear(); a.clear(); J.clear(); k.clear(); kEnd.clear(); yEnd.clear(); yStart.clear(); sy0.clear();
-    seg.clear(); bad = auxOn = false; if (aux) aux->clear(); method = 0; key.clear();
+    seg.clear(); bad = auxOn = false; if (aux) aux->clear(); method = 0; key.clear(); cap = 0;
   }
   size_t nStep() const { return kEnd.empty() ? h.size() : kEnd.size(); }
   // every segment has its start and end state (n wide) stored, and the extras are one block per step (jc, kc: the
@@ -65,6 +68,11 @@ struct rxStepRec {
     const size_t sq = (size_t)s * nq, qq = (size_t)nq * nq;
     bool ok = g.n0 <= g.n1 && t0.size() >= g.n1 && h.size() >= g.n1 && a.size() >= g.n1 * sq;
     return ok && (J.empty() || J.size() >= g.n1 * qq) && (k.empty() || k.size() >= g.n1 * sq);
+  }
+  void shrink() {
+    t0.shrink_to_fit(); h.shrink_to_fit(); a.shrink_to_fit(); J.shrink_to_fit(); k.shrink_to_fit();
+    yEnd.shrink_to_fit(); yStart.shrink_to_fit(); sy0.shrink_to_fit(); key.shrink_to_fit(); kEnd.shrink_to_fit();
+    seg.shrink_to_fit();
   }
   size_t bytes() const {
     return 8 * (t0.capacity() + h.capacity() + a.capacity() + J.capacity() + k.capacity() + yEnd.capacity() +
@@ -113,6 +121,18 @@ struct rxStepReplay {
   // the subject's reversal took its steps from the record (every call that asked found its segment)
   bool complete() const { return R != nullptr && !failed && miss == 0 && taken > 0; }
 };
+// FNV-1a over the values' bits, continued from h (start at rxHashStart)
+#define rxHashStart 14695981039346656037ULL
+static inline uint64_t rxHashDoubles(uint64_t h, const double *x, size_t n) {
+  for (size_t q = 0; q < n; ++q) {
+    uint64_t b; std::memcpy(&b, &x[q], sizeof(b));
+    h = (h ^ b) * 1099511628211ULL; h ^= h >> 32;
+  }
+  return h;
+}
+// ... of the event data (times, amounts, intervals, event ids of every record) of the solve set up last (rxData.cpp):
+// part of a kept record's key
+extern uint64_t rxAdjDataStamp;
 // the subject's kept record (est's inner solve wrote it, the gradient's solve replays it): null when none may be used
 // or it was made by another method or at another point (key: the parameters, tolerances and sizes of the solve)
 rxStepRec *rxStepKeepGet(int sub, int method, const double *key, size_t n);
@@ -122,8 +142,8 @@ void rxStepKeepSpend(int sub, bool replayed);
 // *r (the thread's open or a kept record) becomes the one the thread's backward sweep reads (swapped, no copy): the
 // open one is free for the solves the sweep makes itself (a steady-state period)
 rxStepRec *rxStepRecSweep(rxStepRec *r);
-// the solvers that write a record (rxStepRecKey's method; 1 .. 3: dop853, radauiia5, ros4)
-enum { RX_STEP_REC_LSODA = 4 };
+// the solvers that write a record (rxStepRecKey's method)
+enum { RX_STEP_REC_DOP853 = 1, RX_STEP_REC_ROS4 = 3, RX_STEP_REC_LSODA = 4 };
 // the record of a solve opened with rxStepRecBegin that nobody keeps (an adjoint's interval solve), null on failure
 const rxStepRec *rxStepScratchEnd(bool ok);
 extern "C" {
@@ -143,7 +163,12 @@ int rxStepKeepAsk(int what, int sub);
 #ifdef __cplusplus
 }
 // closes the thread's record at the end of the scope, also when the solve throws: declared after rxStepRecBegin, it
-// does nothing when rxStepRecEnd was reached
-struct rxStepRecScope { ~rxStepRecScope() { rxStepRecEnd(-1, 0); } };
+// does nothing when rxStepRecEnd was reached.  sub: the subject whose kept records the failed solve replaces (-1: a
+// record nobody keeps)
+struct rxStepRecScope {
+  int sub;
+  explicit rxStepRecScope(int sub_ = -1) : sub(sub_) {}
+  ~rxStepRecScope() { rxStepRecEnd(sub, 0); }
+};
 #endif
 #endif

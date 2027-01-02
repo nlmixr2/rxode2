@@ -1139,4 +1139,49 @@ rxTest({
     expect_gt(.est("ros4s"), .est("ros4"))
     expect_equal(.est("ros4s", 2L), 2 * .est("ros4s"))
   })
+  test_that(".rxMemSummarizeDat counts a subject's observations and doses", {
+    .d <- function(id, evid) {
+      if (is.null(id)) {
+        data.frame(evid = evid, time = seq_along(evid))
+      } else {
+        data.frame(id = id, evid = evid, time = seq_along(evid))
+      }
+    }
+    .s <- .rxMemSummarizeDat(.d(c(1L, 1L, 2L, 2L, 2L), c(1L, 0L, 1L, 0L, 0L)))
+    expect_identical(.s$id, c(1L, 2L))
+    expect_identical(.s$nobs, c(1L, 2L))
+    expect_identical(.s$ndoses, c(1L, 1L))
+    # the ids keep the order they appear in, not a sorted one
+    .s <- .rxMemSummarizeDat(.d(c(2L, 1L, 2L, 1L), c(1L, 1L, 0L, 0L)))
+    expect_identical(.s$id, c(2L, 1L))
+    expect_identical(.s$nobs, c(1L, 1L))
+    expect_identical(.s$ndoses, c(1L, 1L))
+    # the id column is found whatever its case
+    .s <- .rxMemSummarizeDat(data.frame(ID = c(1L, 1L, 2L), evid = c(1L, 0L, 0L)))
+    expect_identical(.s$id, c(1L, 2L))
+    expect_identical(.s$nobs, c(1L, 1L))
+    # a missing evid counts as neither
+    .s <- .rxMemSummarizeDat(.d(c(1L, 1L, 2L), c(1L, NA_integer_, 0L)))
+    expect_identical(.s$nobs, c(0L, 1L))
+    expect_identical(.s$ndoses, c(1L, 0L))
+    # an id of any type, and a missing one, is kept as given
+    expect_identical(.rxMemSummarizeDat(.d(c("b", "b", "a"), c(1L, 0L, 0L)))$id, c("b", "a"))
+    expect_identical(
+      .rxMemSummarizeDat(.d(factor(c("b", "b", "a")), c(1L, 0L, 0L)))$id,
+      factor(c("b", "a"), levels = c("a", "b"))
+    )
+    expect_identical(.rxMemSummarizeDat(.d(c(1.5, 1.5, 2.5), c(1L, 0L, 0L)))$id, c(1.5, 2.5))
+    expect_identical(.rxMemSummarizeDat(.d(c(1L, NA_integer_, 2L), c(1L, 0L, 0L)))$id, c(1L, NA, 2L))
+    # an internal evid is a dose
+    expect_identical(.rxMemSummarizeDat(.d(c(1L, 1L), c(101L, 0L)))$ndoses, 1L)
+    # with no id column the whole data set is counted once
+    .s <- .rxMemSummarizeDat(.d(NULL, c(1L, 0L, 0L)))
+    expect_identical(.s$nobs, 2L)
+    expect_identical(.s$ndoses, 1L)
+    # a data.table comes out the same as the data.frame it was made from
+    expect_identical(
+      .rxMemSummarizeDat(data.table::as.data.table(.d(c(1L, 1L, 2L), c(1L, 0L, 0L)))),
+      .rxMemSummarizeDat(.d(c(1L, 1L, 2L), c(1L, 0L, 0L)))
+    )
+  })
 })
