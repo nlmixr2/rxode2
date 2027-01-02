@@ -4835,6 +4835,7 @@ rxSolve.default <- function(
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   .delayJumpMap <- NULL
   .delayJump2 <- FALSE
+  .eventsPreJump <- .eventsMirrored <- NULL
   if (.hasDelay) {
     # delay() and evid_() pull the solver in opposite directions and cannot both
     # be honoured: delay() needs dense output (a non-dense method records no
@@ -4866,6 +4867,7 @@ rxSolve.default <- function(
     # model actually carrying rx__sens_* compartments, and a no-op unless a delay
     # duration depends on a sensitivity parameter (.rxDelaySensJump returns NULL).
     if (!is.null(events)) {
+      .eventsPreJump <- events
       # cheap gate: the jump alag() lines exist only for a param-dependent delay
       # forward-sens model, so skip the (symengine) analysis for every other solve.
       .sensCmts <- grep("^rx__sens_", rxModelVars(object)$state, value = TRUE)
@@ -4898,6 +4900,7 @@ rxSolve.default <- function(
           }
         }
       }
+      .eventsMirrored <- events
     }
     # delay() history is recorded on the dense dop853 path (default, and the
     # dop853 leg of "dop853+ros4"), on the dense dop5, bs, ros4 and cvode
@@ -5487,6 +5490,10 @@ rxSolve.default <- function(
     set.seed(.ctl$seed)
   }
   if (!is.null(.ctl$file)) {
+    # each chunk mirrors the delay() sensitivity jump doses itself
+    if (!is.null(.eventsMirrored) && identical(events, .eventsMirrored)) {
+      events <- .eventsPreJump
+    }
     if (is.null(.delayJumpMap)) {
       return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
     }

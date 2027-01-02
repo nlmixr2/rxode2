@@ -235,4 +235,24 @@ rxTest({
     .b <- rxSolve(rxode2(.ode, calcSens = "tlag"), events = .ev, params = .pars, atol = 1e-12, rtol = 1e-12)$eff
     expect_equal(.b, .a, tolerance = 1e-8)
   })
+
+  test_that("a chunked solve applies the jump once", {
+    .m <- rxode2(.txt, calcSens = c("k", "tau"))
+    .ev <- .scen$doseT0 |> et(id = 1:2)
+    .a <- as.data.frame(rxSolve(.m, .ev, params = .p))
+    .f <- tempfile("rxDelayJump")
+    on.exit(unlink(paste0(.f, "*")), add = TRUE)
+    .b <- as.data.frame(rxSolve(.m, .ev, params = .p, file = .f, chunkSize = 1))
+    expect_equal(.b$rx__sens_central_BY_tau__, .a$rx__sens_central_BY_tau__, tolerance = 1e-6)
+    # the second-order jump (history bolus and mirrored doses) too
+    .m2 <- rxode2(.txt, calcSens = c("k", "tau"), calcSens2 = c("k", "tau"))
+    .a2 <- as.data.frame(rxSolve(.m2, .ev, params = .p))
+    .b2 <- as.data.frame(rxSolve(.m2, .ev, params = .p, file = .f, chunkSize = 1))
+    .s2 <- grep("^rx__sens_central_BY_.+_BY_.+__$", names(.a2), value = TRUE)
+    expect_true("rx__sens_central_BY_tau_BY_tau__" %in% .s2)
+    expect_gt(max(abs(.a2$rx__sens_central_BY_tau_BY_tau__)), 0)
+    for (.c in .s2) {
+      expect_equal(.b2[[.c]], .a2[[.c]], tolerance = 1e-6, label = .c)
+    }
+  })
 })
