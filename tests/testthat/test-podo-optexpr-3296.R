@@ -9,7 +9,7 @@ rxTest({
       et(amt = 5, cmt = "center", time = 2) |>
       et(c(3, 4))
     for (.c in c(TRUE, FALSE)) {
-      .opt <- withr::with_options(list(rxode2.symengineC = .c), rxOptExpr(m))
+      .opt <- withr::with_options(list(rxode2.optExprC = .c), rxOptExpr(m))
       expect_false(grepl("rx_expr_[0-9]+~(podo|transit)", .opt))
       expect_equal(
         rxSolve(rxode2(.opt), c(tcl = -2), e)$center,
