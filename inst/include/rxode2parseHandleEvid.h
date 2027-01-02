@@ -1817,6 +1817,7 @@ static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallb
 #define _ES_NO_POS INT_MIN
 static inline int getSortedPosition(rx_solving_options_ind *ind, int raw);
 static inline int doseAtRecord(rx_solving_options_ind *ind);
+static inline int getModeledCovPos(rx_solving_options_ind *ind, int raw);
 static inline int _esOnRec(rx_solving_options_ind *ind) {
   if (ind->idx < 0) {
     return (ind->idx < -1 && -1 - ind->idx < ind->extraDoseN[0]) ? ind->idx + 1 : _ES_NO_POS;
@@ -2048,21 +2049,25 @@ static inline void _esOnHistOut(rx_solving_options_ind *ind, int in) {
     _esOnHistOut((ind), _esOnHist); \
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
-// With doseAtRecord the event-sensitivity rows of a modeled rate()/dur() (and
-// dur() itself) read the dose record's covariates, as the forward ones do (#2727):
-// those of ind->idx, the infusion's start (ES_AT_ON()), or for a pushed
-// steady-state window the armed dose's.  A window a steady state pushes reads its
-// armed dose's record either way: handleSS() read rate()/dur() there, not at the
-// pushed time.  Restored when the object goes out of scope.
+// With doseAtRecord or addlKeepsCov the event-sensitivity rows of a modeled
+// rate()/dur() (and dur() itself) read the dose record's covariates, as the
+// forward ones do (#2727): those of ind->idx, the infusion's start (ES_AT_ON()),
+// or for a pushed steady-state window the armed dose's.  A window a steady state
+// pushes reads its armed dose's record either way: handleSS() read rate()/dur()
+// there, not at the pushed time.  Restored when the object goes out of scope.
 struct esModeledAtRec : rxReadAt {
   explicit esModeledAtRec(rx_solving_options_ind *i) : rxReadAt(i) {
-    int pos = -1;
+    int pos = 0;
     if (ind->idx < 0) {
-      if (_esSSRec >= 0) pos = getSortedPosition(ind, _esSSRec);
-    } else if (doseAtRecord(ind)) {
-      pos = ind->idx;
+      if (_esSSRec >= 0) {
+        pos = getModeledCovPos(ind, _esSSRec);
+        if (pos == 0) pos = getSortedPosition(ind, _esSSRec) + 1;
+      }
+    } else if (ind->idx < ind->n_all_times) {
+      pos = getModeledCovPos(ind, ind->ix[ind->idx]);
     }
-    if (pos >= 0 && pos < ind->n_all_times) given(pos);
+    // rate(), dur() and their derivatives read by record (ind->idx), not by time
+    if (pos > 0) { ind->recCovPos = pos; ind->idx = pos - 1; }
   }
 };
 #define ES_MODELED_AT_REC(ind, ...) do { esModeledAtRec _esMAR(ind); __VA_ARGS__; } while (0)

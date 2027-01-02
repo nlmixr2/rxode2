@@ -9838,21 +9838,31 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   if (haveDf) rxAdjAssign(M.dFV, nw * len, 0.0);
   int ni0 = ind->_newind;
   for (size_t w = 0; w < nw; ++w) {
-    if (M.tan != NULL && infus[w].rec >= 0) {
-      M.tan->tab(infus[w].rec, infus[w].tOn, infus[w].tF, M.tan->histOf(infus[w].rec), 0);
-    } else {
-      ind->_newind = infus[w].ni;
-      // with doseAtRecord dR/dtheta reads its dose record's covariates, as updateRate()/updateDur() read rate()/dur() (#2727)
-      int oRec = ind->recCovPos;
-      if (infus[w].raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, infus[w].raw) + 1;
-      calc_lhs(cSub, infus[w].tF, A, ind->lhs);
+    // dR/dtheta reads the covariates updateRate()/updateDur() read rate()/dur() with, dF/dtheta those
+    // getAmtAtRecord() reads f() with (the expanded record itself under addlKeepsCov alone) (#2727)
+    const rk4s_infus &F = infus[w];
+    int raw = F.raw, oRec = ind->recCovPos;
+    int posR = getModeledCovPos(ind, raw);
+    int posF = (raw >= 0 && doseKeepsRecordCov(ind)) ? getSortedPosition(ind, raw) + 1 : 0;
+    auto read = [&](int pos, int rhs) {
+      if (M.tan != NULL && F.rec >= 0) {
+        M.tan->tab(F.rec, F.tOn, F.tF, M.tan->histOf(F.rec), rhs);
+        return;
+      }
+      ind->_newind = F.ni;
+      if (pos > 0) ind->recCovPos = pos;
+      calc_lhs(cSub, F.tF, A, ind->lhs);
       ind->recCovPos = oRec;
-    }
+    };
     if (haveRate) {
-      const double *dR = rxAdjDrateRow(op, ind->lhs, M.nBase, M.np, 0, infus[w].isDur);
+      read(posR, 3);
+      const double *dR = rxAdjDrateRow(op, ind->lhs, M.nBase, M.np, 0, F.isDur);
       std::copy(dR, dR + len, M.dRateV.begin() + w * len);
     }
-    if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
+    if (haveDf) {
+      if (!haveRate || posF != posR) read(posF, 0);
+      std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
+    }
   }
   ind->_newind = ni0;
   M.nBlk = (int)nw;

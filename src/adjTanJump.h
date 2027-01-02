@@ -53,7 +53,7 @@
 // or
 // reverse().  during(i, fn): runs fn with record i current and the dose history after it.  (The engine also builds
 //         `lag`, adjLagRead.h.)  rhs: tab() is read for the right-hand side (2: with the covariates of record i,
-//         as a steady state is), not for the dose's modifiers
+//         as a steady state is), not for the dose's modifiers (3: those, with the covariates of its rate()/dur())
 //   (ii)  the costate at a record.  nSet; val(k, s); mu(k), the gradient of set k; mapX(c, g): state c and its tangents
 //         times g; addX(d): d (nSet x ns) added to the costate of x
 //   (iii) the input quadrature: val on the weights of a step, handed to quad()
@@ -982,8 +982,16 @@ struct rxAdjRecList {
         [&](const double *b) {
           return op->adjDrateOff >= 0 ? rxAdjDrateRow(op, b, nBase, L.np, 0, isDur) : NULL; }, turn);
     }
+    // (its rate() or dur() reads the dose row, f() the record it expands to (addlKeepsCov alone, #2727))
+    const int posR = (isDur || w.kind == rxTanModRate) && w.rec >= 0 && w.rec < ind->n_all_times ?
+      getModeledCovPos(ind, ind->ix[w.rec]) : 0;
+    const bool apart = posR > 0 && posR != w.rec + 1;
+    if (apart && land.empty() && op->adjDfOff >= 0) {
+      const double *b = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), 0) + op->adjDfOff;
+      rxMemAssign(adjointSweep, land, b, b + (size_t)nBase * L.np);
+    }
     // (R and D are as the solve ran them: open())
-    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), 0);
+    const double *l = eng.tab(w.rec, w.t0, w.tRead, history(w.hist), apart ? 3 : 0);
     const double *f = !land.empty() ? land.data() : op->adjDfOff >= 0 ? l + op->adjDfOff : NULL;
     std::vector<double> own;
     if (op->adjDrateOff >= 0) {
