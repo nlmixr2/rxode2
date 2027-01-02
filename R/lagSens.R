@@ -109,6 +109,14 @@
       symengine::Symbol(.rxSEres(.v))
     }
   })
+  # a linCmt() amount read above the linCmt() line is a bare name; the read of the amount has the derivatives
+  .lin <- .rxLinAmtReads(model)
+  .val <- lapply(.val, function(.e) {
+    for (.n in intersect(names(.lin), .rxEventSensFreeSyms(.e))) {
+      .e <- symengine::subs(.e, symengine::Symbol(.n), eval(parse(text = .lin[[.n]]), envir = model))
+    }
+    .e
+  })
   .fs <- lapply(.val, .rxEventSensFreeSyms)
   .own <- startsWith(.h$name, "rx__hist")
   .nz <- vapply(
@@ -167,7 +175,12 @@
     return(NULL)
   }
   if (any(.rxSEres(setdiff(rxState(model), .state)) %in% unlist(.fs[.w]))) {
-    .rxHistStop(.h$var[.w][1L], "when it reads a linCmt() compartment")
+    .rxHistStop(.h$var[.w][1L], "when it reads the sensitivity of a linCmt() compartment")
+  }
+  # first() or last() of a covariate is the same at every record
+  .move <- .h$name[.own | !grepl("^(first|last)", .h$fn)]
+  if (.rxLinArgsMove(model, .val[.w], .move)) {
+    .rxHistStop(.h$var[.w][1L], .rxLinMoveWhat, .rxLinToOdeHint)
   }
   list(hist = .h[.w, ], val = .val[.w], nz = .nz[.w, , drop = FALSE])
 }
@@ -187,13 +200,18 @@
   }))
 }
 
-.rxHistStop <- function(var, what) {
+.rxHistStop <- function(
+  var,
+  what,
+  hint = "name in 'calcSens' only the parameters you need (TRUE takes the covariates too)"
+) {
   stop(
     "sensitivities do not support the history (lag(), diff(), lead(), first() or last()) of '",
     var,
     "' ",
     what,
-    "; name in 'calcSens' only the parameters you need (TRUE takes the covariates too)",
+    "; ",
+    hint,
     call. = FALSE
   )
 }
@@ -345,11 +363,16 @@
           .rxEventSensDSym(.v, .p, .state),
           .rxEventSensD2Sym(.v, .p[1L], .p[2L], .state)
         )
-        .post[.vs] <- paste0(.vs, "=", if (is.null(.d)) "0" else .resolve(.d))
+        .d <- if (is.null(.d)) "0" else .rxLinAmtNames(model, .resolve(.d))
+        if (grepl("linCmtB\\(rx__PTR__,[^()]*,-2[01],", .d)) {
+          # the kernel keeps no second derivatives next to an ODE: these reads are 0 there
+          .rxHistStop(.h$var[.i], "in the second order (calcSens2) when it reads linCmt()", .rxLinToOdeHint)
+        }
+        .post[.vs] <- paste0(.vs, "=", .d)
         .pre <- c(.pre, paste0(.vs, "=0*t"))
       }
       .pre <- c(.pre, paste0(.hs, "=lag0(", .vs, ",1)"))
     }
   }
-  list(pre = .pre, post = unname(.post))
+  list(pre = .pre, post = c(unname(.post), .rxLinSlopeLines(info)))
 }

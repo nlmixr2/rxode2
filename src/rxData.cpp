@@ -5049,6 +5049,54 @@ static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
   }
 }
 
+// Does a covariate column change within a subject?  Missing values are filled from the others.
+static inline bool covVariesInId(const NumericVector &cov, const IntegerVector &id) {
+  int lastId = NA_INTEGER;
+  double firstVal = NA_REAL;
+  for (int ir = 0; ir < cov.size(); ir++) {
+    if (id[ir] != lastId) {
+      lastId = id[ir];
+      firstVal = NA_REAL;
+    }
+    if (ISNAN(cov[ir])) continue;
+    if (ISNAN(firstVal)) {
+      firstVal = cov[ir];
+    } else if (cov[ir] != firstVal) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Refuse a covariate that changes within a subject and feeds the derivative of
+// a linCmt() parameter behind a lagged amount (.rxLinSlopeLines()): only a
+// model with those sensitivities has the rx__linSlope variables.
+static void rxLinSlopeCheck(const List &mv, const List &dataf, const IntegerVector &id,
+                            const std::vector<int> &covPos, int ncov, const CharacterVector &pars) {
+  CharacterVector slhs = mv[RxMv_slhs];
+  bool hasSlope = false;
+  for (int i = 0; i < slhs.size() && !hasSlope; i++) {
+    hasSlope = strncmp(CHAR(STRING_ELT(slhs, i)), "rx__linSlope", 12) == 0;
+  }
+  if (!hasSlope) return;
+  Environment rxode2ns = Environment::namespace_env("rxode2");
+  Function slopeDepends = rxode2ns[".rxLinSlopeDepends"];
+  RObject deps = slopeDepends(mv);
+  for (int ic = 0; ic < ncov; ic++) {
+    // the parameter name, which may differ in case from the column
+    std::string cov = as<std::string>(pars[_globals.gpar_cov[ic] - 1]);
+    bool feeds = Rf_isNull(deps);
+    if (!feeds) {
+      CharacterVector dep = as<CharacterVector>(deps);
+      for (int i = 0; i < dep.size() && !feeds; i++) feeds = cov == CHAR(STRING_ELT(dep, i));
+    }
+    if (!feeds || !covVariesInId(as<NumericVector>(dataf[covPos[ic]]), id)) continue;
+    rxSolveFree();
+    stop(_("the sensitivities through lag() of a linCmt() amount are not supported when a linCmt() parameter depends on the time-varying covariate '%s'; convert the model with linToOde() first"),
+         cov.c_str());
+  }
+}
+
 // This loops through the data to put each individual into the
 // approiate data structure.
 // At the same time calculate hmax per individual as well
@@ -5425,6 +5473,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    // The sensitivities of a linCmt() amount that lag() reads need the same d(cl)/dp at every record (#3150)
+    if (op->numLin > 0) rxLinSlopeCheck(rxSolveDat->mv, dataf, id, covPos, ncov, pars);
     // A calcSens3 jump at a moving event takes the time derivatives from the
     // right-hand side without a covariate's interpolation slope (#2117).  For
     // each covariate that varies within a subject under linear, spline or
