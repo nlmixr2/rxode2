@@ -3882,6 +3882,8 @@ rxSolve.nlmixr2FitData <- function(
   if (is.null(.lst$events)) {
     .lst$events <- object$origData
     .minfo("using original fit data for simulation")
+  } else {
+    .lst$events <- .rxFitUserCmt(object, .lst$events)
   }
   # the ui keeps the tte() options the compiled simulation model lacks
   .ui <- object$finalUi
@@ -3895,6 +3897,25 @@ rxSolve.nlmixr2FitData <- function(
 #' @rdname rxSolve
 #' @export
 rxSolve.nlmixr2FitCore <- rxSolve.nlmixr2FitData
+
+#' New data for a fit, in the compartment numbers of the fit's model
+#'
+#' nlmixr2est can solve a `linCmt()` model as ODEs, which numbers the endpoints after the peripheral compartments.
+#' It notes the numbers of the model as written, and reads new data by them.  `predict()` and `simulate()` do this
+#' in nlmixr2est's preprocessing; a solve of the fit comes straight here.
+#' @param object nlmixr2 fit
+#' @param events new data
+#' @return `events`, with a numeric `cmt` renumbered when the fit's model needs it
+#' @noRd
+.rxFitUserCmt <- function(object, events) {
+  .ui <- object$finalUi
+  .fun <- getFromNamespace0(".linCmtOdeUserCmt", "nlmixr2est")
+  if (is.null(.fun) || is.null(.ui$meta$linCmtCmt)) {
+    return(events)
+  }
+  .new <- .fun(.ui, "rxSolve", events)
+  if (is.null(.new)) events else .new$data
+}
 
 rxSolveCacheEnv <- new.env(parent = emptyenv())
 rxSolveCacheLimit <- 64L

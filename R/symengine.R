@@ -7139,7 +7139,7 @@ rxParsePred <- function(x, init = NULL, err = NULL, addProp = c("combined2", "co
       if (regexpr(rex::rex("rx_yj_~2;\nrx_lambda_~1;\n"), .e) != -1) {
         .p <- gsub(.reg, "rx_pred_f_~\\1;\nrx_pred_ = \\1", .p)
       } else if (regexpr(rex::rex("rx_yj_~3;\nrx_lambda_~0;\n"), .e) != -1) {
-        .p <- gsub(.reg, "rx_pred_f_~\\1;\nrx_pred_ = log(\\1)", .p)
+        .p <- gsub(.reg, paste0("rx_pred_f_~\\1;\nrx_pred_ = ", deparse1(.rxLogPredQuote)), .p)
       } else {
         .p <- gsub(.reg, "rx_pred_f_~\\1;\nrx_pred_ = rxTBS(\\1, rx_lambda_, rx_yj_, rx_low_, rx_hi_)", .p)
       }

@@ -66,6 +66,14 @@
   str2lang(.f)
 }
 
+#' The log of the prediction, flat where it is floored
+#'
+#' The symbolic derivative of a plain log(central / v) is -1 for v even where central is 0; ifelse() has
+#' derivative 0 there.  log(-(f < 0)) is log(0) or log(-1): the value log(f) has at 0 and below for every `safeLog`
+#' (the floor to the last bit, by which floored rows are found; NaN below 0 with `safeLog = 2`).
+#' @noRd
+.rxLogPredQuote <- quote(ifelse(rx_pred_f_ <= 0, log(-(rx_pred_f_ < 0)), log(rx_pred_f_)))
+
 #' Get the prediction transformation
 #'
 #' @param env Environment for the parsed model
@@ -79,7 +87,7 @@
   if (yj == 2 || pred1$dv) {
     return(quote(rx_pred_f_))
   } else if (yj == 3) {
-    return(quote(log(rx_pred_f_)))
+    return(.rxLogPredQuote)
   } else {
     return(quote(rxTBS(rx_pred_f_, rx_lambda_, rx_yj_, rx_low_, rx_hi_)))
   }

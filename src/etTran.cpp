@@ -671,27 +671,56 @@ static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
   return ret;
 }
 
+// A linCmt() model without ODE states numbers its endpoints after depot and central only, not after the
+// peripherals: dvid() and numbered data say 3 and 4 where the endpoints' cmt() names are the 4th and 5th
+// compartment.  Give an endpoint named in the data the model's own number, read as numbered data are.
+static inline void toCmtLinEndpoints(IntegerVector &out, int nState, const IntegerVector &mvDvid,
+                                     int stateSize, int numLin, int numLinSens, int depotLin,
+                                     int numCmt, int numSens) {
+  int nPeriph = numLin - depotLin - 1, nEnd = nState - stateSize;
+  if (nPeriph <= 0 || stateSize - numSens != numLin || nEnd != mvDvid.size()) return;
+  int base = numLin - nPeriph; // the number before the first endpoint
+  IntegerVector dvid = clone(mvDvid);
+  SORT(dvid.begin(), dvid.end());
+  for (int j = 0; j < nEnd; j++) {
+    if (dvid[j] != base + j + 1) return;
+  }
+  for (int i = out.size(); i--;) {
+    if (!IntegerVector::is_na(out[i]) && out[i] > stateSize && out[i] <= nState) {
+      out[i] = getCmtNum(base + out[i] - stateSize, numLin, numLinSens, depotLin,
+                         numCmt, numSens, false);
+    }
+  }
+}
+
 IntegerVector toCmt(RObject inCmt, CharacterVector& state,
                     const bool isDvid,
                     const int stateSize, const int sensSize, IntegerVector& curDvid,
+                    const IntegerVector& mvDvid,
                     const IntegerVector& inId, const CharacterVector& idLvl,
                     int &numLin, int &numLinSens, int &depotLin, int &numCmt,
                     int &numSens, int &cmt1){
+  IntegerVector named;
   if (rxIsNumIntLgl(inCmt)) {
-    if (rxIsFactor(inCmt)) return toCmtFactor(inCmt, state, inId, idLvl);
-    if (isDvid) return toCmtDvid(inCmt, state, curDvid);
-    IntegerVector in = asIv(inCmt, "inCmt");
-    IntegerVector out(in.size());
-    for (int i = in.size(); i--;){
-      out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
-                         numSens, false);
+    if (!rxIsFactor(inCmt)) {
+      if (isDvid) return toCmtDvid(inCmt, state, curDvid);
+      IntegerVector in = asIv(inCmt, "inCmt");
+      IntegerVector out(in.size());
+      for (int i = in.size(); i--;){
+        out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
+                           numSens, false);
+      }
+      return out;
     }
-    return out;
+    named = toCmtFactor(inCmt, state, inId, idLvl);
   } else if (rxIsChar(inCmt)) {
-    return toCmtChar(inCmt, state, inId, idLvl, cmt1);
+    named = toCmtChar(inCmt, state, inId, idLvl, cmt1);
+  } else {
+    stop(_("should not reach here"));
   }
-  stop(_("should not reach here"));
-  return IntegerVector::create(0);
+  toCmtLinEndpoints(named, state.size(), mvDvid, stateSize, numLin, numLinSens,
+                    depotLin, numCmt, numSens);
+  return named;
 }
 
 // True when `cmt` (or its negative) is a compartment that dvid() lists; a negative dvid()
@@ -3339,7 +3368,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (cmtCol != -1) {
     inCmt = as<IntegerVector>(toCmt(inData[cmtCol], state, false,
                                     state0.size(), stateS.size(), curDvid,
-                                    inId, idLvl,
+                                    mv[RxMv_dvid], inId, idLvl,
                                     numLin, numLinSens, depotLin, numCmt,
                                     numSens, cmt1));//as<IntegerVector>();
     cmtInfo = inCmt.attr("cmtNames");
@@ -3349,7 +3378,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (dvidCol != -1) {
     inDvid = as<IntegerVector>(toCmt(inData[dvidCol], state, true,
                                      state0.size(), stateS.size(),
-                                     curDvid, inId, idLvl,
+                                     curDvid, mv[RxMv_dvid], inId, idLvl,
                                      numLin, numLinSens, depotLin, numCmt,
                                      numSens, cmt1));//as<IntegerVector>();
     inDvid.attr("cmtNames") = R_NilValue;
