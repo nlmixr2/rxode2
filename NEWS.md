@@ -3216,6 +3216,9 @@
   slowly eliminated model with forward-sensitivity states (`calcSens`, `calcSens2`,
   `calcSens3`); the acceleration gave up there, so the sensitivities stopped short
   of their steady state or ran into `maxSS` (#2684).
+- Every `splitBolus()` target of a steady-state bolus now gets the same number
+  of doses; all but one got one too few, which changed the result when
+  `minSS == maxSS` or `maxSS` was reached (#2891).
 - A steady-state infusion shorter or longer than `ii` in a model whose
   `alag()` is 0 now enters the right-hand side's dose history, so `dosenum()`, `tlast()`,
   `tad()` and `dose()` in the ODEs agree with the lhs, as they do without an
