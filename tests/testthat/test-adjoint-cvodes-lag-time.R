@@ -20,8 +20,11 @@ rxTest({
     .d$WT <- round(1 + 0.2 * sin(.d$time), 3)
     .d
   }
-  .check <- function(model, ev, extra = NULL, states = "cent", p = c("tcl", "tF", "tlag")) {
-    .p <- c(tcl = -1.2, tF = -0.3, tlag = -0.5, tr = log(30), td = 0.4)[c(p, extra)]
+  # val: parameter values to change; drop: times left out, where the solution has no derivative (a kink)
+  .check <- function(model, ev, extra = NULL, states = "cent", p = c("tcl", "tF", "tlag"), val = NULL, drop = NULL) {
+    .p <- c(tcl = -1.2, tF = -0.3, tlag = -0.5, tr = log(30), td = 0.4)
+    .p[names(val)] <- val
+    .p <- .p[c(p, extra)]
     .m <- rxode2(model)
     .y <- function(q) {
       as.matrix(rxSolve(
@@ -55,7 +58,8 @@ rxTest({
       .h <- 1e-4
       .fd <- (8 * (.g(.h) - .g(-.h)) - (.g(2 * .h) - .g(-2 * .h))) / (12 * .h)
       .got <- as.matrix(.a[, paste0("rx__sens_", states, "_BY_", .n, "__"), drop = FALSE])
-      expect_equal(unname(.got), unname(.fd), tolerance = 1e-6, info = .n)
+      .keep <- !(.a$time %in% drop)
+      expect_equal(unname(.got[.keep, ]), unname(.fd[.keep, ]), tolerance = 1e-6, info = .n)
     }
   }
 
@@ -161,6 +165,87 @@ rxTest({
       rate = c(-2, 0, 0, 0, 0, 0)
     )
     .d$WT <- ifelse(.d$time < 6, 1, 1.5)
-    .check(.mk(.fw, .lc, "dur(cent) <- exp(td)"), .d, "td")
+    # (1 + alag = 2, before the reset; 2 + dur = 6)
+    .check(.mk(.fw, .lc, "dur(cent) <- exp(td)"), .d, "td", val = c(tlag = 0, td = log(4)))
+  })
+
+  test_that("cvodesadj: an infusion that reads f() at its data time does not read it where it lands", {
+    .d <- data.frame(
+      time = c(1, 3, 4, 6, 6.5, 8, 9),
+      evid = c(1, 0, 0, 2, 0, 0, 0),
+      amt = c(100, 0, 0, 0, 0, 0, 0),
+      rate = c(40, 0, 0, 0, 0, 0, 0),
+      WT = c(1, 1, 1, 1.5, 1.5, 1.5, 1.5)
+    )
+    # the infusion starts on the WT record at 6, where f() jumps
+    .check(.mk(.fw, .lc), .d, val = c(tlag = log(5)), drop = 6)
+  })
+
+  test_that("cvodesadj: the stop of a cancelled infusion does not close a later one", {
+    .d <- data.frame(
+      time = c(1, 2, 2.5, 6.5, 8),
+      evid = c(1, 3, 1, 0, 0),
+      amt = c(100, 0, 100, 0, 0),
+      rate = c(-2, 0, -2, 0, 0)
+    )
+    .check(.mk(.fc, .lc, "dur(cent) <- exp(td)"), .d, "td", val = c(tlag = log(3), td = log(2)))
+  })
+
+  test_that("cvodesadj: f() = 0 still has its column (a cut dur() window, data rate and duration)", {
+    .d <- data.frame(time = c(1, 1.5, 2, 3), evid = c(1, 0, 3, 0), amt = c(100, 0, 0, 0), rate = c(-2, 0, 0, 0))
+    .z <- "f(cent) <- tF"
+    .check(.mk(.z, "dur(cent) <- exp(td)"), .d, "td", p = c("tcl", "tF"), val = c(tF = 0))
+    .check(.mk(.z), .ev(rate = 40), p = c("tcl", "tF"), val = c(tF = 0))
+    .check(.mk(.z), .ev(dur = 2), p = c("tcl", "tF"), val = c(tF = 0))
+    .check(.mk(.z, .lc), .ev(dur = 2), val = c(tF = 0))
+  })
+
+  test_that("cvodesadj: an f() read at the data time moves with the dose times it reads (tafd0())", {
+    # two infusions of the kind, so that the first one's landing is what tafd0() counts from
+    .two <- function(rate) {
+      .d <- .ev(rate = rate)
+      .d$rate[1] <- rate
+      .d
+    }
+    .f <- "f(cent) <- exp(tF)*(1+0.05*tafd0(cent))"
+    .check(.mk(.f, .lc), .ev(rate = 40))
+    .check(.mk(.f, .lc, "rate(cent) <- exp(tr)"), .two(-1), "tr")
+    .check(.mk(.f, .lc, "dur(cent) <- exp(td)"), .two(-2), "td")
+  })
+
+  test_that("cvodesadj: doses that arrive together through delay() keep their own lag derivative", {
+    .d <- data.frame(time = c(1, 2, 5, 7), evid = c(1, 1, 0, 0), amt = c(100, 100, 0, 0), WT = c(1, 0.5, 0.5, 0.5))
+    # both land at 3: 1 + 2 * 1 and 2 + 2 * 0.5
+    .check(
+      .mk("d/dt(eff) <- delay(cent, 1.3) - eff", .lw),
+      .d,
+      states = c("cent", "eff"),
+      p = c("tcl", "tlag"),
+      val = c(tlag = log(2))
+    )
+  })
+
+  # under nocb the stop record reads alag() with another WT than the start: here the stop lands first, which the
+  # reversal does not know (it read the window as never stopped)
+  test_that("cvodesadj: an infusion whose stop arrives before its start is declined", {
+    .d <- data.frame(
+      time = c(1.5, 6, 7, 12),
+      evid = c(1, 0, 0, 0),
+      amt = c(32, 0, 0, 0),
+      rate = c(32, 0, 0, 0),
+      WT = c(1.3, 0.7, 0.7, 0.7)
+    )
+    expect_warning(
+      .a <- rxSolveAdjointRk4(
+        .mk(.fw, .lw),
+        .d,
+        params = c(tcl = -0.8, tF = -0.35, tlag = 0.8),
+        calcSens = c("tcl", "tF", "tlag"),
+        method = "cvodesadj",
+        covsInterpolation = "nocb"
+      ),
+      "do not add up"
+    )
+    expect_true(all(is.nan(.a$rx__sens_cent_BY_tF__)))
   })
 })

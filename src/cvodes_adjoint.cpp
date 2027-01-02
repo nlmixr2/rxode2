@@ -121,6 +121,7 @@ struct cvFwdUser {   // forward RHS user data
 // offSeq/offY: the off record's seq and evY slot.  blk: offset of the window's
 // dR/dtheta and dF/dtheta rows of cmt (np each), read where its dose read them.
 // cut: a reset ended it, at a time that does not move with the parameters.
+// dfW of a dur() window: its rate over F, kept for a cut one.
 // fOn: a fixed window's F at its dose.
 struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                  int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; int blk = -1;
@@ -154,8 +155,7 @@ static inline void cvInfusCut(std::vector<cvInfus> &infus, double t) {
 
 // The factor of dF/dtheta in the rate of a dur() or fixed-dur window: its rate over F.
 static inline double cvInfusRateF(const cvInfus &F) {
-  if (F.fixed) return F.dfW;
-  if (F.cut) return F.amt != 0.0 ? F.R * F.amtRaw / F.amt : 0.0;   // tOff is not its own end
+  if (F.fixed || F.cut) return F.dfW;   // (a cut window's tOff is not its own end)
   return F.amtRaw / (F.tOff - F.tOn);
 }
 
@@ -454,8 +454,9 @@ static int rxCvAdjStop(int badSolve, rx_solving_options *op, rx_solving_options_
 // The dlag block of a dose as the solve read its alag(): liblsodaadj's (lsoda_adjoint.cpp, included after this file)
 static const double *lsLagBlock(rx_solving_options *op, rx_solving_options_ind *ind, int i, double *A);
 
-// A dose record's alag() rows as the solve read alag() for it, and df()/dt where it lands: a covariate or t that f()
-// reads moves with the lag.  By raw record; liblsodaadj's rows (lsLagBlock(), lsAdjDoseAmtFt())
+// A dose record's alag() rows as the solve read alag() for it, and df()/dt where that is read: a covariate or t that
+// f() reads where the record lands moves with the lag.  By raw record; liblsodaadj's rows (lsLagBlock(),
+// lsAdjDoseAmtFt())
 struct cvLagRows {
   rx_solve *rx; rx_solving_options_ind *ind;
   int nBase, np;
@@ -482,16 +483,40 @@ struct cvLagRows {
     of[raw] = (int)v.size();
     rxAdjResize(v, v.size() + np);
     std::copy(l, l + np, v.begin() + of[raw]);
-    ft[raw] = lsAdjDoseAmtFt(rx, ind, pos, c, 1.0, t, y, &why);
+  }
+  // df()/dt of a bolus, replace or multiply record, read only where it has such a term: a record whose f() is not read
+  // where it lands (a stop, an infusion read at its data time) is no reason to refuse
+  void atLand(int pos, int raw, int c, double t, double *y) {
+    if (has(raw)) ft[raw] = lsAdjDoseAmtFt(rx, ind, pos, c, 1.0, t, y, &why);
   }
   bool has(int raw) const { return raw >= 0 && of[raw] >= 0; }
   // the time the f() of a fixed-rate or fixed-duration window is read at: where a fixed duration lands, else the data
   // time
   double fTime(bool isDur, int raw, double t) const { return isDur && !rx->doseAtRecord ? t : getAllTimes(ind, raw); }
-  // f() read where it lands moves with the lag: the dF row is dF/dtheta + df/dt dlag/dtheta
-  void land(double *dF, bool isDur, int raw) const {
-    if (!isDur || rx->doseAtRecord || !has(raw)) return;
-    for (int p = 0; p < np; ++p) dF[p] += ft[raw] * v[of[raw] + p];
+  // An infusion's dF rows along alag(): dF/dtheta + df/dt dlag/dtheta.  A fixed duration reads f() where it lands, any
+  // other infusion at its data time, where only the dose times that f() reads (tafd(), ...) move
+  void land(double *dF, bool isDur, int pos, int raw, int c, double t, double *y) {
+    if (!has(raw)) return;
+    double dt = 0.0;
+    if (isDur && !rx->doseAtRecord) {
+      dt = lsAdjDoseAmtFt(rx, ind, pos, c, 1.0, t, y, &why);
+    } else {
+      const double tRead = getAllTimes(ind, raw);
+      rxMemAssign(adjointSweep, A, rxEffNeq(ind, rx->op), 0.0);
+      std::copy(y, y + nBase, A.begin());
+      const rxDoseReadAt rd(ind, pos);
+      calc_lhs(ind->id, tRead, A.data(), ind->lhs);
+      const double *r = rxAdjTimeF(rx->op, ind->lhs, c);
+      const double *s = r == NULL ? NULL : rxAdjTimeSet(rx->op, r, false);
+      if (s == NULL) return;
+      dt = s[0];
+      const char *w = rxAdjFTimeWhy(rx, ind, pos, c, tRead, A.data(), ind->lhs, &v[of[raw]], false);
+      if (w != NULL) why = w;
+    }
+    for (int p = 0; p < np; ++p) dF[p] += dt * v[of[raw] + p];
+  }
+  bool sameRow(int a, int b) const {
+    return has(a) == has(b) && (!has(a) || std::equal(&v[of[a]], &v[of[a]] + np, &v[of[b]]));
   }
   // a record whose landing time moves with alag() of c: mu += -dlag_c/dtheta * lambda^T (F(x+) - g'(x-) F(x-)),
   // g the record's state map, and where it lands amt*f(t), which moves too
@@ -813,22 +838,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
               _infusOnCmt = _cmt; _infusOnRaw = ind->ix[i];   // R captured after handleEvid1
               _infusOnPre = ind->InfusionRate[_cmt];
-            } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
-              int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, ind->ix[i]));
-              if (_w >= 0) {
-                infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
-                infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
-              }
-            }
-          }
-        } else if (!isObs(_ev) && op->adjDrateOff >= 0) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase) {
-            int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, ind->ix[i]));
-            if (_w >= 0) {
-              infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
-              infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
             }
           }
         } }
@@ -861,8 +870,25 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
                                !_rxIsInfusionFlg(_whI) && c == _cmt && op->adjDlagOff >= 0, _raw0});
       }
+      // a modeled stop closes its window only once the solve applied it: a cancelled one would close a later window
+      if (!_unapplied && !isObs(_evNow) && op->adjDrateOff >= 0) {
+        int _wh, _cmt, _wh100, _whI, _wh0;
+        getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+        if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase) {
+          int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, _raw0));
+          if (_w >= 0) {
+            infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
+            infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
+          }
+        }
+      }
       cvMultFactor(ind, evJumps, _ev0, _dfOff < 0 ? NULL : &evY[_dfOff], xout, yp);
-      if (!_unapplied) lag.dose(_iRec, _evNow, xout, yp);   // (nothing of it lands: f() is not read)
+      lag.dose(_iRec, _evNow, xout, yp);
+      for (size_t _e = _ev0; _e < evJumps.size(); ++_e) {
+        const cvEvent &E = evJumps[_e];
+        if ((E.type == 0 && E.factor != 0.0) || ((E.type == 5 || E.type == 6) && E.raw != 0.0))
+          lag.atLand(_iRec, _raw0, E.cmt, xout, yp);
+      }
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
         // this window's own rate: the increment, since an overlapping window
@@ -875,29 +901,39 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           if (W.isDur) W.durMult = W.amt;
         }
         // dR/dF rows as rate()/dur() and f() were read: with the dose in the dose history, at its data time
-        { const rxDoseReadAt rd(ind, _iRec); infusBlk(W, getAllTimes(ind, _infusOnRaw), yp); }
+        const double _tOn = getAllTimes(ind, _infusOnRaw);
+        {
+          const rxDoseReadAt rd(ind, _iRec);
+          if (W.isDur) W.dfW = W.amtRaw / getDur(ind, ind->id, _infusOnCmt, 1.0, _tOn, yp);
+          infusBlk(W, _tOn, yp);
+        }
+        lag.land(&infBlk[W.blk + np], false, _iRec, _raw0, _infusOnCmt, _tOn, yp);
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
         double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
         if (_dR != 0.0 && op->adjDlagOff >= 0) {
           if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
-          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff, 0.0, 0.0, -1, ind->ix[i]});
+          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff, 0.0, 0.0, -1, _lagRateRaw});
         }
-        if (_dR != 0.0 && op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
+        // (with f() = 0 the rate of a fixed duration does not change, and its window still carries dF)
+        if (op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
           // fixed rate/dur: F scales a fixed-dur rate and stretches a fixed-rate window
           bool _isDur = (_lagRateWhI == EVIDF_INF_DUR);
           const double _tF = lag.fTime(_isDur, _lagRateRaw, xout);
-          double _f;
-          { const rxDoseReadAt rd(ind, _iRec); _f = getAmt(ind, ind->id, _lagRateCmt, 1.0, _tF, yp); }
-          if (_f != 0.0 && _dR > 0.0) {
+          if (getDose(ind, _lagRateRaw) > 0.0) {   // the start (the stop record has the rate negated)
+            double _f;
+            { const rxDoseReadAt rd(ind, _iRec); _f = getAmt(ind, ind->id, _lagRateCmt, 1.0, _tF, yp); }
             cvInfus _w = {xout, R_PosInf, _lagRateCmt, _dR, 0.0, 0.0, 0.0, _isDur};
             _w.fixed = true; _w.dfW = _isDur ? getDose(ind, _lagRateRaw) : 0.0; _w.key = _lagRateKey; _w.fOn = _f;   // dfW: the raw rate
             { const rxDoseReadAt rd(ind, _iRec); infusBlk(_w, _tF, yp); }
-            lag.land(&infBlk[_w.blk + np], _isDur, _raw0);
+            lag.land(&infBlk[_w.blk + np], _isDur, _iRec, _raw0, _lagRateCmt, xout, yp);
             infusRec.push_back(_w);
-          } else if (_f != 0.0) {
+          } else {
             int _wi = cvInfusCloseIdx(infusRec, _lagRateCmt, true, _isDur, _lagRateKey);
+            // no window to close: the stop came first (alag() read with other covariates), which is not reversed
+            if (_wi < 0 && _dR != 0.0 && op->adjDlagOff >= 0)
+              lag.why = "the infusions the reversal knows do not add up to the infusion rates of the solve";
             if (_wi >= 0) {
               cvInfus &F = infusRec[_wi];
               F.tOff = xout; F.offSeq = seq;
@@ -1165,8 +1201,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             if (!(tau > 0.0) || xi > ti + cvB_teps(ti)) continue;
             bool merged = false;
             for (size_t q = 0; q < arr.size(); ++q)
+              // (lagged jumps that move differently with the lags stay apart: each has its own dlag)
               if (arr[q].i == ii && arr[q].j == bd.cmt && arr[q].lag == bd.lag &&
-                  isSameTime(arr[q].xi, xi)) {
+                  (!bd.lag || lag.sameRow(arr[q].rec, bd.rec)) && isSameTime(arr[q].xi, xi)) {
                 arr[q].amt += bd.dy;
                 merged = true;
               }

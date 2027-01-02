@@ -17,12 +17,19 @@
   lag), when `alag()` read a covariate (its derivative is now taken where the
   solve read it), and for the `f()`, `rate()` and `dur()` of an infusion, which
   are now differentiated at the time the solve read them.  A lagged dose that
-  lands where `f()` is not smooth in time is now declined.
+  lands where `f()` is not smooth in time is now declined.  An infusion reads
+  `f()` at its data time unless it has a fixed duration: where it lands is then
+  no reason to decline, and dose times that its `f()` reads there (`tafd()`,
+  ...) move with their lags.  An `f()` of 0 keeps its column for a data rate or
+  duration.  Doses that reach a `delay()` together keep their own `alag()`
+  derivative.  An infusion whose stop lands before its start (`alag()` read
+  with other covariates at the two records) is declined.
 
 - `method = "cvodesadj"` no longer takes a term of a dose that the solve did not
   apply (a lagged dose that a reset cancels), and ends at a reset a modeled
-  `rate()` / `dur()` infusion that was running.  The columns after the reset
-  were wrong, without a message.
+  `rate()` / `dur()` infusion that was running.  The stop of a cancelled one no
+  longer closes a later infusion.  The columns after the reset were wrong,
+  without a message.
 
 - `method = "cvodesadj"` no longer reads a modeled infusion's `rate()`, `dur()`
   or `f()` forcing beyond the infusion's stop in the backward pass, which now
