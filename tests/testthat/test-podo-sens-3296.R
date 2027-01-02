@@ -25,4 +25,10 @@ rxTest({
     expect_true(grepl("podo0(depot)", .tr, fixed = TRUE))
     expect_true(grepl("tlast0(depot)", .tr, fixed = TRUE))
   })
+
+  test_that("a bare tlast does not change what a later podo() names (#3296)", {
+    .s <- rxS("d/dt(depot) <- -depot\nd/dt(center) <- depot\ntl <- tlast\nx <- podo()")
+    .b <- .s$x
+    expect_equal(rxFromSE(.b), "podo(center)")
+  })
 })

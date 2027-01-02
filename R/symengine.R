@@ -1558,9 +1558,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       ## `(t-tlast()) = t-tlast()`, which breaks analytic Jacobian (calcJac)
       ## generation for the model (notably delay()/DDE models, which force the
       ## Jacobian-requiring dense solver).
-      .ret <- paste0(.ret, "()")
-      .ret <- rxToSE(.ret)
-      return(.ret)
+      # (not rxToSE(), which would forget the last d/dt() mid-model)
+      return(.rxToSE(str2lang(paste0(.ret, "()"))))
     } else if (any(.ret == .cnst)) {
       .ret <- paste0("rx_SymPy_Res_", .ret)
       if (isEnv && is.name(x)) {
