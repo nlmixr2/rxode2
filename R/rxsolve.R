@@ -4211,6 +4211,37 @@ rxSolveCacheEnv$.order <- character()
   )
 }
 
+# A table etTrans() translated holds the covariates that are constant in each
+# subject apart from its columns (cov1, one row per ID), and a character or
+# factor covariate as its codes (levelInfo).  Another model translates the table
+# again, so they go back into columns, except those `iCov` gives.
+.rxEtTranConstCov <- function(x, iCov = NULL) {
+  .cls <- class(x)
+  .lst <- attr(.cls, ".rxode2.lst")
+  .cov1 <- .lst$cov1
+  .new <- setdiff(names(.cov1), names(x))
+  .new <- .new[!(tolower(.new) %in% c("cmt", tolower(names(iCov))))]
+  .lvl <- .lst$levelInfo
+  .lvl <- .lvl[!vapply(.lvl, is.null, logical(1)) & names(.lvl) != "cmt"]
+  .fac <- c(names(x), .new)
+  .fac <- .fac[tolower(.fac) %in% names(.lvl)]
+  if (length(.new) == 0L && length(.fac) == 0L) {
+    return(x)
+  }
+  .ret <- unclass(x)
+  .row <- match(as.integer(.ret$ID), .cov1$ID)
+  for (.n in .new) {
+    .ret[[.n]] <- .cov1[[.n]][.row]
+  }
+  for (.n in .fac) {
+    if (is.numeric(.ret[[.n]])) {
+      .ret[[.n]] <- structure(as.integer(.ret[[.n]]), levels = .lvl[[tolower(.n)]], class = "factor")
+    }
+  }
+  class(.ret) <- .cls
+  .ret
+}
+
 # A model derived from `from` with the same parameters and states (its Jacobian
 # or device model) has the same data columns: a table etTrans() translated for
 # `from` is marked as a table of `to`, so it is not translated again, which
