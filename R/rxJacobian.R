@@ -1085,13 +1085,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .sum(lapply(tl$calls, function(.c) .rxTlD(e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .q)))
   }
   .dp <- symengine::D(x0, .v[1])
-  .l + .moved(.dp) + .sum(Map(
-    function(.d1, .c) {
-      (symengine::D(.d1, .v[2]) + .moved(.d1)) * .rxTlSym(tl, .c, .p) +
-        .d1 * .rxTlSym(tl, .c, .p, .q2, length(vars2))
-    },
-    .d, tl$calls
-  ))
+  .second <- function(.d1, .c) {
+    .dq <- symengine::D(.d1, .v[2]) + .moved(.d1)
+    .dq * .rxTlSym(tl, .c, .p) + .d1 * .rxTlSym(tl, .c, .p, .q2, length(vars2))
+  }
+  .l + .moved(.dp) + .sum(Map(.second, .d, tl$calls))
 }
 
 ## Assumes .rxJacobian called on model c(state,vars)
@@ -1245,10 +1243,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) {
-      .rxTlSensInfo(model, .state, vars, unlist(lapply(
-        c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__")),
-        get0, envir = model, inherits = FALSE
-      )))
+      .tlExpr <- c(paste0("rx__d_dt_", .state, "__"), paste0("rx_", .state, "_ini_0__"))
+      .tlExpr <- unlist(lapply(.tlExpr, get0, envir = model, inherits = FALSE))
+      .rxTlSensInfo(model, .state, vars, .tlExpr)
     } else {
       get0("..tlSens", envir = model)
     }
